@@ -40,10 +40,17 @@ func TestCheckRedirectDropsConditionalHeadersAcrossOrigins(t *testing.T) {
 
 func TestNewDisablesEnvironmentProxy(t *testing.T) {
 	client := New(0)
-	transport, ok := client.Transport.(*http.Transport)
+
+	wrapped, ok := client.Transport.(*userAgentTransport)
 	if !ok {
-		t.Fatalf("client transport has type %T, want *http.Transport", client.Transport)
+		t.Fatalf("client transport has type %T, want *userAgentTransport", client.Transport)
 	}
+
+	transport, ok := wrapped.base.(*http.Transport)
+	if !ok {
+		t.Fatalf("base transport has type %T, want *http.Transport", wrapped.base)
+	}
+
 	if transport.Proxy != nil {
 		t.Fatal("New() retained proxy configuration")
 	}
@@ -63,4 +70,75 @@ func mustURL(t *testing.T, raw string) *url.URL {
 		t.Fatal(err)
 	}
 	return value
+}
+
+func TestUserAgentTransportSetsBrowserUserAgent(t *testing.T) {
+	var gotUserAgent string
+
+	base := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+		gotUserAgent = req.Header.Get("User-Agent")
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     make(http.Header),
+			Body:       http.NoBody,
+			Request:    req,
+		}, nil
+	})
+
+	req, err := http.NewRequest(http.MethodGet, "https://example.com", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	client := &http.Client{
+		Transport: &userAgentTransport{base: base},
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+
+	if gotUserAgent != "Mozilla/5.0" {
+		t.Fatalf("User-Agent = %q, want %q", gotUserAgent, "Mozilla/5.0")
+	}
+}
+
+func TestUserAgentTransportPreservesCustomUserAgent(t *testing.T) {
+	var gotUserAgent string
+
+	base := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+		gotUserAgent = req.Header.Get("User-Agent")
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     make(http.Header),
+			Body:       http.NoBody,
+			Request:    req,
+		}, nil
+	})
+
+	req, err := http.NewRequest(http.MethodGet, "https://example.com", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("User-Agent", "Podsync-test")
+
+	client := &http.Client{
+		Transport: &userAgentTransport{base: base},
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+
+	if gotUserAgent != "Podsync-test" {
+		t.Fatalf("User-Agent = %q, want %q", gotUserAgent, "Podsync-test")
+	}
+}
+
+type roundTripperFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripperFunc) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
 }

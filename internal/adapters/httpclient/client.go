@@ -13,6 +13,19 @@ import (
 	"github.com/HansMontana/podsync/internal/domain/catalog"
 )
 
+type userAgentTransport struct {
+	base http.RoundTripper
+}
+
+func (t *userAgentTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	cloned := req.Clone(req.Context())
+	if cloned.Header.Get("User-Agent") == "" ||
+		cloned.Header.Get("User-Agent") == "Go-http-client/1.1" {
+		cloned.Header.Set("User-Agent", "Mozilla/5.0")
+	}
+	return t.base.RoundTrip(cloned)
+}
+
 // New returns the HTTP client used for untrusted feed and media URLs.
 func New(timeout time.Duration) *http.Client {
 	transport, ok := http.DefaultTransport.(*http.Transport)
@@ -25,7 +38,7 @@ func New(timeout time.Duration) *http.Client {
 	transport.DialContext = dialPublicContext
 	return &http.Client{
 		Timeout:       timeout,
-		Transport:     transport,
+		Transport:     &userAgentTransport{base: transport},
 		CheckRedirect: checkRedirect,
 	}
 }
