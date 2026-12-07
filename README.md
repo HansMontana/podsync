@@ -101,80 +101,25 @@ podcast state.
 
 ## Development
 
-Requirements:
-
-- Go 1.25.7 or later
-- Linux is the currently supported application platform
-
-Run the tests:
+Use Go 1.25.7 or later. Run the test suite and static checks:
 
 ```bash
 go test -count=1 ./...
+go vet ./...
 ```
 
-The CLI can detect one mounted device in standard user mount locations. Pass an
-explicit root when more than one device is mounted or when using a non-standard
-mount:
-
-```bash
-podsync refresh -device-root /media/ipod -config ./configs/briefing.toml
-podsync feed list -device-root /media/ipod
-podsync sync -device-root /media/ipod -dry-run
-```
-
-For a configured device, `update` combines refresh, sync, deep verification of
-selected existing MP3s, and final device verification. Use
-`-skip-verify-media` to skip deep existing-MP3 metadata verification:
-
-```bash
-podsync update
-podsync update -skip-verify-media
-```
+See [CONTRIBUTING.md](CONTRIBUTING.md) for build, formatting, and development
+instructions.
 
 ## Releases
 
 Releases use semantic-version tags and publish Linux amd64/arm64 and macOS Intel
 and Apple Silicon archives with SHA-256 checksums. The macOS artifacts are
 experimental CLI builds; daemon mode remains Linux-only. Release builds disable
-CGO. Verify the checksum before extracting or running an archive. Checksums
-help detect corruption but do not independently authenticate a compromised
-release source.
-
-Show the version of a local build:
-
-```bash
-podsync version
-podsync --version
-```
-
-For all release downloads, compare the archive's SHA-256 hash with the matching
-entry in `checksums.txt` before opening it. The release workflow builds all
-artifacts with CGO disabled.
-
-`sync` uses already refreshed episode state. For new content, use
-`reconcile` or `feed add`, then configure a logical `[[feed]]` entry, then
-`refresh` and `sync`. Refresh fetches up to four sources concurrently and saves
-the refreshed device state as one batch.
-
-Linux daemon mode waits for an initialized, already-mounted device and runs one
-`update` per mount session. It does not mount or eject devices. See the user
-guide for the systemd service example and container deployment notes.
-
-Format and verify a change:
-
-```bash
-go fmt ./...
-go test -count=1 ./...
-go vet ./...
-git diff --check
-```
-
-Normal syncs inspect selected existing MP3 tags and repair missing metadata.
-Use `-skip-verify-media` to use fast filesystem checks only. Large transfers
-are processed in batches targeting 5 GiB or 200 episodes, whichever comes
-first. `podsync verify` checks all manifest-managed files without changing the
-device. CLI logs use timestamped `INFO`, `WARN`, and `ERROR` lines on stderr;
-help text remains plain command output.
+CGO. Checksums help detect corruption but do not independently authenticate a
+compromised release source. Installation and archive verification instructions
+are above; detailed release notes are on the
+[releases page](https://github.com/HansMontana/podsync/releases).
 
 ## AI and agentic development disclosure
 
