@@ -76,23 +76,34 @@ Show the version of a local build:
 
 Published releases use semantic-version tags such as `v0.1.0`. Release
 archives are provided for Linux amd64, Linux arm64, macOS Intel, and macOS
-Apple Silicon. The macOS artifacts are experimental CLI builds; daemon mode
-remains Linux-only. They are currently unsigned and not notarized, so macOS may
-show a Gatekeeper warning after download.
+Apple Silicon. Each archive contains the `podsync` executable and the project
+license. The macOS artifacts are experimental CLI builds; daemon mode remains
+Linux-only. They are unsigned and not notarized, so macOS may show a Gatekeeper
+warning after download.
 
-Verify a macOS archive before opening it. Replace `0.1.1` and the architecture
-with the release you downloaded:
+Download the archive for your platform and `checksums.txt` from the same
+release. Verify it before extracting or running it. Replace the version and
+architecture with the release you downloaded:
 
 ```bash
-version=0.1.1
-artifact="podsync_${version}_darwin-arm64.tar.gz"
+version=0.1.2
+target=linux-amd64 # linux-arm64, darwin-amd64, or darwin-arm64
+artifact="podsync_${version}_${target}.tar.gz"
 expected="$(awk -v name="$artifact" '$2 == name {print $1}' checksums.txt)"
-actual="$(shasum -a 256 "$artifact" | awk '{print $1}')"
-test "$actual" = "$expected" && echo "checksum ok"
+if command -v sha256sum >/dev/null 2>&1; then
+  actual="$(sha256sum "$artifact" | awk '{print $1}')"
+else
+  actual="$(shasum -a 256 "$artifact" | awk '{print $1}')"
+fi
+test -n "$expected" && test "$actual" = "$expected"
+tar -xzf "$artifact"
+./podsync --version
 ```
 
-After verifying the checksum, use macOS's normal approval flow if Gatekeeper
-requires confirmation. Do not bypass the warning before verifying the archive.
+Checksums help detect corruption but do not independently authenticate a
+compromised release source. After verifying a macOS archive, use macOS's normal
+approval flow if Gatekeeper requires confirmation. Do not bypass the warning
+before verifying the archive.
 
 Run the test suite:
 
