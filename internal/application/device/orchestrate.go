@@ -167,35 +167,6 @@ func appendUniquePaths(paths, additions []string) []string {
 	return result
 }
 
-func filterSkippedPlaylists(playlists []PlaylistFile, skipped map[string]struct{}, retained []string) []PlaylistFile {
-	if len(skipped) == 0 && len(retained) == 0 {
-		return playlists
-	}
-	filtered := make([]PlaylistFile, len(playlists))
-	copy(filtered, playlists)
-	for i := range filtered {
-		lines := strings.Split(string(filtered[i].Content), "\n")
-		kept := make([]string, 0, len(lines))
-		for _, line := range lines {
-			path := strings.TrimSpace(line)
-			relative := strings.TrimPrefix(path, "../")
-			if _, remove := skipped[relative]; remove {
-				if len(kept) > 0 && strings.HasPrefix(kept[len(kept)-1], "#EXTINF:") {
-					kept = kept[:len(kept)-1]
-				}
-				continue
-			}
-			kept = append(kept, line)
-		}
-		if filtered[i].Relative == "Podsync/managed-files.txt" {
-			filtered[i].Content = appendManagedManifestPaths([]byte(strings.Join(kept, "\n")), retained)
-			continue
-		}
-		filtered[i].Content = []byte(strings.Join(kept, "\n"))
-	}
-	return filtered
-}
-
 func missingEpisodeChunks(deviceRoot string, episodes []catalog.Episode, resolver PathResolver, signatures map[string]string, files DeviceFiles) ([][]catalog.Episode, error) {
 	var chunks [][]catalog.Episode
 	var chunk []catalog.Episode
@@ -368,7 +339,10 @@ func syncEpisodeBatch(ctx context.Context, client *http.Client, stagingDir, devi
 		}
 	}
 
-	retained := managedPathsForSkippedEpisodes(managed, skipped)
+	retained, err := managedPathsForSkippedEpisodes(deviceRoot, managed, skipped, options.Files)
+	if err != nil {
+		return false, fmt.Errorf("retain previously managed episodes: %w", err)
+	}
 	keep = append(keep, retained...)
 	plan, err := options.Files.BuildFilePlan(managed, copies, filterSkippedPlaylists(playlists, skipped, retained), keep)
 	if err != nil {

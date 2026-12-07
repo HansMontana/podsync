@@ -1,13 +1,15 @@
 package device
 
 import (
+	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 )
 
-func managedPathsForSkippedEpisodes(managed []string, skipped map[string]struct{}) []string {
+func managedPathsForSkippedEpisodes(deviceRoot string, managed []string, skipped map[string]struct{}, files DeviceFiles) ([]string, error) {
 	if len(managed) == 0 || len(skipped) == 0 {
-		return nil
+		return nil, nil
 	}
 	markers := make(map[string]struct{}, len(skipped))
 	for relative := range skipped {
@@ -16,7 +18,7 @@ func managedPathsForSkippedEpisodes(managed []string, skipped map[string]struct{
 		}
 	}
 	if len(markers) == 0 {
-		return nil
+		return nil, nil
 	}
 	kept := make([]string, 0)
 	for _, relative := range managed {
@@ -24,10 +26,24 @@ func managedPathsForSkippedEpisodes(managed []string, skipped map[string]struct{
 			continue
 		}
 		if _, exists := markers[managedPathIdentityMarker(relative)]; exists {
+			path, err := files.SafeDevicePath(deviceRoot, relative, false)
+			if err != nil {
+				return nil, fmt.Errorf("resolve previously managed episode %q: %w", relative, err)
+			}
+			info, err := os.Lstat(path)
+			if os.IsNotExist(err) {
+				continue
+			}
+			if err != nil {
+				return nil, fmt.Errorf("inspect previously managed episode %q: %w", relative, err)
+			}
+			if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || info.Size() == 0 {
+				return nil, fmt.Errorf("previously managed episode %q is not a non-empty regular file", relative)
+			}
 			kept = append(kept, relative)
 		}
 	}
-	return kept
+	return kept, nil
 }
 
 func managedPathIdentityMarker(relative string) string {
@@ -60,4 +76,33 @@ func appendManagedManifestPaths(content []byte, retained []string) []byte {
 		return nil
 	}
 	return []byte(strings.Join(lines, "\n") + "\n")
+}
+
+func filterSkippedPlaylists(playlists []PlaylistFile, skipped map[string]struct{}, retained []string) []PlaylistFile {
+	if len(skipped) == 0 && len(retained) == 0 {
+		return playlists
+	}
+	filtered := make([]PlaylistFile, len(playlists))
+	copy(filtered, playlists)
+	for i := range filtered {
+		lines := strings.Split(string(filtered[i].Content), "\n")
+		kept := make([]string, 0, len(lines))
+		for _, line := range lines {
+			path := strings.TrimSpace(line)
+			relative := strings.TrimPrefix(path, "../")
+			if _, remove := skipped[relative]; remove {
+				if len(kept) > 0 && strings.HasPrefix(kept[len(kept)-1], "#EXTINF:") {
+					kept = kept[:len(kept)-1]
+				}
+				continue
+			}
+			kept = append(kept, line)
+		}
+		if filtered[i].Relative == "Podsync/managed-files.txt" {
+			filtered[i].Content = appendManagedManifestPaths([]byte(strings.Join(kept, "\n")), retained)
+			continue
+		}
+		filtered[i].Content = []byte(strings.Join(kept, "\n"))
+	}
+	return filtered
 }
