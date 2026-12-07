@@ -9,8 +9,8 @@ including OpenCode. The human project author remains responsible for the
 project’s direction, review, and published changes.
 
 Linux is the supported application platform. Experimental macOS CLI binaries
-are also published; daemon mode is Linux-only. Podsync expects the iPod to be
-mounted already and does not mount or eject it.
+are also published. Podsync expects the iPod to be mounted already and does not
+mount or eject it.
 
 ## Install
 
@@ -119,8 +119,8 @@ instructions.
 
 Releases use semantic-version tags and publish Linux amd64/arm64 and macOS Intel
 and Apple Silicon archives with SHA-256 checksums. The macOS artifacts are
-experimental CLI builds; daemon mode remains Linux-only. Release builds disable
-CGO. Checksums help detect corruption but do not independently authenticate a
+experimental CLI builds. Release builds disable CGO. Checksums help detect
+corruption but do not independently authenticate a
 compromised release source. Installation and archive verification instructions
 are above; detailed release notes are on the
 [releases page](https://github.com/HansMontana/podsync/releases).

@@ -60,12 +60,6 @@ func ResolveRoot(explicit string) (string, error) {
 	return candidates[0], nil
 }
 
-// LooksLikeDeviceRoot reports whether root contains an initialized podsync
-// database and is safe to consider for daemon processing.
-func LooksLikeDeviceRoot(root string) bool {
-	return looksLikeDeviceRoot(root)
-}
-
 func looksLikeDeviceRoot(root string) bool {
 	stateDirectory := filepath.Join(root, "Podsync")
 	stateInfo, err := os.Lstat(stateDirectory)

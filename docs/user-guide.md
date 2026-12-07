@@ -17,10 +17,8 @@ podsync status -device-root /media/hansmontana/HANSPOD
 Set `PODSYNC_DEVICE_ROOT` to use a non-standard mount without repeating the
 flag.
 
-Podsync does not mount or eject devices. Linux desktop environments or a
-container host must mount the iPod first. One-shot commands can initialize a
-new device; daemon mode only processes an initialized device containing
-`Podsync/podsync.db`.
+Podsync does not mount or eject devices. Mount the iPod before running a
+command; one-shot commands can initialize a new device.
 
 Run a read-only device integrity check with:
 
@@ -51,9 +49,9 @@ can write or replace its selected generated `Podcasts/<logical-feed>/...` and
 Existing generated audio is reused when it is a non-empty regular file. A
 stored delivery signature must match when present; unsigned MP3s do not rely on
 the publisher's reported enclosure length, while other unsigned media must
-match the expected length. MP3 metadata is inspected by default for selected
-existing episodes. Preparation progress is reported against the full selected
-episode set, even when the transfer is split into batches.
+match the expected length. Existing MP3 metadata is inspected only when
+`-verify-media` is supplied. Preparation progress is reported against the full
+selected episode set, even when the transfer is split into batches.
 Individual episode downloads are limited to 2 GiB and RSS responses to 32 MiB.
 
 ## Build
@@ -78,8 +76,8 @@ Show the version of a local build:
 Published releases use semantic-version tags such as `v0.1.0`. Release
 archives are provided for Linux amd64, Linux arm64, macOS Intel, and macOS
 Apple Silicon. Each archive contains the `podsync` executable and the project
-license. The macOS artifacts are experimental CLI builds; daemon mode remains
-Linux-only. They are unsigned and not notarized, so macOS may show a Gatekeeper
+license. The macOS artifacts are experimental CLI builds. They are unsigned and
+not notarized, so macOS may show a Gatekeeper
 warning after download.
 
 Download the archive for your platform and `checksums.txt` from the same
@@ -111,47 +109,6 @@ Run the test suite:
 ```bash
 go test -count=1 ./...
 ```
-
-## Linux Daemon
-
-The optional Linux-only daemon waits for an initialized, already-mounted iPod
-and runs one `update` per mount session. It polls for device appearance and
-does not mount or eject the device. The existing `update` command remains a
-one-shot command and can be used to initialize a new device first.
-
-Run it directly:
-
-```bash
-podsync daemon
-```
-
-For a user-level systemd service, copy
-`contrib/systemd/podsync-daemon.service` to
-`~/.config/systemd/user/podsync-daemon.service`, adjust `ExecStart` if needed,
-then enable it:
-
-```bash
-systemctl --user daemon-reload
-systemctl --user enable --now podsync-daemon.service
-```
-
-View daemon logs with:
-
-```bash
-journalctl --user -u podsync-daemon.service
-```
-
-For a future Linux container deployment, mount the iPod on the host and bind
-mount it into the container at a stable path. Pass that path explicitly:
-
-```bash
-podsync daemon -device-root /ipod
-```
-
-The container needs network access and write access to the mounted iPod. Keep
-the SQLite database and TOML configuration on the iPod; do not create a second
-authoritative host or container database. USB mounting and ejecting remain host
-responsibilities.
 
 ## Configuration
 
@@ -279,8 +236,7 @@ podsync update -verify-media
 The update workflow stops when refresh has no successful sources or sync fails.
 When some sources refresh successfully and others fail, it syncs the available
 data, runs final verification, and returns a non-zero status describing the
-refresh failures. Daemon mode retries that failed update on the next poll while
-the device remains mounted.
+refresh failures.
 
 Show state and playback counts:
 
@@ -410,7 +366,7 @@ support documented in that repository. Add this to `Podsync/podsync.toml`:
 tagcache_update_marker = true
 ```
 
-When enabled, `sync`, `update`, and `daemon` create
+When enabled, `sync` and `update` create
 `.rockbox/tagcache_update.pending` after podcast media is added, replaced,
 deleted, or rewritten. Rockbox removes the marker after it successfully updates
 TagCache. Podsync never writes TagCache databases directly. This setting is
@@ -443,9 +399,6 @@ intended rolling-queue behavior. Files outside podsync-managed paths are not
 deleted.
 
 ## Current Limitations
-
-- Daemon mode and device locking target Linux. macOS binaries are experimental
-  CLI builds.
 
 - Database migrations are forward-only. Downgrading podsync requires restoring
   a device backup made with the older version.

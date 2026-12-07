@@ -94,6 +94,15 @@ func TestCLIHelpAndUnknownCommandUsage(t *testing.T) {
 	}
 }
 
+func TestDaemonCommandIsRemoved(t *testing.T) {
+	if strings.Contains(usageText(), "daemon") {
+		t.Fatal("top-level help still lists daemon")
+	}
+	if err := run([]string{"daemon"}); err == nil || !strings.Contains(err.Error(), `unknown command "daemon"`) {
+		t.Fatalf("daemon command error = %v, want unknown command", err)
+	}
+}
+
 func TestVersionText(t *testing.T) {
 	if got, want := versionText(), "podsync dev"; got != want {
 		t.Fatalf("versionText() = %q, want %q", got, want)

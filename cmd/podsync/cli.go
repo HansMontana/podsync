@@ -58,8 +58,6 @@ func runContext(ctx context.Context, args []string) error {
 		return generatePlaylist(ctx, args[1:], true)
 	case "sync":
 		return sync(ctx, args[1:])
-	case "daemon":
-		return daemon(ctx, args[1:])
 	default:
 		return fmt.Errorf("unknown command %q\n\n%s", args[0], usageText())
 	}
@@ -79,7 +77,6 @@ Commands:
   playlist         Generate one logical-feed playlist.
   briefing         Generate one briefing playlist.
   sync             Download selected audio and apply device files.
-  daemon           Run one update per mounted device session (Linux only).
   version          Show the podsync version.
 
 Use "podsync help <command>" or "podsync <command> --help" for details.`
@@ -116,8 +113,6 @@ func printCommandHelp(command string) error {
 		text = "Usage: podsync briefing [-device-root PATH] -id BRIEFING [-config PATH]\n\nGenerate one briefing playlist."
 	case "sync":
 		text = "Usage: podsync sync [-device-root PATH] [-config PATH] [-staging PATH] [-dry-run] [-verify-media]\n\nApply selected audio, playlists, and managed-file cleanup."
-	case "daemon":
-		text = "Usage: podsync daemon [-device-root PATH] [-config PATH] [-staging PATH] [-poll-interval DURATION] [-verify-media]\n\nRun one update per mounted device session on Linux."
 	case "version":
 		text = "Usage: podsync version\n\nShow the podsync version."
 	default:
