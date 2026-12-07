@@ -40,7 +40,8 @@ jobs:
               -ldflags "-s -w -X github.com/HansMontana/podsync/internal/version.Version=${VERSION}" \
               -o "build/${artifact}/podsync" \
               ./cmd/podsync
-            tar -C "build/${artifact}" -czf "dist/${artifact}.tar.gz" podsync
+            cp LICENSE "build/${artifact}/LICENSE"
+            tar -C "build/${artifact}" -czf "dist/${artifact}.tar.gz" podsync LICENSE
           done
           (cd dist && sha256sum *.tar.gz > checksums.txt)
 

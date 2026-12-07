@@ -105,6 +105,7 @@ jobs:
           asset="podsync_${TAG#v}_${{ matrix.target }}.tar.gz"
           tar -xzf "dist/$asset" -C dist
           test -x dist/podsync
+          test -s dist/LICENSE
           test "$(dist/podsync --version)" = "podsync $TAG"
           dist/podsync help >/dev/null
           dist/podsync validate-config -config examples/podcasts.toml
