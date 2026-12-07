@@ -32,7 +32,7 @@ Archives contain the executable and a copy of the GPL license. macOS binaries
 are experimental, unsigned, and not notarized; verify the checksum before
 opening one. See the [user guide](docs/user-guide.md#build) for details.
 
-Alternatively, build from source with Go 1.25.7 or later:
+Alternatively, build from source with Go 1.26.0 or later:
 
 ```bash
 go build -o podsync ./cmd/podsync
@@ -101,7 +101,7 @@ podcast state.
 
 ## Development
 
-Use Go 1.25.7 or later. Run the test suite and static checks:
+Use Go 1.26.0 or later. Run the test suite and static checks:
 
 ```bash
 go test -count=1 ./...

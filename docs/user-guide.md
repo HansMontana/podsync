@@ -59,7 +59,7 @@ Individual episode downloads are limited to 2 GiB and RSS responses to 32 MiB.
 
 Requirements:
 
-- Go 1.25.7 or later
+- Go 1.26.0 or later
 
 Build the command:
 

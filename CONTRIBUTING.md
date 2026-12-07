@@ -1,6 +1,6 @@
 # Development
 
-Podsync is a Go application. Go 1.25.7 or later is required.
+Podsync is a Go application. Go 1.26.0 or later is required.
 
 Build and run the standard checks from the repository root:
 
