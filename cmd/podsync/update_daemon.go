@@ -16,31 +16,31 @@ import (
 )
 
 func update(ctx context.Context, args []string) error {
-	flags := newFlagSet("update", "Usage: podsync update [-device-root PATH] [-config PATH] [-staging PATH] [-skip-verify-media]")
+	flags := newFlagSet("update", "Usage: podsync update [-device-root PATH] [-config PATH] [-staging PATH] [-verify-media]")
 	deviceRoot := flags.String("device-root", "", "mounted iPod root (auto-detected if omitted)")
 	configPath := flags.String("config", "", "path to podsync TOML configuration (defaults to device config)")
 	stagingDir := flags.String("staging", "", "host-side staging directory (defaults to a temporary directory)")
-	skipVerifyMedia := flags.Bool("skip-verify-media", false, "skip inspection and repair of existing MP3 metadata")
+	verifyMedia := flags.Bool("verify-media", false, "inspect existing MP3 metadata and repair missing fields")
 	if help, err := parseFlags(flags, args); err != nil {
 		return err
 	} else if help {
 		return nil
 	}
 	return runUpdate(ctx, updateOptions{
-		deviceRoot:      *deviceRoot,
-		configPath:      *configPath,
-		stagingDir:      *stagingDir,
-		skipVerifyMedia: *skipVerifyMedia,
+		deviceRoot:  *deviceRoot,
+		configPath:  *configPath,
+		stagingDir:  *stagingDir,
+		verifyMedia: *verifyMedia,
 	})
 }
 
 type updateOptions struct {
-	deviceRoot      string
-	configPath      string
-	stagingDir      string
-	skipVerifyMedia bool
-	lock            *devicefs.Lock
-	identity        fs.FileInfo
+	deviceRoot  string
+	configPath  string
+	stagingDir  string
+	verifyMedia bool
+	lock        *devicefs.Lock
+	identity    fs.FileInfo
 }
 
 func runUpdate(ctx context.Context, options updateOptions) error {
@@ -85,7 +85,7 @@ func runUpdate(ctx context.Context, options updateOptions) error {
 	if err := devicefs.VerifyRootIdentity(resolvedRoot, identity); err != nil {
 		return fmt.Errorf("before update sync: %w", err)
 	}
-	if err := syncDeviceContext(ctx, syncOptions{deviceRoot: resolvedRoot, configPath: options.configPath, stagingDir: options.stagingDir, skipVerifyMedia: options.skipVerifyMedia, lock: lock, identity: identity}); err != nil {
+	if err := syncDeviceContext(ctx, syncOptions{deviceRoot: resolvedRoot, configPath: options.configPath, stagingDir: options.stagingDir, verifyMedia: options.verifyMedia, lock: lock, identity: identity}); err != nil {
 		return fmt.Errorf("update sync: %w", err)
 	}
 	logger.Info("Sync complete")
@@ -108,11 +108,11 @@ func runUpdate(ctx context.Context, options updateOptions) error {
 }
 
 type daemonOptions struct {
-	deviceRoot      string
-	configPath      string
-	stagingDir      string
-	pollInterval    time.Duration
-	skipVerifyMedia bool
+	deviceRoot   string
+	configPath   string
+	stagingDir   string
+	pollInterval time.Duration
+	verifyMedia  bool
 }
 
 type daemonDevice struct {
@@ -127,12 +127,12 @@ func daemon(parent context.Context, args []string) error {
 	if runtime.GOOS != "linux" {
 		return fmt.Errorf("daemon mode is currently supported on Linux only")
 	}
-	flags := newFlagSet("daemon", "Usage: podsync daemon [-device-root PATH] [-config PATH] [-staging PATH] [-poll-interval DURATION] [-skip-verify-media]")
+	flags := newFlagSet("daemon", "Usage: podsync daemon [-device-root PATH] [-config PATH] [-staging PATH] [-poll-interval DURATION] [-verify-media]")
 	deviceRoot := flags.String("device-root", "", "mounted iPod root (auto-detected if omitted)")
 	configPath := flags.String("config", "", "path to podsync TOML configuration (defaults to device config)")
 	stagingDir := flags.String("staging", "", "host-side staging directory (defaults to a temporary directory)")
 	pollInterval := flags.Duration("poll-interval", 30*time.Second, "how often to check for a mounted iPod")
-	skipVerifyMedia := flags.Bool("skip-verify-media", false, "skip inspection and repair of existing MP3 metadata")
+	verifyMedia := flags.Bool("verify-media", false, "inspect existing MP3 metadata and repair missing fields")
 	if help, err := parseFlags(flags, args); err != nil {
 		return err
 	} else if help {
@@ -145,11 +145,11 @@ func daemon(parent context.Context, args []string) error {
 	ctx, stop := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	return runDaemon(ctx, daemonOptions{
-		deviceRoot:      *deviceRoot,
-		configPath:      *configPath,
-		stagingDir:      *stagingDir,
-		pollInterval:    *pollInterval,
-		skipVerifyMedia: *skipVerifyMedia,
+		deviceRoot:   *deviceRoot,
+		configPath:   *configPath,
+		stagingDir:   *stagingDir,
+		pollInterval: *pollInterval,
+		verifyMedia:  *verifyMedia,
 	})
 }
 
@@ -186,11 +186,11 @@ func daemonLoop(ctx context.Context, options daemonOptions, detect daemonDetecto
 				logger.Info("Device detected; running one update")
 			}
 			err := run(ctx, updateOptions{
-				deviceRoot:      current.root,
-				configPath:      options.configPath,
-				stagingDir:      options.stagingDir,
-				skipVerifyMedia: options.skipVerifyMedia,
-				identity:        current.identity,
+				deviceRoot:  current.root,
+				configPath:  options.configPath,
+				stagingDir:  options.stagingDir,
+				verifyMedia: options.verifyMedia,
+				identity:    current.identity,
 			})
 			if ctx.Err() != nil {
 				return nil

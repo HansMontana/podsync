@@ -39,9 +39,10 @@ Before the first real sync:
 4. Review the selected episode, playlist, and deletion counts.
 5. Run `sync` only after the plan is acceptable.
 
-Normal syncs inspect selected existing MP3 tags and repair missing metadata.
-Use `-skip-verify-media` to use fast filesystem checks only. Large transfers are
-processed in batches targeting 5 GiB or 200 episodes, whichever comes first.
+Sync reuses existing media with filesystem checks by default. Pass
+`-verify-media` to inspect selected existing MP3 tags and repair missing
+metadata. Large transfers are processed in batches targeting 5 GiB or 200
+episodes, whichever comes first.
 
 Only manifest-listed podsync paths are eligible for deletion. Podsync does not
 delete `AUDIO/`, `iPod_Control/`, or other files created outside podsync. Sync
@@ -269,10 +270,10 @@ and verifies all managed files:
 podsync update
 ```
 
-Deep existing-MP3 metadata verification runs by default. To skip it:
+Deep existing-MP3 metadata verification is optional:
 
 ```bash
-podsync update -skip-verify-media
+podsync update -verify-media
 ```
 
 The update workflow stops when refresh has no successful sources or sync fails.
@@ -353,8 +354,8 @@ a pending device-local transaction while SQLite state and the final
 configuration are persisted. If either persistence step is interrupted, the
 next mutating command completes the pending transaction.
 
-Normal syncs inspect selected existing MP3 tags and repair missing metadata; use
-`-skip-verify-media` to avoid this work when needed. This is slower on large
+Normal syncs reuse selected existing MP3s without inspecting their metadata.
+Pass `-verify-media` to inspect and repair missing tags; this is slower on large
 archives. Newly downloaded MP3 files are always normalized.
 
 ## Logging
