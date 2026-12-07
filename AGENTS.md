@@ -727,21 +727,6 @@ Do not rewrite pushed history without explicit approval.
 
 Before amending, verify that the commit is actually local/unpushed rather than assuming.
 
-### Gitmoji
-
-The user likes gitmoji commit messages.
-
-Examples of the project's style:
-
-```text
-✨ Add episode identity model and tests
-✨ Add feed URL normalization and identity
-🧱 Add persistent state invariants
-🗃️ Add SQLite state persistence
-```
-
-Choose a gitmoji that communicates the nature of the change. Do not add one mechanically when it makes the message less clear.
-
 ## Diff discipline
 
 Keep production diffs focused.
