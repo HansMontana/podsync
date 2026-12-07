@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 
 	"github.com/HansMontana/podsync/internal/domain/catalog"
@@ -134,7 +135,7 @@ func TestEpisodeAllowsAdvisoryEnclosureSizeMismatch(t *testing.T) {
 func TestEpisodeRejectsResponseAboveMaximumSize(t *testing.T) {
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "audio/mpeg")
-		w.Header().Set("Content-Length", "2147483649")
+		w.Header().Set("Content-Length", strconv.FormatInt(DefaultMaxEpisodeDownloadSize+1, 10))
 		_, _ = w.Write([]byte("audio"))
 	}))
 	defer server.Close()

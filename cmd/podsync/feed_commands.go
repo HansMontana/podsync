@@ -22,7 +22,7 @@ func feedCommand(ctx context.Context, args []string) error {
 	}
 	switch args[0] {
 	case "list":
-		return listFeeds(args[1:])
+		return listFeeds(ctx, args[1:])
 	case "add":
 		return addFeed(ctx, args[1:])
 	case "remove":
@@ -32,9 +32,9 @@ func feedCommand(ctx context.Context, args []string) error {
 	}
 }
 
-func listFeeds(args []string) error {
+func listFeeds(ctx context.Context, args []string) error {
 	flags := newFlagSet("feed list", "Usage: podsync feed list -device-root PATH")
-	deviceRoot := flags.String("device-root", "", "mounted iPod root (auto-detected if omitted)")
+	deviceRoot := flags.String("device-root", hostConfigFromContext(ctx).Device.Root, "mounted iPod root (auto-detected if omitted)")
 	if help, err := parseFlags(flags, args); err != nil {
 		return err
 	} else if help {
@@ -59,7 +59,7 @@ func listFeeds(args []string) error {
 
 func addFeed(ctx context.Context, args []string) error {
 	flags := newFlagSet("feed add", "Usage: podsync feed add -device-root PATH -id ID -url URL [-config PATH]")
-	deviceRoot := flags.String("device-root", "", "mounted iPod root (auto-detected if omitted)")
+	deviceRoot := flags.String("device-root", hostConfigFromContext(ctx).Device.Root, "mounted iPod root (auto-detected if omitted)")
 	configPath := flags.String("config", "", "path to podsync TOML configuration")
 	id := flags.String("id", "", "source feed ID")
 	feedURL := flags.String("url", "", "source feed URL")
@@ -105,7 +105,7 @@ func addFeed(ctx context.Context, args []string) error {
 
 func removeFeed(ctx context.Context, args []string) error {
 	flags := newFlagSet("feed remove", "Usage: podsync feed remove -device-root PATH -id ID [-config PATH]")
-	deviceRoot := flags.String("device-root", "", "mounted iPod root (auto-detected if omitted)")
+	deviceRoot := flags.String("device-root", hostConfigFromContext(ctx).Device.Root, "mounted iPod root (auto-detected if omitted)")
 	configPath := flags.String("config", "", "path to podsync TOML configuration")
 	id := flags.String("id", "", "source feed ID")
 	if help, err := parseFlags(flags, args); err != nil {
@@ -242,7 +242,7 @@ func reconcile(ctx context.Context, args []string, refresh bool) error {
 		usage = "Usage: podsync refresh -device-root PATH [-config PATH]"
 	}
 	flags := newFlagSet(command, usage)
-	deviceRoot := flags.String("device-root", "", "mounted iPod root (auto-detected if omitted)")
+	deviceRoot := flags.String("device-root", hostConfigFromContext(ctx).Device.Root, "mounted iPod root (auto-detected if omitted)")
 	configPath := flags.String("config", "", "path to podsync TOML configuration (defaults to device config)")
 	if help, err := parseFlags(flags, args); err != nil {
 		return err

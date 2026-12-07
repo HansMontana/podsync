@@ -79,6 +79,8 @@ before the first real sync. Only manifest-listed podsync paths are eligible for
 deletion; generated destinations can be replaced. The iPod remains the
 authoritative location for podsync state.
 
+Optional per-computer defaults for the device root, staging directory, and
+download limit are described in the [user guide](docs/user-guide.md#host-configuration).
 See the [user guide](docs/user-guide.md) for configuration, commands, playback,
 and limitations. See [examples](examples/) for configuration patterns. Build
 and development checks are in [CONTRIBUTING.md](CONTRIBUTING.md).

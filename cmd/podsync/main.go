@@ -9,6 +9,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/HansMontana/podsync/internal/adapters/hostconfig"
 	"github.com/HansMontana/podsync/internal/adapters/httpclient"
 	"github.com/HansMontana/podsync/internal/adapters/logging"
 )
@@ -34,7 +35,16 @@ func main() {
 		command = os.Args[1]
 	}
 	logger.Info("Starting podsync command " + command)
-	if err := run(os.Args[1:]); err != nil {
+	settings := hostconfig.Default()
+	if commandUsesHostConfig(os.Args[1:]) {
+		var err error
+		settings, err = hostconfig.LoadDefault()
+		if err != nil {
+			logger.Error("Command failed: load host config: " + err.Error())
+			os.Exit(1)
+		}
+	}
+	if err := runWithSettings(os.Args[1:], nil, settings); err != nil {
 		logger.Error("Command failed: " + err.Error())
 		os.Exit(1)
 	}
@@ -46,13 +56,39 @@ func commandLogger(component string) *logging.Logger {
 }
 
 func run(args []string) error {
+	return runWithSettings(args, nil, hostconfig.Default())
+}
+
+func runWithSettings(args []string, client *http.Client, settings hostconfig.Config) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	return runContext(withHTTPClient(ctx, httpclient.New(10*time.Minute)), args)
+	if client == nil {
+		client = httpclient.New(10 * time.Minute)
+	}
+	ctx = withHTTPClient(ctx, client)
+	return runContext(withHostConfig(ctx, settings), args)
 }
 
 func runWithHTTPClient(args []string, client *http.Client) error {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	return runContext(withHTTPClient(ctx, client), args)
+	return runWithSettings(args, client, hostconfig.Default())
+}
+
+func commandUsesHostConfig(args []string) bool {
+	if len(args) == 0 {
+		return false
+	}
+	if args[0] == "feed" && len(args) == 1 {
+		return false
+	}
+	for _, arg := range args {
+		if arg == "-h" || arg == "--help" {
+			return false
+		}
+	}
+	switch args[0] {
+	case "reconcile", "refresh", "update", "status", "verify", "feed", "playlist", "briefing", "sync":
+		return true
+	default:
+		return false
+	}
 }

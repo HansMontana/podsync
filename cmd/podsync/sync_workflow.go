@@ -9,6 +9,7 @@ import (
 	"sort"
 
 	devicefs "github.com/HansMontana/podsync/internal/adapters/devicefs"
+	"github.com/HansMontana/podsync/internal/adapters/hostconfig"
 	"github.com/HansMontana/podsync/internal/adapters/logging"
 	"github.com/HansMontana/podsync/internal/adapters/media"
 	"github.com/HansMontana/podsync/internal/adapters/mediaops"
@@ -20,20 +21,23 @@ import (
 )
 
 type syncOptions struct {
-	deviceRoot  string
-	configPath  string
-	stagingDir  string
-	dryRun      bool
-	verifyMedia bool
-	lock        *devicefs.Lock
-	identity    fs.FileInfo
+	deviceRoot      string
+	configPath      string
+	stagingDir      string
+	maxDownloadSize int64
+	dryRun          bool
+	verifyMedia     bool
+	lock            *devicefs.Lock
+	identity        fs.FileInfo
 }
 
 func sync(ctx context.Context, args []string) error {
-	flags := newFlagSet("sync", "Usage: podsync sync -device-root PATH [-config PATH] [-staging PATH] [-dry-run] [-verify-media]")
-	deviceRoot := flags.String("device-root", "", "mounted iPod root (auto-detected if omitted)")
+	settings := hostConfigFromContext(ctx)
+	flags := newFlagSet("sync", "Usage: podsync sync -device-root PATH [-config PATH] [-staging PATH] [-max-download-mib N] [-dry-run] [-verify-media]")
+	deviceRoot := flags.String("device-root", settings.Device.Root, "mounted iPod root (auto-detected if omitted)")
 	configPath := flags.String("config", "", "path to podsync TOML configuration (defaults to device config)")
-	stagingDir := flags.String("staging", "", "host-side staging directory (defaults to a temporary directory)")
+	stagingDir := flags.String("staging", settings.Staging.Directory, "host-side staging parent directory")
+	maxDownloadMiB := flags.Int64("max-download-mib", settings.Downloads.MaxSizeMiB, "maximum download size in MiB")
 	dryRun := flags.Bool("dry-run", false, "show the sync plan without downloading or changing the device")
 	verifyMedia := flags.Bool("verify-media", false, "inspect existing MP3 metadata and repair missing fields")
 	if help, err := parseFlags(flags, args); err != nil {
@@ -41,7 +45,11 @@ func sync(ctx context.Context, args []string) error {
 	} else if help {
 		return nil
 	}
-	return syncDeviceContext(ctx, syncOptions{deviceRoot: *deviceRoot, configPath: *configPath, stagingDir: *stagingDir, dryRun: *dryRun, verifyMedia: *verifyMedia})
+	maxDownloadSize, err := hostconfig.BytesFromMiB(*maxDownloadMiB)
+	if err != nil {
+		return err
+	}
+	return syncDeviceContext(ctx, syncOptions{deviceRoot: *deviceRoot, configPath: *configPath, stagingDir: *stagingDir, maxDownloadSize: maxDownloadSize, dryRun: *dryRun, verifyMedia: *verifyMedia})
 }
 
 func syncDevice(options syncOptions) error {
@@ -64,6 +72,7 @@ func syncDeviceContext(ctx context.Context, options syncOptions) error {
 	deviceRoot := options.deviceRoot
 	configPath := options.configPath
 	stagingDir := options.stagingDir
+	maxDownloadSize := options.maxDownloadSize
 	dryRun := options.dryRun
 	configProvided := configPath != ""
 	logger := logging.New(os.Stderr).WithComponent("sync")
@@ -197,7 +206,7 @@ func syncDeviceContext(ctx context.Context, options syncOptions) error {
 		logger.Info(fmt.Sprintf("Dry run selected %d episodes, writes %d playlists, and deletes %d managed files", len(episodes), len(playlistFiles)-1, len(plan.Deletes)))
 		return nil
 	}
-	episodeOptions := applicationdevice.EpisodeSyncOptions{VerifyMedia: options.verifyMedia, MediaOps: mediaops.New(), Files: devicefs.New(), VerifyDevice: func() error {
+	episodeOptions := applicationdevice.EpisodeSyncOptions{VerifyMedia: options.verifyMedia, MediaOps: mediaops.NewWithMaxDownloadSize(maxDownloadSize), Files: devicefs.New(), VerifyDevice: func() error {
 		return devicefs.VerifyRootIdentity(layout.Root, identity)
 	}}
 	if cfg.Integrations.Rockbox.TagCacheUpdateMarker {

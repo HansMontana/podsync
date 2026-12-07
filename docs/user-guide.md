@@ -52,7 +52,8 @@ the publisher's reported enclosure length, while other unsigned media must
 match the expected length. Existing MP3 metadata is inspected only when
 `-verify-media` is supplied. Preparation progress is reported against the full
 selected episode set, even when the transfer is split into batches.
-Individual episode downloads are limited to 2 GiB and RSS responses to 32 MiB.
+Individual downloads are limited to 5 GiB by default and RSS responses to 32 MiB.
+See [Host Configuration](#host-configuration) for configuring the limit.
 
 ## Build
 
@@ -110,9 +111,54 @@ Run the test suite:
 go test -count=1 ./...
 ```
 
-## Configuration
+## Host Configuration
 
-Validate a host-side TOML file before using it:
+Host settings are optional and belong to the computer, not the iPod. Podsync
+does not create the file automatically. Its location follows Go's
+`os.UserConfigDir` convention:
+
+- Linux: `$XDG_CONFIG_HOME/podsync/config.toml`, or `~/.config/podsync/config.toml`
+  when `XDG_CONFIG_HOME` is unset.
+- macOS: `~/Library/Application Support/podsync/config.toml`.
+
+Example:
+
+```toml
+[device]
+root = "/media/ipod"
+
+[staging]
+directory = "/mnt/large-disk/podsync-staging"
+
+[downloads]
+max_size_mib = 5120
+```
+
+Each setting can be overridden on a run. Precedence is command-line flag, then
+environment variable, then this file, then the default:
+
+| Setting | Command-line flag | Environment variable | Host TOML key | Default |
+| --- | --- | --- | --- | --- |
+| Device root | `-device-root PATH` | `PODSYNC_DEVICE_ROOT` | `device.root` | Detect one mounted device in a standard location |
+| Staging parent | `-staging PATH` | `PODSYNC_STAGING` | `staging.directory` | System temporary directory |
+| Download limit | `-max-download-mib N` | `PODSYNC_MAX_DOWNLOAD_MIB` | `downloads.max_size_mib` | 5120 MiB (5 GiB) |
+
+Configured host paths must be absolute. Command-line and environment path values
+retain their normal filesystem path behavior. The staging path is a parent for a
+temporary per-run directory and must be outside the device root. If no staging
+location is configured, podsync uses the system temporary directory (including
+`TMPDIR` on Linux).
+
+The download limit applies to episode downloads. The settings file is specific
+to this computer; it does not hold podcast or playback state.
+
+The `-config PATH` option is separate: it supplies feed, briefing, and device
+integration settings that belong in `Podsync/podsync.toml` on the iPod. It is
+not the host settings file.
+
+## Device Configuration
+
+Validate a device configuration file before using it:
 
 ```bash
 podsync validate-config -config ./configs/briefing.toml

@@ -25,6 +25,19 @@ func TestDownloadEpisodeReportsUnsupportedMedia(t *testing.T) {
 	}
 }
 
+func TestDownloadEpisodeUsesConfiguredLimit(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "audio/mpeg")
+		_, _ = w.Write([]byte("audio"))
+	}))
+	defer server.Close()
+
+	path, unsupported, err := NewWithMaxDownloadSize(4).DownloadEpisode(context.Background(), server.Client(), catalog.Episode{Enclosure: catalog.Enclosure{URL: server.URL, Type: "audio/mpeg"}}, t.TempDir())
+	if path != "" || unsupported || !errors.Is(err, download.ErrDownloadTooLarge) {
+		t.Fatalf("got path=%q unsupported=%v error=%v", path, unsupported, err)
+	}
+}
+
 func TestOperationsComposeMetadataAdapters(t *testing.T) {
 	path := t.TempDir() + "/episode.mp3"
 	if err := os.WriteFile(path, []byte("audio"), 0o644); err != nil {

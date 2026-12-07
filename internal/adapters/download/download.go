@@ -17,7 +17,8 @@ import (
 var ErrUnsupportedMedia = errors.New("unsupported media type")
 var ErrDownloadTooLarge = errors.New("download exceeds the maximum allowed size")
 
-const maxEpisodeDownloadSize int64 = 2 << 30
+// DefaultMaxEpisodeDownloadSize is the default maximum for one episode download.
+const DefaultMaxEpisodeDownloadSize int64 = 5 << 30
 
 type UnsupportedMediaError struct {
 	ContentType string
@@ -35,7 +36,15 @@ func (e *UnsupportedMediaError) Unwrap() error { return ErrUnsupportedMedia }
 
 // Episode downloads audio into host-side staging storage.
 func Episode(ctx context.Context, client *http.Client, e catalog.Episode, stagingDir string) (path string, err error) {
-	return episode(ctx, client, e, stagingDir, maxEpisodeDownloadSize)
+	return EpisodeWithLimit(ctx, client, e, stagingDir, DefaultMaxEpisodeDownloadSize)
+}
+
+// EpisodeWithLimit downloads one episode using a maximum response size in bytes.
+func EpisodeWithLimit(ctx context.Context, client *http.Client, e catalog.Episode, stagingDir string, maxSize int64) (path string, err error) {
+	if maxSize <= 0 {
+		return "", fmt.Errorf("maximum download size must be positive")
+	}
+	return episode(ctx, client, e, stagingDir, maxSize)
 }
 
 func episode(ctx context.Context, client *http.Client, e catalog.Episode, stagingDir string, maxSize int64) (path string, err error) {
