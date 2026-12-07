@@ -76,7 +76,8 @@ deletion; generated destinations can be replaced. The iPod remains the
 authoritative location for podsync state.
 
 See the [user guide](docs/user-guide.md) for configuration, commands, playback,
-and limitations. See [examples](examples/) for configuration patterns.
+and limitations. See [examples](examples/) for configuration patterns. Build
+and development checks are in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Architecture
 
