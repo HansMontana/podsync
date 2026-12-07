@@ -53,3 +53,11 @@ jobs:
             --title "podsync ${GITHUB_REF_NAME}" \
             --generate-notes \
             dist/*
+
+  smoke:
+    needs: release
+    permissions:
+      contents: read
+    uses: ./.github/workflows/release-smoke.yml
+    with:
+      tag: ${{ github.ref_name }}
