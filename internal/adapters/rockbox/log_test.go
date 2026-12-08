@@ -15,7 +15,7 @@ func TestParseLogRetainsPartialPlaybackAsSkipped(t *testing.T) {
 		t.Fatalf("got %d records, want 1", len(records))
 	}
 	record := records[0]
-	if !record.Known || record.PlayCount != 1 || !record.Skipped {
+	if !record.Known || !record.LogKnown || !record.LogCompleted || record.PlayCount != 1 || !record.Skipped {
 		t.Fatalf("got record %+v", record)
 	}
 }

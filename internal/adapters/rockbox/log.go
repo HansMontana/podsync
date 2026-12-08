@@ -110,8 +110,10 @@ func parseLogLine(byPath map[string]Record, raw []byte) {
 	}
 	current := byPath[key]
 	current.Path = parts[3]
+	current.LogKnown = true
 	if elapsed >= length-length/10 {
 		current.PlayCount++
+		current.LogCompleted = true
 	} else {
 		current.Skipped = true
 	}

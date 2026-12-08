@@ -13,11 +13,13 @@ import (
 )
 
 type Record struct {
-	Path       string
-	Known      bool
-	PlayCount  int
-	LastPlayed time.Time
-	Skipped    bool
+	Path         string
+	Known        bool
+	PlayCount    int
+	LastPlayed   time.Time
+	Skipped      bool
+	LogKnown     bool
+	LogCompleted bool
 }
 
 type hashedState struct {
@@ -40,6 +42,8 @@ func MergeRecords(records []Record) []Record {
 		current.Known = true
 		current.PlayCount += record.PlayCount
 		current.Skipped = current.Skipped || record.Skipped
+		current.LogKnown = current.LogKnown || record.LogKnown
+		current.LogCompleted = current.LogCompleted || record.LogCompleted
 		if record.LastPlayed.After(current.LastPlayed) {
 			current.LastPlayed = record.LastPlayed
 		}
@@ -55,8 +59,8 @@ func MergeRecords(records []Record) []Record {
 	return result
 }
 
-// PreferRecords keeps primary records when both sources contain a path and
-// uses fallback records only for paths missing from the primary source.
+// PreferRecords keeps TagCache counts while merging matching playback-log
+// completion, partial-playback, and timestamp evidence. Logs fill missing paths.
 func PreferRecords(primary, fallback []Record) []Record {
 	byPath := make(map[string]Record, len(primary)+len(fallback))
 	for _, record := range primary {
@@ -86,6 +90,8 @@ func PreferRecords(primary, fallback []Record) []Record {
 				current.LastPlayed = record.LastPlayed
 			}
 			current.Skipped = current.Skipped || record.Skipped
+			current.LogKnown = current.LogKnown || record.LogKnown
+			current.LogCompleted = current.LogCompleted || record.LogCompleted
 			byPath[key] = current
 		}
 	}
@@ -147,6 +153,8 @@ func mergeState(current domainplayback.State, record Record) domainplayback.Stat
 		current.LastPlayed = record.LastPlayed
 	}
 	current.Skipped = current.Skipped || record.Skipped
+	current.LogKnown = current.LogKnown || record.LogKnown
+	current.LogCompleted = current.LogCompleted || record.LogCompleted
 	return current
 }
 

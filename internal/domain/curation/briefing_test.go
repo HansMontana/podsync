@@ -87,6 +87,28 @@ func TestBuildDoesNotBackfillSkippedBriefingSection(t *testing.T) {
 	}
 }
 
+func TestBuildKeepsPartialLogConsumedDespiteTagCacheCount(t *testing.T) {
+	cfg := Config{
+		Sources: []SourceFeed{{ID: "one", URL: "https://example.com/one.xml"}},
+		Feeds:   []LogicalFeed{{ID: "first", Source: "one", Order: NewestFirst}},
+		Briefings: []Briefing{{ID: "morning", Sections: []BriefingSection{{
+			Feed: "first", Order: NewestFirst, Limit: 1, UnplayedOnly: true,
+		}}}},
+	}
+	episode := catalog.Episode{FeedID: 1, GUID: "partial", PublishedAt: time.Date(2026, 9, 2, 0, 0, 0, 0, time.UTC)}
+	state := playback.State{Known: true, PlayCount: 3, LogKnown: true, Skipped: true}
+	plan, err := Build(cfg, catalog.Catalog{
+		Feeds:    []catalog.Feed{{ID: 1, URL: "https://example.com/one.xml"}},
+		Episodes: []catalog.Episode{episode},
+	}, "morning", map[string]playback.State{episode.IdentityKey(): state})
+	if err != nil {
+		t.Fatalf("Build() returned error: %v", err)
+	}
+	if len(plan.Episodes) != 0 {
+		t.Fatalf("partial episode should remain consumed by the briefing: %+v", plan.Episodes)
+	}
+}
+
 func TestBuildFiltersConsumedEpisodesWithinBriefingWindowWithoutBackfill(t *testing.T) {
 	cfg := Config{
 		Sources: []SourceFeed{{ID: "one", URL: "https://example.com/one.xml"}},

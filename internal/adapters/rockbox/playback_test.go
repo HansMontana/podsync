@@ -36,9 +36,35 @@ func TestForEpisodesMatchesManagedExtractedExtension(t *testing.T) {
 func TestForEpisodesPreservesSkippedState(t *testing.T) {
 	current := catalog.Episode{FeedID: 2, GUID: "one", Enclosure: catalog.Enclosure{URL: "https://example.com/one.mp3", Type: "audio/mpeg"}}
 	resolver := media.Resolver{2: "podcast"}
-	state := ForEpisodesWithResolver([]catalog.Episode{current}, []Record{{Path: "/" + resolver.RelativePathFor(current), Known: true, Skipped: true}}, resolver)[current.IdentityKey()]
-	if !state.Skipped || !state.Consumed() || state.Played() {
+	state := ForEpisodesWithResolver([]catalog.Episode{current}, []Record{{Path: "/" + resolver.RelativePathFor(current), Known: true, LogKnown: true, Skipped: true}}, resolver)[current.IdentityKey()]
+	if !state.LogKnown || !state.Skipped || !state.Consumed() || state.Played() {
 		t.Fatalf("got playback state %+v", state)
+	}
+}
+
+func TestCompletedLogSessionSurvivesPartialReplayAcrossRotatedLogs(t *testing.T) {
+	current := catalog.Episode{FeedID: 2, GUID: "one", Enclosure: catalog.Enclosure{URL: "https://example.com/one.mp3", Type: "audio/mpeg"}}
+	path := "/" + (media.Resolver{2: "podcast"}).RelativePathFor(current)
+	completeLog, err := ParseLog(strings.NewReader("1700000000:60000:60000:" + path + "\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	partialLog, err := ParseLog(strings.NewReader("1700000100:15000:60000:" + path + "\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, records := range [][]Record{
+		append(append([]Record(nil), completeLog...), partialLog...),
+		append(append([]Record(nil), partialLog...), completeLog...),
+	} {
+		merged := PreferRecords(
+			[]Record{{Path: path, Known: true, PlayCount: 3}},
+			MergeRecords(records),
+		)
+		state := ForEpisodesWithResolver([]catalog.Episode{current}, merged, media.Resolver{2: "podcast"})[current.IdentityKey()]
+		if !state.Played() || !state.Skipped || !state.LogCompleted {
+			t.Fatalf("completed log evidence was lost: %+v", state)
+		}
 	}
 }
 
@@ -103,8 +129,8 @@ func TestMergeRecordsIgnoresUnknownCounts(t *testing.T) {
 func TestPreferRecordsUsesFallbackForMissingPaths(t *testing.T) {
 	primary := []Record{{Path: "/Podcasts/one.mp3", Known: true, PlayCount: 2}}
 	fallback := []Record{
-		{Path: "/Podcasts/one.mp3", Known: true, PlayCount: 9},
-		{Path: "/Podcasts/two.mp3", Known: true, PlayCount: 1},
+		{Path: "/Podcasts/one.mp3", Known: true, PlayCount: 9, LogKnown: true, LogCompleted: true},
+		{Path: "/Podcasts/two.mp3", Known: true, PlayCount: 1, LogKnown: true, LogCompleted: true},
 	}
 	got := PreferRecords(primary, fallback)
 	if len(got) != 2 {
@@ -144,7 +170,7 @@ func TestParseLogAcceptsRockboxVolumePrefixedPaths(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ParseLog() returned error: %v", err)
 	}
-	if len(records) != 1 || records[0].PlayCount != 1 {
+	if len(records) != 1 || records[0].PlayCount != 1 || !records[0].LogKnown || !records[0].LogCompleted {
 		t.Fatalf("got records %+v", records)
 	}
 }
@@ -152,7 +178,7 @@ func TestParseLogAcceptsRockboxVolumePrefixedPaths(t *testing.T) {
 func TestParseLogKeepsPartialAndRejectsMalformedPlayback(t *testing.T) {
 	log := "1700000000:17999:20000:/Podcasts/podcast/episode.mp3\n1700000000:20001:20000:/Podcasts/podcast/episode.mp3\n"
 	records, err := ParseLog(strings.NewReader(log))
-	if err != nil || len(records) != 1 || !records[0].Skipped {
+	if err != nil || len(records) != 1 || !records[0].LogKnown || records[0].LogCompleted || !records[0].Skipped {
 		t.Fatalf("got records %+v, error %v", records, err)
 	}
 }
@@ -170,18 +196,21 @@ func TestParseLogClassifiesNinetyPercentCompletion(t *testing.T) {
 	}
 	for _, record := range records {
 		if strings.HasSuffix(record.Path, "short.mp3") {
-			if !record.Skipped || record.PlayCount != 0 {
+			if !record.LogKnown || record.LogCompleted || !record.Skipped || record.PlayCount != 0 {
 				t.Fatalf("did not classify sub-90%% playback as skipped: %+v", record)
 			}
-		} else if record.Skipped || record.PlayCount != 1 {
+		} else if !record.LogKnown || !record.LogCompleted || record.Skipped || record.PlayCount != 1 {
 			t.Fatalf("misclassified completed playback: %+v", record)
 		}
 	}
 }
 
 func TestPreferRecordsKeepsPlayedLogEvidence(t *testing.T) {
-	got := PreferRecords([]Record{{Path: "/Podcasts/one.mp3", Known: true}}, []Record{{Path: "/Podcasts/one.mp3", Known: true, PlayCount: 1}})
-	if len(got) != 1 || got[0].PlayCount != 1 {
+	got := PreferRecords(
+		[]Record{{Path: "/Podcasts/one.mp3", Known: true}},
+		[]Record{{Path: "/Podcasts/one.mp3", Known: true, PlayCount: 1, LogKnown: true, LogCompleted: true}},
+	)
+	if len(got) != 1 || got[0].PlayCount != 1 || !got[0].LogKnown || !got[0].LogCompleted {
 		t.Fatalf("got records %+v", got)
 	}
 }
@@ -209,7 +238,7 @@ func TestTagCacheCountAndPartialPlaybackLogRemainSeparateEvidence(t *testing.T) 
 		partialLog,
 	)
 	state := ForEpisodesWithResolver([]catalog.Episode{current}, merged, resolver)[current.IdentityKey()]
-	if !state.Played() || !state.Skipped || !state.Consumed() || state.PlayCount != 1 {
+	if state.Played() || !state.LogKnown || state.LogCompleted || !state.Skipped || !state.Consumed() || state.PlayCount != 1 {
 		t.Fatalf("combined TagCache/log playback state = %+v", state)
 	}
 }
@@ -218,7 +247,7 @@ func TestPreferRecordsKeepsFallbackLastPlayedTimestamp(t *testing.T) {
 	playedAt := time.Date(2026, 9, 23, 12, 0, 0, 0, time.UTC)
 	got := PreferRecords(
 		[]Record{{Path: "/Podcasts/one.mp3", Known: true, PlayCount: 2}},
-		[]Record{{Path: "/Podcasts/one.mp3", Known: true, PlayCount: 1, LastPlayed: playedAt}},
+		[]Record{{Path: "/Podcasts/one.mp3", Known: true, PlayCount: 1, LastPlayed: playedAt, LogKnown: true, LogCompleted: true}},
 	)
 	if len(got) != 1 || got[0].PlayCount != 2 || !got[0].LastPlayed.Equal(playedAt) {
 		t.Fatalf("got records %+v", got)

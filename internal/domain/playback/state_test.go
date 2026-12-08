@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-func TestStatePlayedRequiresKnownPositivePlayCount(t *testing.T) {
+func TestStatePlayedUsesLogEvidenceBeforeTagCacheCount(t *testing.T) {
 	tests := []struct {
 		name  string
 		state State
@@ -15,6 +15,10 @@ func TestStatePlayedRequiresKnownPositivePlayCount(t *testing.T) {
 		{name: "known with no count", state: State{Known: true}, want: false},
 		{name: "known with negative count", state: State{Known: true, PlayCount: -1}, want: false},
 		{name: "known with count", state: State{Known: true, PlayCount: 1, LastPlayed: time.Unix(1, 0)}, want: true},
+		{name: "partial log overrides positive tagcache count", state: State{Known: true, PlayCount: 3, LogKnown: true, Skipped: true}, want: false},
+		{name: "any completed log session counts despite later partial log", state: State{Known: true, PlayCount: 3, LogKnown: true, LogCompleted: true, Skipped: true}, want: true},
+		{name: "complete log counts without tagcache record", state: State{Known: true, LogKnown: true, LogCompleted: true}, want: true},
+		{name: "partial log without tagcache count", state: State{Known: true, LogKnown: true, Skipped: true}, want: false},
 	}
 
 	for _, test := range tests {
