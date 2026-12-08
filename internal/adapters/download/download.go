@@ -133,10 +133,11 @@ func episodeWithOptions(ctx context.Context, client *http.Client, e catalog.Epis
 	if err != nil {
 		return "", fmt.Errorf("create staging file: %w", err)
 	}
-	path = file.Name()
+	stagedPath := file.Name()
+	path = stagedPath
 	defer func() {
 		if err != nil {
-			_ = os.Remove(path)
+			_ = os.Remove(stagedPath)
 		}
 	}()
 

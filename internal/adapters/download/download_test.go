@@ -1,13 +1,16 @@
 package download
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strconv"
+	"sync"
 	"testing"
 
 	"github.com/HansMontana/podsync/internal/domain/catalog"
@@ -188,8 +191,106 @@ func TestEpisodeRejectsChunkedResponseAboveMaximumSize(t *testing.T) {
 	}))
 	defer server.Close()
 
-	_, err := episode(context.Background(), server.Client(), catalog.Episode{Enclosure: catalog.Enclosure{URL: server.URL, Type: "audio/mpeg"}}, t.TempDir(), testLimit)
+	staging := t.TempDir()
+	_, err := episode(context.Background(), server.Client(), catalog.Episode{Enclosure: catalog.Enclosure{URL: server.URL, Type: "audio/mpeg"}}, staging, testLimit)
 	if !errors.Is(err, ErrDownloadTooLarge) {
 		t.Fatalf("Episode() error = %v, want size error", err)
+	}
+	assertStagingDirectoryEmpty(t, staging)
+}
+
+func TestEpisodeRemovesTemporaryFileAfterResponseReadFailure(t *testing.T) {
+	staging := t.TempDir()
+	client := clientWithTestResponseBody(&testResponseBody{
+		data: bytes.Repeat([]byte{'a'}, 512),
+		err:  errors.New("injected response read failure"),
+	})
+	_, err := EpisodeWithLimit(
+		context.Background(), client,
+		catalog.Episode{Enclosure: catalog.Enclosure{URL: "https://example.com/episode", Type: "audio/ogg"}},
+		staging, 1024,
+	)
+	if err == nil {
+		t.Fatal("EpisodeWithLimit() accepted a response body read failure")
+	}
+	assertStagingDirectoryEmpty(t, staging)
+}
+
+func TestEpisodeRemovesTemporaryFileAfterCancellationDuringResponseRead(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	staging := t.TempDir()
+	enteredRead := make(chan struct{})
+	client := clientWithTestResponseBody(&testResponseBody{
+		data:          bytes.Repeat([]byte{'a'}, 512),
+		waitForCancel: ctx,
+		enteredRead:   enteredRead,
+	})
+	result := make(chan error, 1)
+	go func() {
+		_, err := EpisodeWithLimit(
+			ctx, client,
+			catalog.Episode{Enclosure: catalog.Enclosure{URL: "https://example.com/episode", Type: "audio/ogg"}},
+			staging, 1024,
+		)
+		result <- err
+	}()
+	<-enteredRead
+	cancel()
+	if err := <-result; !errors.Is(err, context.Canceled) {
+		t.Fatalf("EpisodeWithLimit() error = %v, want context cancellation", err)
+	}
+	assertStagingDirectoryEmpty(t, staging)
+}
+
+type roundTripperFunc func(*http.Request) (*http.Response, error)
+
+func (roundTrip roundTripperFunc) RoundTrip(request *http.Request) (*http.Response, error) {
+	return roundTrip(request)
+}
+
+type testResponseBody struct {
+	data          []byte
+	err           error
+	waitForCancel context.Context
+	enteredRead   chan struct{}
+	once          sync.Once
+}
+
+func (body *testResponseBody) Read(buffer []byte) (int, error) {
+	if len(body.data) > 0 {
+		count := copy(buffer, body.data)
+		body.data = body.data[count:]
+		return count, nil
+	}
+	if body.waitForCancel != nil {
+		body.once.Do(func() { close(body.enteredRead) })
+		<-body.waitForCancel.Done()
+		return 0, body.waitForCancel.Err()
+	}
+	return 0, body.err
+}
+
+func (*testResponseBody) Close() error { return nil }
+
+func clientWithTestResponseBody(body io.ReadCloser) *http.Client {
+	return &http.Client{Transport: roundTripperFunc(func(*http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Status:     "200 OK",
+			Header:     http.Header{"Content-Type": []string{"audio/ogg"}},
+			Body:       body,
+		}, nil
+	})}
+}
+
+func assertStagingDirectoryEmpty(t *testing.T, staging string) {
+	t.Helper()
+	entries, err := os.ReadDir(staging)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("failed download left staging files: %v", entries)
 	}
 }
