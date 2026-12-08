@@ -156,36 +156,6 @@ func EpisodesWithResolverAndProgressAndWarningsWithOptionsResult(ctx context.Con
 	return EpisodeSyncResult{MediaChanged: mediaChanged}, nil
 }
 
-func pendingManagedPaths(episodes []catalog.Episode, playlists []PlaylistFile, resolver PathResolver, preserve []string) []string {
-	paths := make([]string, 0, len(episodes)+len(playlists)+len(preserve))
-	for _, current := range episodes {
-		paths = append(paths, resolver.RelativePathFor(current))
-	}
-	for _, playlist := range playlists {
-		if playlist.Relative != "Podsync/managed-files.txt" {
-			paths = append(paths, playlist.Relative)
-		}
-	}
-	paths = appendUniquePaths(paths, preserve)
-	return paths
-}
-
-func appendUniquePaths(paths, additions []string) []string {
-	result := append([]string(nil), paths...)
-	seen := make(map[string]struct{}, len(result)+len(additions))
-	for _, path := range result {
-		seen[path] = struct{}{}
-	}
-	for _, path := range additions {
-		if _, exists := seen[path]; exists {
-			continue
-		}
-		result = append(result, path)
-		seen[path] = struct{}{}
-	}
-	return result
-}
-
 func syncEpisodeBatch(ctx context.Context, client *http.Client, stagingDir, deviceRoot string, episodes []catalog.Episode, playlists []PlaylistFile, managed []string, feedNames map[int64]string, resolver PathResolver, signatures map[string]string, options EpisodeSyncOptions, skipped map[string]struct{}, progress ProgressFunc, fileProgress FileProgressFunc, warning WarningFunc) (bool, error) {
 	var copies []FileCopy
 	var keep []string
