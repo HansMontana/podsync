@@ -62,7 +62,7 @@ go build -o podsync ./cmd/podsync
    ./podsync refresh -device-root /media/ipod
    ```
 
-5. Preview the selected files and managed deletions:
+5. Preview selected files, Trash retention, and managed deletions:
 
    ```bash
    ./podsync sync -device-root /media/ipod -dry-run

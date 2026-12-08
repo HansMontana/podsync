@@ -5,7 +5,8 @@ examples for documentation and testing, not recommendations or endorsements
 of the listed podcasts and news sources.
 
 - `podcasts.toml` shows ordinary podcast sources with artist metadata, bounded
-  queues, ordering, unplayed-only selection, and an unlimited archive feed.
+  queues, ordering, unplayed-only selection, an unlimited archive feed, and a
+  global Trash playlist with a configurable title and limit.
 - `daily-briefing.toml` shows several sources partitioned into logical feeds
   with artist metadata, filtering, and one ordered briefing.
 

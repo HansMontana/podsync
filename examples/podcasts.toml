@@ -40,3 +40,7 @@ order = "oldest_first"
 archive = true
 limit = 0
 unplayed_only = false
+
+[trash]
+title = "Trash"
+limit = 100

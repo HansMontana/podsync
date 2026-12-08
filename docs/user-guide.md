@@ -34,7 +34,8 @@ Before the first real sync:
 1. Mount the iPod normally.
 2. Check the mount path and device contents.
 3. Run `sync --dry-run`.
-4. Review the selected episode, playlist, and deletion counts.
+4. Review the selected episodes, Trash additions and retained entries, and the
+   managed files listed for deletion.
 5. Run `sync` only after the plan is acceptable.
 
 Sync reuses existing media with filesystem checks by default. Pass
@@ -245,6 +246,42 @@ Podsync does not use environment-configured HTTP proxies for these requests.
 `feed.order`, `briefing.section.order`, and `briefing.section.limit` are
 required. A briefing section uses its referenced logical feed's source and
 filter, but uses its own ordering, limit, and `unplayed_only` setting.
+
+## Trash Playlist
+
+An optional `[trash]` section keeps a bounded, device-local buffer of managed
+episode audio that is no longer selected by any logical-feed playlist or
+briefing:
+
+```toml
+[trash]
+title = "Recently Removed"
+limit = 100
+```
+
+The title determines the generated playlist filename (after the same safe-name
+sanitization used for other playlists). If omitted or blank, the filename is
+`Trash.m3u8`. The limit must be positive and counts unique episodes across all
+feeds.
+
+Trash includes only audio already managed on the iPod; it does not download
+extra episodes. An episode skipped in one briefing stays active if another feed
+or briefing still selects it. Otherwise, when sync would remove its audio, it
+enters Trash rather than being deleted immediately. The playlist is ordered by
+when each episode entered Trash, newest first. That admission time is retained
+across computers and syncs; publication date and then a stable identity/path
+break ties when entries are admitted together.
+
+When Trash exceeds its limit, entries that fall outside the retained set become
+eligible for deletion. Enabling Trash for the first time can therefore delete
+managed files beyond the configured limit. Use `sync --dry-run` first; it lists
+the paths being added, retained, and deleted. Files still present after their
+RSS metadata disappears use their managed filename as a playlist display
+fallback and are not assigned a domain episode identity from that filename.
+
+Changing `title` renames the playlist without resetting admission times. If the
+section is removed, podsync preserves the last Trash playlist and its retained
+audio instead of clearing them. Restore `[trash]` to resume managing the list.
 
 ## Briefings
 
@@ -478,9 +515,10 @@ remove stale `podsync-staging-*` directories after confirming no sync is
 running.
 
 On the iPod, only manifest-listed podsync paths can be deleted. Played episodes
-can be removed from a logical feed using `unplayed_only = true`; this is the
-intended rolling-queue behavior. Files outside podsync-managed paths are not
-deleted.
+can leave a logical feed using `unplayed_only = true`; if Trash is enabled, audio
+that is no longer selected anywhere is retained there until it falls outside the
+global limit. Without Trash, it is eligible for normal managed-file cleanup.
+Files outside podsync-managed paths are not deleted.
 
 ## Current Limitations
 
