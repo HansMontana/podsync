@@ -7,8 +7,7 @@ import (
 )
 
 func TestLoadDefaultUsesDefaultsWhenConfigIsMissing(t *testing.T) {
-	configHome := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", configHome)
+	configPath := testDefaultConfigPath(t)
 	t.Setenv("PODSYNC_DEVICE_ROOT", "/environment/ipod")
 	t.Setenv("PODSYNC_STAGING", "/environment/staging")
 	t.Setenv("PODSYNC_MAX_DOWNLOAD_MIB", "invalid")
@@ -18,7 +17,7 @@ func TestLoadDefaultUsesDefaultsWhenConfigIsMissing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(configHome, "podsync", "config.toml")); !os.IsNotExist(err) {
+	if _, err := os.Stat(configPath); !os.IsNotExist(err) {
 		t.Fatalf("LoadDefault() created a missing host config, stat error = %v", err)
 	}
 	if config.Device.Root != "" || config.Staging.Directory != "" {
@@ -39,9 +38,7 @@ func TestLoadDefaultUsesDefaultsWhenConfigIsMissing(t *testing.T) {
 }
 
 func TestLoadDefaultFindsConfigIndependentOfWorkingDirectory(t *testing.T) {
-	configHome := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", configHome)
-	configPath := filepath.Join(configHome, "podsync", "config.toml")
+	configPath := testDefaultConfigPath(t)
 	if err := os.MkdirAll(filepath.Dir(configPath), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -60,22 +57,25 @@ func TestLoadDefaultFindsConfigIndependentOfWorkingDirectory(t *testing.T) {
 }
 
 func TestCacheDirectoryUsesPlatformCacheRoot(t *testing.T) {
-	cacheHome := t.TempDir()
-	t.Setenv("XDG_CACHE_HOME", cacheHome)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, ".cache"))
+	cacheRoot, err := os.UserCacheDir()
+	if err != nil {
+		t.Fatal(err)
+	}
 	path, err := Default().CacheDirectory()
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := filepath.Join(cacheHome, "podsync", "episode-cache-v1")
+	want := filepath.Join(cacheRoot, "podsync", "episode-cache-v1")
 	if path != want {
 		t.Fatalf("CacheDirectory() = %q, want %q", path, want)
 	}
 }
 
 func TestLoadDefaultIgnoresPodsyncEnvironmentVariables(t *testing.T) {
-	configHome := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", configHome)
-	configPath := filepath.Join(configHome, "podsync", "config.toml")
+	configPath := testDefaultConfigPath(t)
 	if err := os.MkdirAll(filepath.Dir(configPath), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -148,10 +148,22 @@ func TestLoadAllowsDisabledCache(t *testing.T) {
 }
 
 func TestLoadDefaultIgnoresInvalidPodsyncEnvironmentLimits(t *testing.T) {
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	testDefaultConfigPath(t)
 	t.Setenv("PODSYNC_MAX_DOWNLOAD_MIB", "not-a-number")
 	t.Setenv("PODSYNC_CACHE_MAX_MIB", "not-a-number")
 	if _, err := LoadDefault(); err != nil {
 		t.Fatalf("LoadDefault() should ignore legacy environment values: %v", err)
 	}
+}
+
+func testDefaultConfigPath(t *testing.T) string {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	configDirectory, err := os.UserConfigDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return filepath.Join(configDirectory, "podsync", "config.toml")
 }
