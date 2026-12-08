@@ -36,12 +36,14 @@ Before the first real sync:
 5. Run `sync` only after the plan is acceptable.
 
 Podsync reuses existing podcast audio. Use `-verify-media` if you want it to
-inspect existing MP3 tags. Each episode download is limited to 5 GiB by default;
-see [Host Configuration](#host-configuration) to change that limit.
+inspect existing MP3 tags; new MP3 downloads are tagged automatically. Each
+episode download is limited to 5 GiB by default; see
+[Host Configuration](#host-configuration) to change that limit.
 
 Podsync only deletes files it manages. Your music and other files outside its
 podcast and playlist folders are left alone. Review `sync --dry-run` before
-applying a plan that includes deletions.
+applying a plan that includes deletions. Sync also updates podsync-generated
+podcast and playlist files to match the current configuration.
 
 ## Build
 
@@ -73,6 +75,16 @@ max_size_mib = 5120
 Command-line options override these defaults. The staging directory must be
 outside the iPod. Downloads are limited to 5 GiB each by default; host settings
 do not contain podcast or playback state.
+
+| Setting | TOML key | Environment variable | Command-line option | Default |
+| --- | --- | --- | --- | --- |
+| Device root | `device.root` | `PODSYNC_DEVICE_ROOT` | `-device-root PATH` | Detect one mounted device in a standard location |
+| Staging parent | `staging.directory` | `PODSYNC_STAGING` | `-staging PATH` | System temporary directory |
+| Episode download limit | `downloads.max_size_mib` | `PODSYNC_MAX_DOWNLOAD_MIB` | `-max-download-mib N` | 5120 MiB (5 GiB) |
+
+Precedence is command line, environment, host config, then default. Configured
+host paths must be absolute, and the staging directory must remain outside the
+iPod.
 
 ## Video-audio fallback
 
