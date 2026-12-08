@@ -70,21 +70,31 @@ directory = "/mnt/large-disk/podsync-staging"
 
 [downloads]
 max_size_mib = 5120
+
+[cache]
+max_size_mib = 2048
 ```
 
 Command-line options override these defaults. The staging directory must be
 outside the iPod. Downloads are limited to 5 GiB each by default; host settings
-do not contain podcast or playback state.
+do not contain podcast or playback state. Original episode downloads are cached
+on the host, up to 2 GiB by default; cache contents are disposable.
 
 | Setting | TOML key | Environment variable | Command-line option | Default |
 | --- | --- | --- | --- | --- |
 | Device root | `device.root` | `PODSYNC_DEVICE_ROOT` | `-device-root PATH` | Detect one mounted device in a standard location |
 | Staging parent | `staging.directory` | `PODSYNC_STAGING` | `-staging PATH` | System temporary directory |
 | Episode download limit | `downloads.max_size_mib` | `PODSYNC_MAX_DOWNLOAD_MIB` | `-max-download-mib N` | 5120 MiB (5 GiB) |
+| Episode cache limit | `cache.max_size_mib` | `PODSYNC_CACHE_MAX_MIB` | — | 2048 MiB (2 GiB); `0` disables caching |
 
 Precedence is command line, environment, host config, then default. Configured
 host paths must be absolute, and the staging directory must remain outside the
-iPod.
+iPod. The cache uses the platform's user cache directory at
+`podsync/episode-cache-v1`; its size limit applies only to cached originals.
+Episodes larger than the cache limit are downloaded normally and not retained.
+Delete that cache directory while podsync is not running to clear it. Cache
+entries are keyed by enclosure URL, type, and reported length, so a publisher
+changing media bytes without changing those fields is not detected automatically.
 
 ## Video-audio fallback
 

@@ -13,6 +13,7 @@ import (
 
 const (
 	defaultMaxDownloadMiB int64 = 5120
+	defaultMaxCacheMiB    int64 = 2048
 	bytesPerMiB           int64 = 1 << 20
 )
 
@@ -20,6 +21,7 @@ type Config struct {
 	Device    DeviceConfig   `toml:"device"`
 	Staging   StagingConfig  `toml:"staging"`
 	Downloads DownloadConfig `toml:"downloads"`
+	Cache     CacheConfig    `toml:"cache"`
 }
 
 type DeviceConfig struct {
@@ -34,8 +36,15 @@ type DownloadConfig struct {
 	MaxSizeMiB int64 `toml:"max_size_mib"`
 }
 
+type CacheConfig struct {
+	MaxSizeMiB int64 `toml:"max_size_mib"`
+}
+
 func Default() Config {
-	return Config{Downloads: DownloadConfig{MaxSizeMiB: defaultMaxDownloadMiB}}
+	return Config{
+		Downloads: DownloadConfig{MaxSizeMiB: defaultMaxDownloadMiB},
+		Cache:     CacheConfig{MaxSizeMiB: defaultMaxCacheMiB},
+	}
 }
 
 func DefaultPath() (string, error) {
@@ -44,6 +53,18 @@ func DefaultPath() (string, error) {
 		return "", fmt.Errorf("locate user config directory: %w", err)
 	}
 	return filepath.Join(directory, "podsync", "config.toml"), nil
+}
+
+func (Config) CacheDirectory() (string, error) {
+	directory, err := os.UserCacheDir()
+	if err != nil {
+		return "", fmt.Errorf("locate user cache directory: %w", err)
+	}
+	path := filepath.Join(directory, "podsync", "episode-cache-v1")
+	if !filepath.IsAbs(path) {
+		return "", fmt.Errorf("user cache directory must be an absolute path")
+	}
+	return path, nil
 }
 
 func LoadDefault() (Config, error) {
@@ -62,6 +83,9 @@ func LoadDefault() (Config, error) {
 		return Config{}, err
 	}
 	if _, err := config.DownloadLimitBytes(); err != nil {
+		return Config{}, err
+	}
+	if _, err := config.CacheLimitBytes(); err != nil {
 		return Config{}, err
 	}
 	return config, nil
@@ -94,6 +118,19 @@ func (c Config) DownloadLimitBytes() (int64, error) {
 	return BytesFromMiB(c.Downloads.MaxSizeMiB)
 }
 
+func (c Config) CacheLimitBytes() (int64, error) {
+	if c.Cache.MaxSizeMiB == 0 {
+		return 0, nil
+	}
+	if c.Cache.MaxSizeMiB < 0 {
+		return 0, fmt.Errorf("maximum cache size must not be negative")
+	}
+	if c.Cache.MaxSizeMiB > math.MaxInt64/bytesPerMiB {
+		return 0, fmt.Errorf("maximum cache size overflows bytes")
+	}
+	return c.Cache.MaxSizeMiB * bytesPerMiB, nil
+}
+
 func BytesFromMiB(maxSizeMiB int64) (int64, error) {
 	if maxSizeMiB <= 0 {
 		return 0, fmt.Errorf("maximum download size must be a positive number of MiB")
@@ -112,6 +149,10 @@ func (c Config) validateFileValues() error {
 		return fmt.Errorf("staging.directory must be an absolute path")
 	}
 	_, err := c.DownloadLimitBytes()
+	if err != nil {
+		return err
+	}
+	_, err = c.CacheLimitBytes()
 	return err
 }
 
@@ -128,6 +169,13 @@ func applyEnvironment(config *Config) error {
 			return fmt.Errorf("parse PODSYNC_MAX_DOWNLOAD_MIB: %w", err)
 		}
 		config.Downloads.MaxSizeMiB = limit
+	}
+	if value, exists := os.LookupEnv("PODSYNC_CACHE_MAX_MIB"); exists && value != "" {
+		limit, err := strconv.ParseInt(value, 10, 64)
+		if err != nil {
+			return fmt.Errorf("parse PODSYNC_CACHE_MAX_MIB: %w", err)
+		}
+		config.Cache.MaxSizeMiB = limit
 	}
 	return nil
 }

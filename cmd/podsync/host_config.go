@@ -18,3 +18,21 @@ func hostConfigFromContext(ctx context.Context) hostconfig.Config {
 	}
 	return hostconfig.Default()
 }
+
+func hostCacheFromSettings(settings hostconfig.Config, warn func(string)) (string, int64, error) {
+	maxBytes, err := settings.CacheLimitBytes()
+	if err != nil {
+		return "", 0, err
+	}
+	if maxBytes == 0 {
+		return "", 0, nil
+	}
+	directory, err := settings.CacheDirectory()
+	if err != nil {
+		if warn != nil {
+			warn("episode cache disabled: " + err.Error())
+		}
+		return "", 0, nil
+	}
+	return directory, maxBytes, nil
+}

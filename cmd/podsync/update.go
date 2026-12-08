@@ -30,11 +30,17 @@ func update(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	cacheDirectory, cacheMaxBytes, err := hostCacheFromSettings(settings, commandLogger("update").Warn)
+	if err != nil {
+		return err
+	}
 	return runUpdate(ctx, updateOptions{
 		deviceRoot:        *deviceRoot,
 		configPath:        *configPath,
 		stagingDir:        *stagingDir,
 		maxDownloadSize:   maxDownloadSize,
+		cacheDirectory:    cacheDirectory,
+		cacheMaxBytes:     cacheMaxBytes,
 		extractVideoAudio: *extractVideoAudio,
 		verifyMedia:       *verifyMedia,
 	})
@@ -45,6 +51,8 @@ type updateOptions struct {
 	configPath        string
 	stagingDir        string
 	maxDownloadSize   int64
+	cacheDirectory    string
+	cacheMaxBytes     int64
 	extractVideoAudio bool
 	verifyMedia       bool
 	lock              *devicefs.Lock
@@ -93,7 +101,7 @@ func runUpdate(ctx context.Context, options updateOptions) error {
 	if err := devicefs.VerifyRootIdentity(resolvedRoot, identity); err != nil {
 		return fmt.Errorf("before update sync: %w", err)
 	}
-	if err := syncDeviceContext(ctx, syncOptions{deviceRoot: resolvedRoot, configPath: options.configPath, stagingDir: options.stagingDir, maxDownloadSize: options.maxDownloadSize, extractVideoAudio: options.extractVideoAudio, verifyMedia: options.verifyMedia, lock: lock, identity: identity}); err != nil {
+	if err := syncDeviceContext(ctx, syncOptions{deviceRoot: resolvedRoot, configPath: options.configPath, stagingDir: options.stagingDir, maxDownloadSize: options.maxDownloadSize, cacheDirectory: options.cacheDirectory, cacheMaxBytes: options.cacheMaxBytes, extractVideoAudio: options.extractVideoAudio, verifyMedia: options.verifyMedia, lock: lock, identity: identity}); err != nil {
 		return fmt.Errorf("update sync: %w", err)
 	}
 	logger.Info("Sync complete")

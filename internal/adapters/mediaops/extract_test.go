@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -210,6 +211,78 @@ func TestDownloadEpisodeExtractsVideoOnlyWhenEnabled(t *testing.T) {
 	result, unsupported, err = NewWithVideoAudioExtraction(1024, false).DownloadEpisode(context.Background(), server.Client(), episode, t.TempDir())
 	if result.Path != "" || !unsupported || !errors.Is(err, download.ErrUnsupportedMedia) {
 		t.Fatalf("extraction-disabled result = %+v, unsupported=%v, error=%v", result, unsupported, err)
+	}
+}
+
+func TestVideoCacheStoresOriginalOnlyAfterSuccessfulExtraction(t *testing.T) {
+	toolDirectory := t.TempDir()
+	installFakeMediaToolsInDirectory(t, toolDirectory, "aac", "for output do :; done\nprintf extracted > \"$output\"\n")
+	var requests atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		w.Header().Set("Content-Type", "video/mp4")
+		_, _ = w.Write([]byte("original video"))
+	}))
+	defer server.Close()
+
+	episode := catalog.Episode{Title: "Video episode", Enclosure: catalog.Enclosure{URL: server.URL, Type: "audio/mpeg", Length: 14}}
+	cacheDirectory := t.TempDir()
+	operations := NewWithHostCache(1024, true, cacheDirectory, 1024, nil)
+	first, unsupported, err := operations.DownloadEpisode(context.Background(), server.Client(), episode, t.TempDir())
+	if err != nil || unsupported || first.Extension != ".m4a" {
+		t.Fatalf("first extraction = %+v, unsupported=%v, error=%v", first, unsupported, err)
+	}
+	entries, err := os.ReadDir(cacheDirectory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cachedOriginal bool
+	for _, entry := range entries {
+		if filepath.Ext(entry.Name()) != ".media" {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(cacheDirectory, entry.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		cachedOriginal = string(data) == "original video"
+	}
+	if !cachedOriginal {
+		t.Fatal("cache did not preserve the original video response")
+	}
+	second, unsupported, err := operations.DownloadEpisode(context.Background(), server.Client(), episode, t.TempDir())
+	if err != nil || unsupported || second.Extension != ".m4a" {
+		t.Fatalf("cached extraction = %+v, unsupported=%v, error=%v", second, unsupported, err)
+	}
+	if got := requests.Load(); got != 1 {
+		t.Fatalf("video requests = %d, want one", got)
+	}
+}
+
+func TestVideoThatCannotBeExtractedIsNotCached(t *testing.T) {
+	toolDirectory := t.TempDir()
+	writeFakeTool(t, filepath.Join(toolDirectory, "ffprobe"), "printf 'aac\\n'\n")
+	t.Setenv("PATH", toolDirectory)
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "video/mp4")
+		_, _ = w.Write([]byte("video"))
+	}))
+	defer server.Close()
+
+	cacheDirectory := t.TempDir()
+	episode := catalog.Episode{Title: "Unextractable", Enclosure: catalog.Enclosure{URL: server.URL, Type: "audio/mpeg", Length: 5}}
+	result, unsupported, err := NewWithHostCache(1024, true, cacheDirectory, 1024, nil).DownloadEpisode(context.Background(), server.Client(), episode, t.TempDir())
+	if result.Path != "" || !unsupported || !errors.Is(err, download.ErrUnsupportedMedia) {
+		t.Fatalf("failed extraction = %+v, unsupported=%v, error=%v", result, unsupported, err)
+	}
+	entries, err := os.ReadDir(cacheDirectory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if filepath.Ext(entry.Name()) == ".media" || filepath.Ext(entry.Name()) == ".json" {
+			t.Fatalf("unusable video was cached: %v", entries)
+		}
 	}
 }
 

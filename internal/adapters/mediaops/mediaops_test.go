@@ -6,6 +6,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/HansMontana/podsync/internal/adapters/download"
@@ -51,5 +54,121 @@ func TestOperationsComposeMetadataAdapters(t *testing.T) {
 	needs, err := New().NeedsNormalization(path, episode)
 	if err != nil || needs {
 		t.Fatalf("NeedsNormalization() needs=%v error=%v", needs, err)
+	}
+}
+
+func TestDownloadEpisodeReusesVerifiedOriginalFromHostCache(t *testing.T) {
+	var requests atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		w.Header().Set("Content-Type", "audio/mpeg")
+		_, _ = w.Write([]byte("original audio"))
+	}))
+	defer server.Close()
+
+	episode := catalog.Episode{Title: "Episode", Enclosure: catalog.Enclosure{URL: server.URL, Type: "audio/mpeg", Length: 14}}
+	cacheDirectory := t.TempDir()
+	var warnings []string
+	operations := NewWithHostCache(1024, false, cacheDirectory, 1024, func(message string) {
+		warnings = append(warnings, message)
+	})
+	first, unsupported, err := operations.DownloadEpisode(context.Background(), server.Client(), episode, t.TempDir())
+	if err != nil || unsupported {
+		t.Fatalf("first DownloadEpisode() = %+v, unsupported=%v, error=%v", first, unsupported, err)
+	}
+	if err := os.WriteFile(first.Path, []byte("normalized audio"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	second, unsupported, err := operations.DownloadEpisode(context.Background(), server.Client(), episode, t.TempDir())
+	if err != nil || unsupported {
+		t.Fatalf("cached DownloadEpisode() = %+v, unsupported=%v, error=%v", second, unsupported, err)
+	}
+	if data, err := os.ReadFile(second.Path); err != nil || string(data) != "original audio" {
+		t.Fatalf("cached source = %q, error=%v; want unmodified original", data, err)
+	}
+	if got := requests.Load(); got != 1 {
+		t.Fatalf("media requests = %d, want one", got)
+	}
+	if len(warnings) != 0 {
+		t.Fatalf("cache warnings = %v, want none", warnings)
+	}
+}
+
+func TestCorruptHostCacheFallsBackToFreshDownload(t *testing.T) {
+	var requests atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		w.Header().Set("Content-Type", "audio/mpeg")
+		_, _ = w.Write([]byte("audio"))
+	}))
+	defer server.Close()
+
+	episode := catalog.Episode{Title: "Episode", Enclosure: catalog.Enclosure{URL: server.URL, Type: "audio/mpeg", Length: 5}}
+	cacheDirectory := t.TempDir()
+	var warnings []string
+	operations := NewWithHostCache(1024, false, cacheDirectory, 1024, func(message string) {
+		warnings = append(warnings, message)
+	})
+	if _, _, err := operations.DownloadEpisode(context.Background(), server.Client(), episode, t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(cacheDirectory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mediaPath string
+	for _, entry := range entries {
+		if filepath.Ext(entry.Name()) == ".media" {
+			mediaPath = filepath.Join(cacheDirectory, entry.Name())
+			break
+		}
+	}
+	if mediaPath == "" {
+		t.Fatalf("no cached media in %s", cacheDirectory)
+	}
+	if err := os.WriteFile(mediaPath, []byte("xxxxx"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	staging := t.TempDir()
+	result, unsupported, err := operations.DownloadEpisode(context.Background(), server.Client(), episode, staging)
+	if err != nil || unsupported {
+		t.Fatalf("fallback DownloadEpisode() = %+v, unsupported=%v, error=%v", result, unsupported, err)
+	}
+	if data, err := os.ReadFile(result.Path); err != nil || string(data) != "audio" {
+		t.Fatalf("fresh download = %q, error=%v", data, err)
+	}
+	if got := requests.Load(); got != 2 {
+		t.Fatalf("media requests = %d, want fresh retry after corruption", got)
+	}
+	if len(warnings) != 1 || !strings.Contains(warnings[0], "downloading fresh") {
+		t.Fatalf("cache warnings = %v, want one fresh-download warning", warnings)
+	}
+	if entries, err := os.ReadDir(staging); err != nil || len(entries) != 1 {
+		t.Fatalf("staging files after corrupt-entry fallback = %v, error=%v; want only fresh download", entries, err)
+	}
+}
+
+func TestDownloadLargerThanCacheCapacityStillSucceeds(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "audio/mpeg")
+		_, _ = w.Write([]byte("audio"))
+	}))
+	defer server.Close()
+
+	cacheDirectory := t.TempDir()
+	result, unsupported, err := NewWithHostCache(1024, false, cacheDirectory, 4, nil).DownloadEpisode(
+		context.Background(), server.Client(), catalog.Episode{Enclosure: catalog.Enclosure{URL: server.URL, Type: "audio/mpeg", Length: 5}}, t.TempDir(),
+	)
+	if err != nil || unsupported || result.Path == "" {
+		t.Fatalf("DownloadEpisode() = %+v, unsupported=%v, error=%v", result, unsupported, err)
+	}
+	entries, err := os.ReadDir(cacheDirectory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if filepath.Ext(entry.Name()) == ".media" {
+			t.Fatalf("oversized-for-cache episode was retained: %v", entries)
+		}
 	}
 }

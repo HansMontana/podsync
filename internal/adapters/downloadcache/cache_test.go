@@ -1,0 +1,189 @@
+package downloadcache
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/HansMontana/podsync/internal/domain/catalog"
+	"golang.org/x/sys/unix"
+)
+
+func TestCacheStoresOriginalMediaAndReturnsVerifiedCopy(t *testing.T) {
+	root := t.TempDir()
+	cache := New(root, 1024)
+	episode := testEpisode("https://example.com/episode.mp3", "audio/mpeg", 5)
+	source := filepath.Join(t.TempDir(), "source.mp3")
+	if err := os.WriteFile(source, []byte("audio"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if stored, err := cache.Store(context.Background(), episode, source, false); err != nil || !stored {
+		t.Fatalf("Store() = %v, %v; want stored", stored, err)
+	}
+
+	staging := t.TempDir()
+	path, video, hit, err := cache.Load(context.Background(), episode, staging)
+	if err != nil || !hit || video {
+		t.Fatalf("Load() = %q, video=%v, hit=%v, error=%v", path, video, hit, err)
+	}
+	if data, err := os.ReadFile(path); err != nil || string(data) != "audio" {
+		t.Fatalf("cached copy = %q, error=%v", data, err)
+	}
+	if err := os.WriteFile(path, []byte("processed"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	path, _, hit, err = cache.Load(context.Background(), episode, staging)
+	if err != nil || !hit {
+		t.Fatalf("second Load() = %q, hit=%v, error=%v", path, hit, err)
+	}
+	if data, err := os.ReadFile(path); err != nil || string(data) != "audio" {
+		t.Fatalf("second cached copy = %q, error=%v; want original bytes", data, err)
+	}
+}
+
+func TestCacheKeyIncludesSourceDescriptor(t *testing.T) {
+	cache := New(t.TempDir(), 1024)
+	episode := testEpisode("https://example.com/episode.mp3", "audio/mpeg", 5)
+	source := filepath.Join(t.TempDir(), "source.mp3")
+	if err := os.WriteFile(source, []byte("audio"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cache.Store(context.Background(), episode, source, false); err != nil {
+		t.Fatal(err)
+	}
+	for _, changed := range []catalog.Episode{
+		testEpisode("https://example.com/other.mp3", "audio/mpeg", 5),
+		testEpisode("https://example.com/episode.mp3", "audio/ogg", 5),
+		testEpisode("https://example.com/episode.mp3", "audio/mpeg", 6),
+	} {
+		if path, _, hit, err := cache.Load(context.Background(), changed, t.TempDir()); err != nil || hit || path != "" {
+			t.Fatalf("Load(changed source) = %q, hit=%v, error=%v; want miss", path, hit, err)
+		}
+	}
+}
+
+func TestCacheEvictsLeastRecentlyUsedMediaToStayWithinLimit(t *testing.T) {
+	cache := New(t.TempDir(), 11)
+	first := testEpisode("https://example.com/first", "audio/ogg", 5)
+	second := testEpisode("https://example.com/second", "audio/ogg", 5)
+	third := testEpisode("https://example.com/third", "audio/ogg", 5)
+	storeTestMedia(t, cache, first, "first")
+	storeTestMedia(t, cache, second, "second")
+	firstPath, _ := cache.entryPaths(first)
+	secondPath, _ := cache.entryPaths(second)
+	oldest := time.Unix(1, 0)
+	newer := oldest.Add(time.Second)
+	if err := os.Chtimes(firstPath, oldest, oldest); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(secondPath, newer, newer); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, hit, err := cache.Load(context.Background(), first, t.TempDir()); err != nil || !hit {
+		t.Fatalf("Load(first) before eviction = hit %v, error %v", hit, err)
+	}
+	storeTestMedia(t, cache, third, "third")
+
+	if _, _, hit, err := cache.Load(context.Background(), first, t.TempDir()); err != nil || !hit {
+		t.Fatalf("least-recently-used eviction removed first item: hit %v, error %v", hit, err)
+	}
+	if _, _, hit, err := cache.Load(context.Background(), second, t.TempDir()); err != nil || hit {
+		t.Fatalf("second item after eviction = hit %v, error %v; want miss", hit, err)
+	}
+	if _, _, hit, err := cache.Load(context.Background(), third, t.TempDir()); err != nil || !hit {
+		t.Fatalf("Load(third) = hit %v, error %v", hit, err)
+	}
+	if got := cacheMediaSize(t, cache.directory); got > cache.maxBytes {
+		t.Fatalf("cached media size = %d, exceeds limit %d", got, cache.maxBytes)
+	}
+}
+
+func TestCacheDoesNotStoreMediaLargerThanCapacity(t *testing.T) {
+	cache := New(t.TempDir(), 4)
+	episode := testEpisode("https://example.com/large", "audio/ogg", 5)
+	source := filepath.Join(t.TempDir(), "source")
+	if err := os.WriteFile(source, []byte("audio"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if stored, err := cache.Store(context.Background(), episode, source, false); err != nil || stored {
+		t.Fatalf("Store(oversized) = %v, %v; want not stored without error", stored, err)
+	}
+	if _, _, hit, err := cache.Load(context.Background(), episode, t.TempDir()); err != nil || hit {
+		t.Fatalf("Load(oversized) = hit %v, error %v; want miss", hit, err)
+	}
+}
+
+func TestCacheCorruptionIsInvalidated(t *testing.T) {
+	cache := New(t.TempDir(), 1024)
+	episode := testEpisode("https://example.com/corrupt", "audio/ogg", 5)
+	storeTestMedia(t, cache, episode, "audio")
+	mediaPath, _ := cache.entryPaths(episode)
+	if err := os.WriteFile(mediaPath, []byte("other"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if path, _, hit, err := cache.Load(context.Background(), episode, t.TempDir()); err == nil || hit || path != "" {
+		t.Fatalf("Load(corrupt) = %q, hit=%v, error=%v; want invalid entry error", path, hit, err)
+	}
+	if _, err := os.Stat(mediaPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("corrupt cache media remains: %v", err)
+	}
+}
+
+func TestCacheLockContentionReturnsBusyForFallback(t *testing.T) {
+	root := t.TempDir()
+	cache := New(root, 1024)
+	episode := testEpisode("https://example.com/locked", "audio/ogg", 5)
+	if _, _, _, err := cache.Load(context.Background(), episode, t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := os.OpenFile(filepath.Join(root, lockFilename), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Flock(int(lock.Fd()), unix.LOCK_UN)
+	if _, _, _, err := cache.Load(context.Background(), episode, t.TempDir()); !errors.Is(err, ErrBusy) {
+		t.Fatalf("Load() error = %v, want ErrBusy", err)
+	}
+}
+
+func testEpisode(url, contentType string, length int64) catalog.Episode {
+	return catalog.Episode{Enclosure: catalog.Enclosure{URL: url, Type: contentType, Length: length}}
+}
+
+func storeTestMedia(t *testing.T, cache *Cache, episode catalog.Episode, contents string) {
+	t.Helper()
+	source := filepath.Join(t.TempDir(), "source")
+	if err := os.WriteFile(source, []byte(contents), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if stored, err := cache.Store(context.Background(), episode, source, false); err != nil || !stored {
+		t.Fatalf("Store() = %v, %v", stored, err)
+	}
+}
+
+func cacheMediaSize(t *testing.T, directory string) int64 {
+	t.Helper()
+	entries, err := os.ReadDir(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var total int64
+	for _, entry := range entries {
+		if filepath.Ext(entry.Name()) != ".media" {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil {
+			t.Fatal(err)
+		}
+		total += info.Size()
+	}
+	return total
+}

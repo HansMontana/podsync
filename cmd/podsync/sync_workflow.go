@@ -26,6 +26,8 @@ type syncOptions struct {
 	configPath        string
 	stagingDir        string
 	maxDownloadSize   int64
+	cacheDirectory    string
+	cacheMaxBytes     int64
 	extractVideoAudio bool
 	dryRun            bool
 	verifyMedia       bool
@@ -52,7 +54,11 @@ func sync(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	return syncDeviceContext(ctx, syncOptions{deviceRoot: *deviceRoot, configPath: *configPath, stagingDir: *stagingDir, maxDownloadSize: maxDownloadSize, extractVideoAudio: *extractVideoAudio, dryRun: *dryRun, verifyMedia: *verifyMedia})
+	cacheDirectory, cacheMaxBytes, err := hostCacheFromSettings(settings, commandLogger("sync").Warn)
+	if err != nil {
+		return err
+	}
+	return syncDeviceContext(ctx, syncOptions{deviceRoot: *deviceRoot, configPath: *configPath, stagingDir: *stagingDir, maxDownloadSize: maxDownloadSize, cacheDirectory: cacheDirectory, cacheMaxBytes: cacheMaxBytes, extractVideoAudio: *extractVideoAudio, dryRun: *dryRun, verifyMedia: *verifyMedia})
 }
 
 func syncDevice(options syncOptions) error {
@@ -80,6 +86,12 @@ func syncDeviceContext(ctx context.Context, options syncOptions) error {
 	configProvided := configPath != ""
 	logger := logging.New(os.Stderr).WithComponent("sync")
 	logger.Info("Starting sync")
+	if options.cacheMaxBytes > 0 {
+		if err := validateCacheDirectory(deviceRoot, options.cacheDirectory); err != nil {
+			logger.Warn("episode cache disabled: " + err.Error())
+			options.cacheMaxBytes = 0
+		}
+	}
 	layout, repository, cfg, err := openDeviceWithLock(deviceRoot, configPath, dryRun, false, options.lock)
 	if err != nil {
 		return err
@@ -264,7 +276,7 @@ func syncDeviceContext(ctx context.Context, options syncOptions) error {
 	}
 	episodeOptions := applicationdevice.EpisodeSyncOptions{
 		VerifyMedia:         options.verifyMedia,
-		MediaOps:            mediaops.NewWithVideoAudioExtraction(maxDownloadSize, options.extractVideoAudio),
+		MediaOps:            mediaops.NewWithHostCache(maxDownloadSize, options.extractVideoAudio, options.cacheDirectory, options.cacheMaxBytes, logger.Warn),
 		Files:               files,
 		EpisodePaths:        resolver.Paths,
 		SkippedEpisodePaths: make(map[string]string),

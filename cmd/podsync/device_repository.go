@@ -205,20 +205,28 @@ func recoverPendingSyncConfig(layout devicefs.Layout, repository applicationcata
 }
 
 func validateStagingDirectory(deviceRoot, stagingDir string) error {
+	return validateHostDirectory(deviceRoot, stagingDir, "staging")
+}
+
+func validateCacheDirectory(deviceRoot, cacheDir string) error {
+	return validateHostDirectory(deviceRoot, cacheDir, "episode cache")
+}
+
+func validateHostDirectory(deviceRoot, directory, description string) error {
 	deviceRoot, err := filepath.EvalSymlinks(deviceRoot)
 	if err != nil {
 		return fmt.Errorf("resolve device root: %w", err)
 	}
-	stagingDir, err = resolveExistingPath(stagingDir)
+	directory, err = resolveExistingPath(directory)
 	if err != nil {
-		return fmt.Errorf("resolve staging directory: %w", err)
+		return fmt.Errorf("resolve %s directory: %w", description, err)
 	}
-	relative, err := filepath.Rel(deviceRoot, stagingDir)
+	relative, err := filepath.Rel(deviceRoot, directory)
 	if err != nil {
-		return fmt.Errorf("compare staging directory: %w", err)
+		return fmt.Errorf("compare %s directory: %w", description, err)
 	}
 	if relative == "." || (relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator))) {
-		return fmt.Errorf("staging directory must be outside the device root")
+		return fmt.Errorf("%s directory must be outside the device root", description)
 	}
 	return nil
 }

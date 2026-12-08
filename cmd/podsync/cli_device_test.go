@@ -26,6 +26,16 @@ func TestValidateStagingDirectoryRejectsDevicePaths(t *testing.T) {
 	}
 }
 
+func TestValidateCacheDirectoryKeepsCacheOffDevice(t *testing.T) {
+	root := t.TempDir()
+	if err := validateCacheDirectory(root, filepath.Join(root, "cache")); err == nil {
+		t.Fatal("validateCacheDirectory() accepted a cache directory on the device")
+	}
+	if err := validateCacheDirectory(root, t.TempDir()); err != nil {
+		t.Fatalf("validateCacheDirectory() rejected a host cache directory: %v", err)
+	}
+}
+
 func TestPrepareStagingDirectoryPreservesParentFilesAndUsesRunDirectory(t *testing.T) {
 	parent := t.TempDir()
 	stale := filepath.Join(parent, "podsync-download-stale")

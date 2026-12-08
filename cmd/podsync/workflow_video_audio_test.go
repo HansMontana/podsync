@@ -98,8 +98,8 @@ func TestUpdateExtractVideoAudioFlagAndReuseWithoutFlag(t *testing.T) {
 	if err := runWithSettings([]string{"sync", "-device-root", root, "-extract-video-audio"}, server.Client(), hostconfig.Default()); err != nil {
 		t.Fatalf("sync extraction flag failed: %v", err)
 	}
-	if mediaRequests.Load() != 3 {
-		t.Fatalf("sync extraction fetched episode %d times, want three total", mediaRequests.Load())
+	if mediaRequests.Load() != 2 {
+		t.Fatalf("sync extraction fetched episode %d times, want two total with the cached original", mediaRequests.Load())
 	}
 
 	noTools := t.TempDir()
@@ -107,7 +107,7 @@ func TestUpdateExtractVideoAudioFlagAndReuseWithoutFlag(t *testing.T) {
 	if err := update(); err != nil {
 		t.Fatalf("later update without extraction or FFmpeg failed: %v", err)
 	}
-	if mediaRequests.Load() != 3 {
+	if mediaRequests.Load() != 2 {
 		t.Fatalf("later update redownloaded extracted media; requests = %d", mediaRequests.Load())
 	}
 }

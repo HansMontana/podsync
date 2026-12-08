@@ -12,6 +12,7 @@ func TestLoadDefaultUsesDefaultsWhenConfigIsMissing(t *testing.T) {
 	t.Setenv("PODSYNC_DEVICE_ROOT", "")
 	t.Setenv("PODSYNC_STAGING", "")
 	t.Setenv("PODSYNC_MAX_DOWNLOAD_MIB", "")
+	t.Setenv("PODSYNC_CACHE_MAX_MIB", "")
 
 	config, err := LoadDefault()
 	if err != nil {
@@ -23,8 +24,27 @@ func TestLoadDefaultUsesDefaultsWhenConfigIsMissing(t *testing.T) {
 	if config.Downloads.MaxSizeMiB != 5120 {
 		t.Fatalf("default download limit = %d MiB, want 5120", config.Downloads.MaxSizeMiB)
 	}
+	if config.Cache.MaxSizeMiB != 2048 {
+		t.Fatalf("default cache limit = %d MiB, want 2048", config.Cache.MaxSizeMiB)
+	}
+	if got, err := config.CacheLimitBytes(); err != nil || got != 2<<30 {
+		t.Fatalf("CacheLimitBytes() = %d, %v; want %d", got, err, int64(2<<30))
+	}
 	if got, err := config.DownloadLimitBytes(); err != nil || got != 5<<30 {
 		t.Fatalf("DownloadLimitBytes() = %d, %v; want %d", got, err, int64(5<<30))
+	}
+}
+
+func TestCacheDirectoryUsesPlatformCacheRoot(t *testing.T) {
+	cacheHome := t.TempDir()
+	t.Setenv("XDG_CACHE_HOME", cacheHome)
+	path, err := Default().CacheDirectory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(cacheHome, "podsync", "episode-cache-v1")
+	if path != want {
+		t.Fatalf("CacheDirectory() = %q, want %q", path, want)
 	}
 }
 
@@ -38,13 +58,15 @@ func TestLoadDefaultEnvironmentOverridesHostConfig(t *testing.T) {
 	contents := "" +
 		"[device]\nroot = \"/config/ipod\"\n\n" +
 		"[staging]\ndirectory = \"/config/staging\"\n\n" +
-		"[downloads]\nmax_size_mib = 4096\n"
+		"[downloads]\nmax_size_mib = 4096\n\n" +
+		"[cache]\nmax_size_mib = 1024\n"
 	if err := os.WriteFile(configPath, []byte(contents), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PODSYNC_DEVICE_ROOT", "/environment/ipod")
 	t.Setenv("PODSYNC_STAGING", "/environment/staging")
 	t.Setenv("PODSYNC_MAX_DOWNLOAD_MIB", "8192")
+	t.Setenv("PODSYNC_CACHE_MAX_MIB", "4096")
 
 	config, err := LoadDefault()
 	if err != nil {
@@ -55,6 +77,9 @@ func TestLoadDefaultEnvironmentOverridesHostConfig(t *testing.T) {
 	}
 	if config.Downloads.MaxSizeMiB != 8192 {
 		t.Fatalf("environment download limit = %d MiB, want 8192", config.Downloads.MaxSizeMiB)
+	}
+	if config.Cache.MaxSizeMiB != 4096 {
+		t.Fatalf("environment cache limit = %d MiB, want 4096", config.Cache.MaxSizeMiB)
 	}
 }
 
@@ -69,6 +94,8 @@ func TestLoadRejectsUnknownKeysAndInvalidConfiguredValues(t *testing.T) {
 		{name: "zero download limit", content: "[downloads]\nmax_size_mib = 0\n"},
 		{name: "negative download limit", content: "[downloads]\nmax_size_mib = -1\n"},
 		{name: "overflowing download limit", content: "[downloads]\nmax_size_mib = 8796093022208\n"},
+		{name: "negative cache limit", content: "[cache]\nmax_size_mib = -1\n"},
+		{name: "overflowing cache limit", content: "[cache]\nmax_size_mib = 8796093022208\n"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "config.toml")
@@ -82,10 +109,32 @@ func TestLoadRejectsUnknownKeysAndInvalidConfiguredValues(t *testing.T) {
 	}
 }
 
+func TestLoadAllowsDisabledCache(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(path, []byte("[cache]\nmax_size_mib = 0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	config, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := config.CacheLimitBytes(); err != nil || got != 0 {
+		t.Fatalf("CacheLimitBytes() = %d, %v; want disabled cache", got, err)
+	}
+}
+
 func TestLoadDefaultRejectsInvalidEnvironmentDownloadLimit(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("PODSYNC_MAX_DOWNLOAD_MIB", "not-a-number")
 	if _, err := LoadDefault(); err == nil {
 		t.Fatal("LoadDefault() accepted an invalid PODSYNC_MAX_DOWNLOAD_MIB")
+	}
+}
+
+func TestLoadDefaultRejectsInvalidEnvironmentCacheLimit(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("PODSYNC_CACHE_MAX_MIB", "not-a-number")
+	if _, err := LoadDefault(); err == nil {
+		t.Fatal("LoadDefault() accepted an invalid PODSYNC_CACHE_MAX_MIB")
 	}
 }

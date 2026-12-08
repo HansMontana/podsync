@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"sync"
 
 	"github.com/HansMontana/podsync/internal/adapters/download"
+	"github.com/HansMontana/podsync/internal/adapters/downloadcache"
 	"github.com/HansMontana/podsync/internal/adapters/metadata"
 	"github.com/HansMontana/podsync/internal/application/deviceport"
 	"github.com/HansMontana/podsync/internal/domain/catalog"
@@ -17,6 +19,13 @@ import (
 type Operations struct {
 	maxDownloadSize   int64
 	extractVideoAudio bool
+	cache             *downloadcache.Cache
+	cacheWarning      *cacheWarning
+}
+
+type cacheWarning struct {
+	once sync.Once
+	warn func(string)
 }
 
 func New() Operations {
@@ -32,7 +41,28 @@ func NewWithVideoAudioExtraction(maxDownloadSize int64, enabled bool) Operations
 	return Operations{maxDownloadSize: maxDownloadSize, extractVideoAudio: enabled}
 }
 
+func NewWithHostCache(maxDownloadSize int64, extractVideoAudio bool, cacheDirectory string, cacheMaxBytes int64, warn func(string)) Operations {
+	operations := NewWithVideoAudioExtraction(maxDownloadSize, extractVideoAudio)
+	if cacheMaxBytes > 0 {
+		operations.cache = downloadcache.New(cacheDirectory, cacheMaxBytes)
+		operations.cacheWarning = &cacheWarning{warn: warn}
+	}
+	return operations
+}
+
 func (operations Operations) DownloadEpisode(ctx context.Context, client *http.Client, episode catalog.Episode, stagingDir string) (deviceport.DownloadedMedia, bool, error) {
+	if operations.cache != nil {
+		path, videoCandidate, hit, err := operations.cache.Load(ctx, episode, stagingDir)
+		if err != nil {
+			if ctx.Err() != nil {
+				return deviceport.DownloadedMedia{}, false, ctx.Err()
+			}
+			operations.warnCache(fmt.Sprintf("episode cache unavailable for %q: %v; downloading fresh", episode.Title, err))
+		} else if hit {
+			return operations.finishDownload(ctx, episode, path, videoCandidate, stagingDir, true)
+		}
+	}
+
 	maxDownloadSize := operations.maxDownloadSize
 	if maxDownloadSize <= 0 {
 		maxDownloadSize = download.DefaultMaxEpisodeDownloadSize
@@ -41,11 +71,26 @@ func (operations Operations) DownloadEpisode(ctx context.Context, client *http.C
 	if err != nil {
 		return deviceport.DownloadedMedia{}, errors.Is(err, download.ErrUnsupportedMedia), err
 	}
+	return operations.finishDownload(ctx, episode, path, videoCandidate, stagingDir, false)
+}
+
+func (operations Operations) finishDownload(ctx context.Context, episode catalog.Episode, path string, videoCandidate bool, stagingDir string, cacheHit bool) (deviceport.DownloadedMedia, bool, error) {
 	if !videoCandidate {
+		if !cacheHit {
+			if err := operations.storeOriginal(ctx, episode, path, false); err != nil {
+				return deviceport.DownloadedMedia{}, false, err
+			}
+		}
 		return deviceport.DownloadedMedia{Path: path}, false, nil
 	}
 
 	extractedPath, extension, extractErr := extractVideoAudio(ctx, path, stagingDir)
+	if extractErr == nil && !cacheHit {
+		if err := operations.storeOriginal(ctx, episode, path, true); err != nil {
+			_ = os.Remove(path)
+			return deviceport.DownloadedMedia{}, false, err
+		}
+	}
 	if removeErr := os.Remove(path); removeErr != nil && extractErr == nil {
 		extractErr = fmt.Errorf("remove staged video after extraction: %w", removeErr)
 	}
@@ -59,6 +104,26 @@ func (operations Operations) DownloadEpisode(ctx context.Context, client *http.C
 		return deviceport.DownloadedMedia{}, true, fmt.Errorf("%w: extract audio from video: %v", download.ErrUnsupportedMedia, extractErr)
 	}
 	return deviceport.DownloadedMedia{Path: extractedPath, Extension: extension}, false, nil
+}
+
+func (operations Operations) storeOriginal(ctx context.Context, episode catalog.Episode, path string, videoCandidate bool) error {
+	if operations.cache == nil {
+		return nil
+	}
+	if _, err := operations.cache.Store(ctx, episode, path, videoCandidate); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		operations.warnCache(fmt.Sprintf("could not cache episode %q: %v", episode.Title, err))
+	}
+	return nil
+}
+
+func (operations Operations) warnCache(message string) {
+	if operations.cacheWarning == nil || operations.cacheWarning.warn == nil {
+		return
+	}
+	operations.cacheWarning.once.Do(func() { operations.cacheWarning.warn(message) })
 }
 
 func (Operations) NeedsNormalization(path string, episode catalog.Episode) (bool, error) {
