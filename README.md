@@ -56,10 +56,10 @@ go build -o podsync ./cmd/podsync
    ./podsync validate-config -config ./my-podcasts.toml
    ```
 
-4. Initialize/update the device configuration, then fetch feed data:
+4. Install the device configuration, then fetch feed data:
 
    ```bash
-   ./podsync reconcile -device-root /media/ipod -config ./my-podcasts.toml
+   ./podsync config install -device-root /media/ipod -config ./my-podcasts.toml
    ./podsync refresh -device-root /media/ipod
    ```
 
@@ -85,8 +85,8 @@ enclosure URLs return video. It is not support for subscribing to video feeds.
 See [video-audio fallback](docs/user-guide.md#video-audio-fallback) for the
 FFmpeg requirement and `-extract-video-audio` flag.
 
-Optional per-computer defaults for the device root, staging directory, and
-download limit are described in the [user guide](docs/user-guide.md#host-configuration).
+Optional per-computer defaults for the device root, staging directory, download
+limit, and cache are described in the [user guide](docs/user-guide.md#host-configuration).
 See the [user guide](docs/user-guide.md) for configuration, commands, playback,
 and limitations. See [examples](examples/) for configuration patterns. Build
 and development checks are in [CONTRIBUTING.md](CONTRIBUTING.md).

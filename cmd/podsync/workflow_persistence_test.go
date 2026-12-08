@@ -112,7 +112,8 @@ func TestRefreshAndSyncCommandsUseDeviceStateAndStaging(t *testing.T) {
 	if err := tomlconfig.Save(hostConfig, cfg); err != nil {
 		t.Fatal(err)
 	}
-	if err := run([]string{"refresh", "-device-root", root, "-config", hostConfig}); err != nil {
+	installDeviceConfigForTest(t, root, hostConfig)
+	if err := run([]string{"refresh", "-device-root", root}); err != nil {
 		t.Fatalf("refresh command failed: %v", err)
 	}
 	databaseBefore, err := os.ReadFile(filepath.Join(root, "Podsync", "podsync.db"))
@@ -172,7 +173,8 @@ func TestUpdateStopsWhenRefreshFails(t *testing.T) {
 	if err := tomlconfig.Save(hostConfig, cfg); err != nil {
 		t.Fatal(err)
 	}
-	if err := run([]string{"update", "-device-root", root, "-config", hostConfig}); err == nil {
+	installDeviceConfigForTest(t, root, hostConfig)
+	if err := run([]string{"update", "-device-root", root}); err == nil {
 		t.Fatal("update accepted a failed refresh")
 	}
 	if _, err := os.Stat(filepath.Join(root, "Podcasts")); !os.IsNotExist(err) {
@@ -210,8 +212,9 @@ func TestUpdateSyncsPartialRefreshAndReturnsFailure(t *testing.T) {
 	if err := tomlconfig.Save(hostConfig, cfg); err != nil {
 		t.Fatal(err)
 	}
+	installDeviceConfigForTest(t, root, hostConfig)
 
-	err := run([]string{"update", "-device-root", root, "-config", hostConfig})
+	err := run([]string{"update", "-device-root", root})
 	if err == nil {
 		t.Fatal("partial update returned success")
 	}
@@ -235,9 +238,7 @@ func TestFeedCommandsManageDeviceConfiguration(t *testing.T) {
 	if err := tomlconfig.Save(hostConfig, cfg); err != nil {
 		t.Fatal(err)
 	}
-	if err := run([]string{"reconcile", "-device-root", root, "-config", hostConfig}); err != nil {
-		t.Fatalf("reconcile command failed: %v", err)
-	}
+	installDeviceConfigForTest(t, root, hostConfig)
 	if err := run([]string{"feed", "add", "-device-root", root, "-id", "sports", "-url", "https://example.com/sports.xml"}); err != nil {
 		t.Fatalf("feed add command failed: %v", err)
 	}
@@ -262,9 +263,7 @@ func TestPendingFeedRemovalIsCompletedAfterConfigurationWasSaved(t *testing.T) {
 	if err := tomlconfig.Save(hostConfig, cfg); err != nil {
 		t.Fatal(err)
 	}
-	if err := run([]string{"reconcile", "-device-root", root, "-config", hostConfig}); err != nil {
-		t.Fatal(err)
-	}
+	installDeviceConfigForTest(t, root, hostConfig)
 	repository, err := sqlitecatalog.NewSQLiteRepository(filepath.Join(root, "Podsync", "podsync.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -372,9 +371,7 @@ func TestStandalonePlaylistDoesNotPromoteUnrelatedPendingOwnership(t *testing.T)
 	if err := tomlconfig.Save(hostConfig, cfg); err != nil {
 		t.Fatal(err)
 	}
-	if err := run([]string{"reconcile", "-device-root", root, "-config", hostConfig}); err != nil {
-		t.Fatalf("reconcile command failed: %v", err)
-	}
+	installDeviceConfigForTest(t, root, hostConfig)
 	layout := devicefs.Layout{Root: root}
 	if err := layout.SavePendingManagedPaths([]string{"Podcasts/old/episode.mp3"}); err != nil {
 		t.Fatal(err)
@@ -400,57 +397,34 @@ func TestStandalonePlaylistDoesNotPromoteUnrelatedPendingOwnership(t *testing.T)
 	}
 }
 
-func TestSyncFailureDoesNotPersistSuppliedConfiguration(t *testing.T) {
-	var server *httptest.Server
-	server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/episode.mp3" {
-			http.NotFound(w, r)
-			return
-		}
-		_, _ = fmt.Fprintf(w, `<?xml version="1.0"?><rss version="2.0"><channel><title>News</title><link>https://example.com</link><description>News</description><item><title>Episode one</title><guid>one</guid><pubDate>Fri, 02 Jan 2026 00:00:00 GMT</pubDate><enclosure url="%s/episode.mp3" type="audio/mpeg" length="5"/></item></channel></rss>`, server.URL)
-	}))
-	defer server.Close()
-	run := func(args []string) error { return runWithHTTPClient(args, server.Client()) }
-
+func TestSyncRejectsExternalConfigWithoutChangingDeviceConfig(t *testing.T) {
 	root := t.TempDir()
-	original := curation.Config{Sources: []curation.SourceFeed{{ID: "news", URL: server.URL + "/feed.xml"}}, Feeds: []curation.LogicalFeed{{ID: "news", Source: "news", Order: curation.NewestFirst}}}
+	original := curation.Config{Sources: []curation.SourceFeed{{ID: "news", URL: "https://example.com/news.xml"}}}
 	originalPath := filepath.Join(t.TempDir(), "original.toml")
 	if err := tomlconfig.Save(originalPath, original); err != nil {
 		t.Fatal(err)
 	}
-	if err := run([]string{"refresh", "-device-root", root, "-config", originalPath}); err != nil {
-		t.Fatal(err)
-	}
-	before, err := os.ReadFile(filepath.Join(root, "Podsync", "podsync.toml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	updated := original
-	updated.Sources = append(updated.Sources, curation.SourceFeed{ID: "sports", URL: "https://example.com/sports.xml"})
+	installDeviceConfigForTest(t, root, originalPath)
+
+	updated := curation.Config{Sources: []curation.SourceFeed{{ID: "sports", URL: "https://example.com/sports.xml"}}}
 	updatedPath := filepath.Join(t.TempDir(), "updated.toml")
 	if err := tomlconfig.Save(updatedPath, updated); err != nil {
 		t.Fatal(err)
 	}
-	if err := run([]string{"sync", "-device-root", root, "-config", updatedPath}); err == nil {
-		t.Fatal("sync accepted a failed download")
+	deviceConfigPath := filepath.Join(root, "Podsync", "podsync.toml")
+	before, err := os.ReadFile(deviceConfigPath)
+	if err != nil {
+		t.Fatal(err)
 	}
-	after, err := os.ReadFile(filepath.Join(root, "Podsync", "podsync.toml"))
+	err = run([]string{"sync", "-device-root", root, "-config", updatedPath})
+	if err == nil || !strings.Contains(err.Error(), "flag provided but not defined: -config") {
+		t.Fatalf("sync error = %v, want unsupported external config option", err)
+	}
+	after, err := os.ReadFile(deviceConfigPath)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !bytes.Equal(before, after) {
-		t.Fatal("failed sync persisted the supplied configuration")
-	}
-	repository, err := sqlitecatalog.NewReadOnlySQLiteRepository(filepath.Join(root, "Podsync", "podsync.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer repository.Close()
-	current, err := repository.Load()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(current.Feeds) != 1 {
-		t.Fatalf("failed sync persisted reconciled state: %+v", current.Feeds)
+		t.Fatal("rejected sync config option changed the installed device configuration")
 	}
 }

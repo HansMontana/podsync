@@ -12,14 +12,10 @@ import (
 var ErrNoDevice = errors.New("no podsync device detected")
 
 // ResolveRoot returns an explicit root or detects one mounted in a standard
-// user mount location. PODSYNC_DEVICE_ROOT is useful when the mount location
-// is non-standard.
+// user mount location.
 func ResolveRoot(explicit string) (string, error) {
 	if explicit != "" {
 		return explicit, nil
-	}
-	if configured := os.Getenv("PODSYNC_DEVICE_ROOT"); configured != "" {
-		return configured, nil
 	}
 
 	currentUser, err := user.Current()
@@ -52,7 +48,7 @@ func ResolveRoot(explicit string) (string, error) {
 	}
 	sort.Strings(candidates)
 	if len(candidates) == 0 {
-		return "", fmt.Errorf("%w; pass -device-root PATH or set PODSYNC_DEVICE_ROOT", ErrNoDevice)
+		return "", fmt.Errorf("%w; configure device.root in the host config or pass -device-root PATH", ErrNoDevice)
 	}
 	if len(candidates) > 1 {
 		return "", fmt.Errorf("multiple possible podsync devices detected: %v; pass -device-root PATH", candidates)

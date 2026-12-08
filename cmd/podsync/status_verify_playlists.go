@@ -104,9 +104,8 @@ func generatePlaylist(ctx context.Context, args []string, briefingMode bool) err
 	if briefingMode {
 		name = "briefing"
 	}
-	flags := newFlagSet(name, fmt.Sprintf("Usage: podsync %s -device-root PATH -id ID [-config PATH]", name))
+	flags := newFlagSet(name, fmt.Sprintf("Usage: podsync %s [-device-root PATH] -id ID", name))
 	deviceRoot := flags.String("device-root", hostConfigFromContext(ctx).Device.Root, "mounted iPod root (auto-detected if omitted)")
-	configPath := flags.String("config", "", "path to podsync TOML configuration")
 	id := flags.String("id", "", "logical feed or briefing ID")
 	if help, err := parseFlags(flags, args); err != nil {
 		return err
@@ -119,7 +118,7 @@ func generatePlaylist(ctx context.Context, args []string, briefingMode bool) err
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	layout, repository, cfg, verify, err := openMutatingDevice(*deviceRoot, *configPath, true, nil)
+	layout, repository, cfg, verify, err := openMutatingDevice(*deviceRoot, "", true, nil)
 	if err != nil {
 		return err
 	}

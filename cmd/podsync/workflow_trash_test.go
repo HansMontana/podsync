@@ -25,6 +25,7 @@ func TestSyncTrashDryRunAndInterruptedRenameRecovery(t *testing.T) {
 	if err := tomlconfig.Save(configPath, newConfig); err != nil {
 		t.Fatal(err)
 	}
+	installDeviceConfigForTest(t, root, configPath)
 
 	manifestBefore, err := os.ReadFile(layout.ManifestPath())
 	if err != nil {
@@ -69,11 +70,11 @@ func TestSyncTrashDryRunAndInterruptedRenameRecovery(t *testing.T) {
 	if err := os.Mkdir(newTrashFullPath, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := run([]string{"sync", "-device-root", root, "-config", configPath}); err == nil {
+	if err := run([]string{"sync", "-device-root", root}); err == nil {
 		t.Fatal("sync succeeded despite a blocked Trash playlist destination")
 	}
-	if _, err := os.Stat(layout.PendingSyncConfigPath()); err != nil {
-		t.Fatalf("interrupted rename did not retain pending configuration: %v", err)
+	if _, err := os.Stat(layout.PendingSyncConfigPath()); !os.IsNotExist(err) {
+		t.Fatalf("sync unexpectedly wrote pending configuration: %v", err)
 	}
 	pendingTrash, err := layout.LoadTrashState()
 	if err != nil {

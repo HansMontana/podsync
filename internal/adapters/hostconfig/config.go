@@ -6,7 +6,6 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	"strconv"
 
 	"github.com/BurntSushi/toml"
 )
@@ -78,9 +77,6 @@ func LoadDefault() (Config, error) {
 			return Config{}, err
 		}
 		config = Default()
-	}
-	if err := applyEnvironment(&config); err != nil {
-		return Config{}, err
 	}
 	if _, err := config.DownloadLimitBytes(); err != nil {
 		return Config{}, err
@@ -154,28 +150,4 @@ func (c Config) validateFileValues() error {
 	}
 	_, err = c.CacheLimitBytes()
 	return err
-}
-
-func applyEnvironment(config *Config) error {
-	if value, exists := os.LookupEnv("PODSYNC_DEVICE_ROOT"); exists && value != "" {
-		config.Device.Root = value
-	}
-	if value, exists := os.LookupEnv("PODSYNC_STAGING"); exists && value != "" {
-		config.Staging.Directory = value
-	}
-	if value, exists := os.LookupEnv("PODSYNC_MAX_DOWNLOAD_MIB"); exists && value != "" {
-		limit, err := strconv.ParseInt(value, 10, 64)
-		if err != nil {
-			return fmt.Errorf("parse PODSYNC_MAX_DOWNLOAD_MIB: %w", err)
-		}
-		config.Downloads.MaxSizeMiB = limit
-	}
-	if value, exists := os.LookupEnv("PODSYNC_CACHE_MAX_MIB"); exists && value != "" {
-		limit, err := strconv.ParseInt(value, 10, 64)
-		if err != nil {
-			return fmt.Errorf("parse PODSYNC_CACHE_MAX_MIB: %w", err)
-		}
-		config.Cache.MaxSizeMiB = limit
-	}
-	return nil
 }

@@ -135,9 +135,21 @@ func TestUsageTextUsesConsistentSpaceIndentation(t *testing.T) {
 			t.Fatalf("usage line starts with a tab: %q", line)
 		}
 	}
-	for _, command := range []string{"validate-config", "reconcile", "refresh", "update", "status", "verify", "feed", "playlist", "briefing", "sync", "version"} {
+	for _, command := range []string{"config", "validate-config", "reconcile", "refresh", "update", "status", "verify", "feed", "playlist", "briefing", "sync", "version"} {
 		if !strings.Contains(text, "  "+command) {
 			t.Fatalf("usage text does not contain consistently indented command %q", command)
 		}
+	}
+}
+
+func TestConfigInstallUsesHostConfigUnlessShowingHelp(t *testing.T) {
+	if !commandUsesHostConfig([]string{"config", "install", "-config", "device.toml"}) {
+		t.Fatal("config install does not load host configuration")
+	}
+	if commandUsesHostConfig([]string{"config", "install", "-h"}) {
+		t.Fatal("config install help unexpectedly loads host configuration")
+	}
+	if commandUsesHostConfig([]string{"config"}) {
+		t.Fatal("config help unexpectedly loads host configuration")
 	}
 }

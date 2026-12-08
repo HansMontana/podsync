@@ -38,6 +38,8 @@ func runContext(ctx context.Context, args []string) error {
 		return printCommandHelp(args[1])
 	}
 	switch args[0] {
+	case "config":
+		return configCommand(ctx, args[1:])
 	case "validate-config":
 		return validateConfig(args[1:])
 	case "reconcile":
@@ -67,6 +69,7 @@ func usageText() string {
 	return `Usage: podsync <command> [options]
 
 Commands:
+  config           Install a device configuration.
   validate-config  Validate a TOML configuration file.
   reconcile        Add configured source feeds to device state.
   refresh          Reconcile and refresh all configured source feeds.
@@ -89,14 +92,16 @@ func printUsage(w io.Writer) {
 func printCommandHelp(command string) error {
 	var text string
 	switch command {
+	case "config":
+		text = "Usage: podsync config install -config PATH [-device-root PATH]\n\nInstall a device configuration and reconcile its source feeds."
 	case "validate-config":
 		text = "Usage: podsync validate-config -config PATH\n\nValidate configuration without changing a device."
 	case "reconcile":
-		text = "Usage: podsync reconcile [-device-root PATH] [-config PATH]\n\nReconcile configured source feeds into the device database."
+		text = "Usage: podsync reconcile [-device-root PATH]\n\nReconcile the installed device configuration's source feeds into the device database."
 	case "refresh":
-		text = "Usage: podsync refresh [-device-root PATH] [-config PATH]\n\nReconcile and refresh all configured source feeds."
+		text = "Usage: podsync refresh [-device-root PATH]\n\nReconcile and refresh all source feeds in the installed device configuration."
 	case "update":
-		text = "Usage: podsync update [-device-root PATH] [-config PATH] [-staging PATH] [-max-download-mib N] [-verify-media] [-extract-video-audio]\n\nRefresh feeds, sync selected media, and verify the device."
+		text = "Usage: podsync update [-device-root PATH] [-staging PATH] [-max-download-mib N] [-verify-media] [-extract-video-audio]\n\nRefresh feeds, sync selected media, and verify the device."
 	case "status":
 		text = "Usage: podsync status [-device-root PATH]\n\nShow feed, episode, and playback counts."
 	case "verify":
@@ -104,15 +109,15 @@ func printCommandHelp(command string) error {
 	case "feed":
 		text = "Usage: podsync feed <list|add|remove> [options]\n\n" +
 			"  list    Usage: podsync feed list [-device-root PATH]\n" +
-			"  add     Usage: podsync feed add -device-root PATH -id ID -url URL [-config PATH]\n" +
-			"  remove  Usage: podsync feed remove -device-root PATH -id ID [-config PATH]\n\n" +
+			"  add     Usage: podsync feed add -device-root PATH -id ID -url URL\n" +
+			"  remove  Usage: podsync feed remove -device-root PATH -id ID\n\n" +
 			"Manage source feeds in device-local configuration."
 	case "playlist":
-		text = "Usage: podsync playlist [-device-root PATH] -id FEED [-config PATH]\n\nGenerate one logical-feed playlist."
+		text = "Usage: podsync playlist [-device-root PATH] -id FEED\n\nGenerate one logical-feed playlist from the installed device configuration."
 	case "briefing":
-		text = "Usage: podsync briefing [-device-root PATH] -id BRIEFING [-config PATH]\n\nGenerate one briefing playlist."
+		text = "Usage: podsync briefing [-device-root PATH] -id BRIEFING\n\nGenerate one briefing playlist from the installed device configuration."
 	case "sync":
-		text = "Usage: podsync sync [-device-root PATH] [-config PATH] [-staging PATH] [-max-download-mib N] [-dry-run] [-verify-media] [-extract-video-audio]\n\nApply selected audio, playlists, and managed-file cleanup."
+		text = "Usage: podsync sync [-device-root PATH] [-staging PATH] [-max-download-mib N] [-dry-run] [-verify-media] [-extract-video-audio]\n\nApply the installed device configuration's selected audio, playlists, and managed-file cleanup."
 	case "version":
 		text = "Usage: podsync version\n\nShow the podsync version."
 	default:

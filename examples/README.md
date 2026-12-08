@@ -17,6 +17,13 @@ podsync validate-config -config examples/podcasts.toml
 podsync validate-config -config examples/daily-briefing.toml
 ```
 
+After customizing and reviewing an example, install it explicitly onto a mounted
+device:
+
+```bash
+podsync config install -device-root /media/ipod -config examples/podcasts.toml
+```
+
 The DLF Presseschau source combines multiple editions. The example uses the
 generic `title_contains = "Zeitungen"` filter to create a logical feed for the
 newspaper editions. This depends on the current published title wording and

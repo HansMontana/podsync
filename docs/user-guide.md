@@ -7,17 +7,16 @@ podcast state stay on the iPod, so you can sync it from different computers.
 
 Podsync can detect a single mounted device in standard user mount locations.
 Pass the mounted device root explicitly when more than one device is present
-or when the mount is non-standard:
+or when the mount is non-standard. To persist a non-standard root for this
+computer, set `device.root` in the host config (see
+[Host Configuration](#host-configuration)):
 
 ```bash
 podsync status -device-root /media/hansmontana/HANSPOD
 ```
 
-Set `PODSYNC_DEVICE_ROOT` to use a non-standard mount without repeating the
-flag.
-
 Podsync does not mount or eject devices. Mount the iPod before running a
-command; one-shot commands can initialize a new device.
+command; `config install` initializes a new device.
 
 Run a read-only device integrity check with:
 
@@ -31,9 +30,10 @@ Before the first real sync:
 
 1. Mount the iPod normally.
 2. Check the mount path and device contents.
-3. Run `sync --dry-run`.
-4. Review the episodes to add or keep, Trash entries, and files to remove.
-5. Run `sync` only after the plan is acceptable.
+3. Install a valid device configuration with `config install`.
+4. Run `sync --dry-run`.
+5. Review the episodes to add or keep, Trash entries, and files to remove.
+6. Run `sync` only after the plan is acceptable.
 
 Podsync reuses existing podcast audio. Use `-verify-media` if you want it to
 inspect existing MP3 tags; new MP3 downloads are tagged automatically. Each
@@ -56,8 +56,12 @@ go build -o podsync ./cmd/podsync
 
 ## Host Configuration
 
-Optional host settings belong to one computer, not the iPod. On Linux, save
-them in `~/.config/podsync/config.toml` (or under `$XDG_CONFIG_HOME` if set):
+Optional host settings belong to one computer, not the iPod. Podsync uses the
+operating system's user configuration directory: on Linux,
+`$XDG_CONFIG_HOME/podsync/config.toml` or `~/.config/podsync/config.toml`; on
+macOS, `~/Library/Application Support/podsync/config.toml`. This location does
+not depend on the executable or current working directory. The file is optional;
+if absent, podsync uses built-in defaults and does not create it automatically.
 
 Example:
 
@@ -75,26 +79,38 @@ max_size_mib = 5120
 max_size_mib = 2048
 ```
 
-Command-line options override these defaults. The staging directory must be
-outside the iPod. Downloads are limited to 5 GiB each by default; host settings
-do not contain podcast or playback state. Original episode downloads are cached
-on the host, up to 2 GiB by default; cache contents are disposable.
+Command-line options override host-config values for settings with a matching
+flag. The staging directory must be outside the iPod. Downloads are limited to
+5 GiB each by default; host settings do not contain podcast or playback state.
+Original episode downloads are cached on the host, up to 2 GiB by default; cache
+contents are disposable.
 
-| Setting | TOML key | Environment variable | Command-line option | Default |
-| --- | --- | --- | --- | --- |
-| Device root | `device.root` | `PODSYNC_DEVICE_ROOT` | `-device-root PATH` | Detect one mounted device in a standard location |
-| Staging parent | `staging.directory` | `PODSYNC_STAGING` | `-staging PATH` | System temporary directory |
-| Episode download limit | `downloads.max_size_mib` | `PODSYNC_MAX_DOWNLOAD_MIB` | `-max-download-mib N` | 5120 MiB (5 GiB) |
-| Episode cache limit | `cache.max_size_mib` | `PODSYNC_CACHE_MAX_MIB` | — | 2048 MiB (2 GiB); `0` disables caching |
+| Setting | Host TOML key | Command-line override | Built-in default |
+| --- | --- | --- | --- |
+| Device root | `device.root` | `-device-root PATH` | Detect one mounted device in a standard location |
+| Staging parent | `staging.directory` | `-staging PATH` | System temporary directory |
+| Episode download limit | `downloads.max_size_mib` | `-max-download-mib N` | 5120 MiB (5 GiB) |
+| Episode cache limit | `cache.max_size_mib` | — | 2048 MiB (2 GiB); `0` disables caching |
 
-Precedence is command line, environment, host config, then default. Configured
-host paths must be absolute, and the staging directory must remain outside the
-iPod. The cache uses the platform's user cache directory at
+Precedence is command line, host config, then built-in default. Configured host
+paths must be absolute, and the staging directory must remain outside the iPod.
+Podsync-specific environment variables are not configuration inputs. If an
+older setup used them, move the values to this TOML file or use the listed CLI
+flags. The cache uses the platform's user cache directory at
 `podsync/episode-cache-v1`; its size limit applies only to cached originals.
 Episodes larger than the cache limit are downloaded normally and not retained.
 Delete that cache directory while podsync is not running to clear it. Cache
 entries are keyed by enclosure URL, type, and reported length, so a publisher
 changing media bytes without changing those fields is not detected automatically.
+
+## Automation
+
+Podsync commands are one-shot and can be run by a systemd service or timer. Run
+the command as the user whose host configuration should apply, and ensure the
+iPod is mounted before the command starts. If the service uses a non-standard
+configuration directory, set the operating-system variable `XDG_CONFIG_HOME`.
+For example, a service can run `podsync update`; no podsync-specific environment
+variables are required.
 
 ## Video-audio fallback
 
@@ -116,22 +132,28 @@ episode. Other download failures stop the sync as usual.
 
 ## Device Configuration
 
-Validate a device configuration file before using it:
+Validate a device configuration file, then explicitly install it:
 
 ```bash
 podsync validate-config -config ./configs/briefing.toml
+podsync config install -config ./configs/briefing.toml -device-root /media/ipod
 ```
 
-Normal device commands copy an explicitly supplied config to:
+Installation writes the validated configuration to:
 
 ```text
 Podsync/podsync.toml
 ```
 
-If `-config` is omitted, commands read that device-local file.
+Device commands read this iPod-local file. `-config` is accepted only by
+`validate-config` and the explicit `config install` command. Ordinary command
+overrides never replace persistent configuration. `feed add` and `feed remove`
+are explicit device-configuration editing operations and persist their changes.
 
-To initialize a device, first run `reconcile -device-root ... -config ...`.
-After that, config-less device commands use `Podsync/podsync.toml`.
+To initialize a device, run `config install` with the desired TOML file. The
+command also reconciles its source feeds into the device database. After
+installation, commands such as `reconcile`, `refresh`, `sync`, and `update` use
+the device-local config.
 
 Example source and logical-feed configuration:
 
@@ -230,11 +252,11 @@ podsync sync
 ```
 
 `sync` uses episodes already stored on the iPod; use `refresh` to fetch feeds
-without syncing, or `update` to do both. To initialize or change the device
-configuration, reconcile it first:
+without syncing, or `update` to do both. To initialize or replace the device
+configuration, explicitly install it:
 
 ```bash
-podsync reconcile -config ./my-podcasts.toml
+podsync config install -config ./my-podcasts.toml
 ```
 
 Check feed and playback counts with `podsync status`. Add a source with
@@ -264,7 +286,7 @@ the best results.
 New episodes play from generated playlists without a database update. To browse
 them in Rockbox's Database menu, choose **Settings → General Settings → Database
 → Update Now**, unless using the optional marker integration for the
-[HansMontana Rockbox fork](https://github.com/HansMontana/rockbox):
+[HansMontana Rockbox fork](https://github.com/HansMontana/rockbox-ipod-mini-2g):
 
 ```toml
 [integrations.rockbox]
@@ -291,6 +313,25 @@ files are left alone.
 
 - Automatic mounting and ejection are not implemented.
 - Automatic detection requires a single mounted device in a standard location,
-  or `PODSYNC_DEVICE_ROOT` for a non-standard location.
+  otherwise set `device.root` in host config or pass `-device-root PATH`.
 - Computers sharing an iPod should use compatible podsync versions. Downgrading
   requires restoring a backup made with the older version.
+
+## Upgrading Configuration
+
+Runtime support for these legacy application-specific environment variables has
+been removed: `PODSYNC_DEVICE_ROOT`, `PODSYNC_STAGING`,
+`PODSYNC_MAX_DOWNLOAD_MIB`, and `PODSYNC_CACHE_MAX_MIB`. Move each value to the
+corresponding host TOML key or CLI flag:
+
+| Legacy variable | Replacement |
+| --- | --- |
+| `PODSYNC_DEVICE_ROOT` | `[device] root` or `-device-root` |
+| `PODSYNC_STAGING` | `[staging] directory` or `-staging` |
+| `PODSYNC_MAX_DOWNLOAD_MIB` | `[downloads] max_size_mib` or `-max-download-mib` |
+| `PODSYNC_CACHE_MAX_MIB` | `[cache] max_size_mib` |
+
+Podsync ignores these variables; it does not migrate them automatically.
+If an ordinary device command previously used `-config PATH`, install that file
+once with `podsync config install -config PATH [-device-root PATH]`; subsequent
+device commands read the installed iPod configuration.

@@ -58,9 +58,8 @@ func listFeeds(ctx context.Context, args []string) error {
 }
 
 func addFeed(ctx context.Context, args []string) error {
-	flags := newFlagSet("feed add", "Usage: podsync feed add -device-root PATH -id ID -url URL [-config PATH]")
+	flags := newFlagSet("feed add", "Usage: podsync feed add -device-root PATH -id ID -url URL")
 	deviceRoot := flags.String("device-root", hostConfigFromContext(ctx).Device.Root, "mounted iPod root (auto-detected if omitted)")
-	configPath := flags.String("config", "", "path to podsync TOML configuration")
 	id := flags.String("id", "", "source feed ID")
 	feedURL := flags.String("url", "", "source feed URL")
 	if help, err := parseFlags(flags, args); err != nil {
@@ -74,7 +73,7 @@ func addFeed(ctx context.Context, args []string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	layout, repository, cfg, verify, err := openMutatingDevice(*deviceRoot, *configPath, true, nil)
+	layout, repository, cfg, verify, err := openMutatingDevice(*deviceRoot, "", true, nil)
 	if err != nil {
 		return err
 	}
@@ -104,9 +103,8 @@ func addFeed(ctx context.Context, args []string) error {
 }
 
 func removeFeed(ctx context.Context, args []string) error {
-	flags := newFlagSet("feed remove", "Usage: podsync feed remove -device-root PATH -id ID [-config PATH]")
+	flags := newFlagSet("feed remove", "Usage: podsync feed remove -device-root PATH -id ID")
 	deviceRoot := flags.String("device-root", hostConfigFromContext(ctx).Device.Root, "mounted iPod root (auto-detected if omitted)")
-	configPath := flags.String("config", "", "path to podsync TOML configuration")
 	id := flags.String("id", "", "source feed ID")
 	if help, err := parseFlags(flags, args); err != nil {
 		return err
@@ -119,7 +117,7 @@ func removeFeed(ctx context.Context, args []string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	layout, repository, cfg, verify, err := openMutatingDevice(*deviceRoot, *configPath, true, nil)
+	layout, repository, cfg, verify, err := openMutatingDevice(*deviceRoot, "", true, nil)
 	if err != nil {
 		return err
 	}
@@ -236,32 +234,19 @@ func validateConfig(args []string) error {
 
 func reconcile(ctx context.Context, args []string, refresh bool) error {
 	command := "reconcile"
-	usage := "Usage: podsync reconcile -device-root PATH [-config PATH]"
+	usage := "Usage: podsync reconcile [-device-root PATH]"
 	if refresh {
 		command = "refresh"
-		usage = "Usage: podsync refresh -device-root PATH [-config PATH]"
+		usage = "Usage: podsync refresh [-device-root PATH]"
 	}
 	flags := newFlagSet(command, usage)
 	deviceRoot := flags.String("device-root", hostConfigFromContext(ctx).Device.Root, "mounted iPod root (auto-detected if omitted)")
-	configPath := flags.String("config", "", "path to podsync TOML configuration (defaults to device config)")
 	if help, err := parseFlags(flags, args); err != nil {
 		return err
 	} else if help {
 		return nil
 	}
-	report, err := reconcileDeviceWithLockContext(ctx, *deviceRoot, *configPath, refresh, nil)
-	if err != nil {
-		return err
-	}
-	return report.FailureError()
-}
-
-func reconcileDevice(deviceRoot, configPath string, refresh bool) error {
-	return reconcileDeviceWithLock(deviceRoot, configPath, refresh, nil)
-}
-
-func reconcileDeviceWithLock(deviceRoot, configPath string, refresh bool, lock *devicefs.Lock) error {
-	report, err := reconcileDeviceWithLockContext(context.Background(), deviceRoot, configPath, refresh, lock)
+	report, err := reconcileDeviceWithLockContext(ctx, *deviceRoot, "", refresh, nil)
 	if err != nil {
 		return err
 	}

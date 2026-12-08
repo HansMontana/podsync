@@ -39,8 +39,9 @@ func TestUpdateExtractVideoAudioFlagAndReuseWithoutFlag(t *testing.T) {
 		t.Fatal(err)
 	}
 	root := t.TempDir()
+	installDeviceConfigForTest(t, root, configPath)
 	update := func(args ...string) error {
-		return runWithSettings(append([]string{"update", "-device-root", root, "-config", configPath}, args...), server.Client(), hostconfig.Default())
+		return runWithSettings(append([]string{"update", "-device-root", root}, args...), server.Client(), hostconfig.Default())
 	}
 
 	if err := update(); err != nil {

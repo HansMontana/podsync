@@ -15,7 +15,6 @@ import (
 	"github.com/HansMontana/podsync/internal/adapters/media"
 	"github.com/HansMontana/podsync/internal/adapters/mediaops"
 	"github.com/HansMontana/podsync/internal/adapters/playlists"
-	"github.com/HansMontana/podsync/internal/adapters/tomlconfig"
 	applicationdevice "github.com/HansMontana/podsync/internal/application/device"
 	"github.com/HansMontana/podsync/internal/domain/catalog"
 	"github.com/HansMontana/podsync/internal/domain/curation"
@@ -23,7 +22,6 @@ import (
 
 type syncOptions struct {
 	deviceRoot        string
-	configPath        string
 	stagingDir        string
 	maxDownloadSize   int64
 	cacheDirectory    string
@@ -37,9 +35,8 @@ type syncOptions struct {
 
 func sync(ctx context.Context, args []string) error {
 	settings := hostConfigFromContext(ctx)
-	flags := newFlagSet("sync", "Usage: podsync sync -device-root PATH [-config PATH] [-staging PATH] [-max-download-mib N] [-dry-run] [-verify-media] [-extract-video-audio]")
+	flags := newFlagSet("sync", "Usage: podsync sync [-device-root PATH] [-staging PATH] [-max-download-mib N] [-dry-run] [-verify-media] [-extract-video-audio]")
 	deviceRoot := flags.String("device-root", settings.Device.Root, "mounted iPod root (auto-detected if omitted)")
-	configPath := flags.String("config", "", "path to podsync TOML configuration (defaults to device config)")
 	stagingDir := flags.String("staging", settings.Staging.Directory, "host-side staging parent directory")
 	maxDownloadMiB := flags.Int64("max-download-mib", settings.Downloads.MaxSizeMiB, "maximum download size in MiB")
 	dryRun := flags.Bool("dry-run", false, "show the sync plan without downloading or changing the device")
@@ -58,7 +55,7 @@ func sync(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	return syncDeviceContext(ctx, syncOptions{deviceRoot: *deviceRoot, configPath: *configPath, stagingDir: *stagingDir, maxDownloadSize: maxDownloadSize, cacheDirectory: cacheDirectory, cacheMaxBytes: cacheMaxBytes, extractVideoAudio: *extractVideoAudio, dryRun: *dryRun, verifyMedia: *verifyMedia})
+	return syncDeviceContext(ctx, syncOptions{deviceRoot: *deviceRoot, stagingDir: *stagingDir, maxDownloadSize: maxDownloadSize, cacheDirectory: cacheDirectory, cacheMaxBytes: cacheMaxBytes, extractVideoAudio: *extractVideoAudio, dryRun: *dryRun, verifyMedia: *verifyMedia})
 }
 
 func syncDevice(options syncOptions) error {
@@ -79,11 +76,9 @@ func syncDeviceContext(ctx context.Context, options syncOptions) error {
 		identity = captured
 	}
 	deviceRoot := options.deviceRoot
-	configPath := options.configPath
 	stagingDir := options.stagingDir
 	maxDownloadSize := options.maxDownloadSize
 	dryRun := options.dryRun
-	configProvided := configPath != ""
 	logger := logging.New(os.Stderr).WithComponent("sync")
 	logger.Info("Starting sync")
 	if options.cacheMaxBytes > 0 {
@@ -92,7 +87,7 @@ func syncDeviceContext(ctx context.Context, options syncOptions) error {
 			options.cacheMaxBytes = 0
 		}
 	}
-	layout, repository, cfg, err := openDeviceWithLock(deviceRoot, configPath, dryRun, false, options.lock)
+	layout, repository, cfg, err := openDeviceWithLock(deviceRoot, "", dryRun, false, options.lock)
 	if err != nil {
 		return err
 	}
@@ -303,22 +298,6 @@ func syncDeviceContext(ctx context.Context, options syncOptions) error {
 			return nil
 		}
 	}
-	if configProvided {
-		filePlanPrepared := false
-		episodeOptions.BeforeFinalFilePlan = func() error {
-			if filePlanPrepared {
-				return nil
-			}
-			if err := devicefs.VerifyRootIdentity(layout.Root, identity); err != nil {
-				return fmt.Errorf("before saving pending sync config: %w", err)
-			}
-			if err := tomlconfig.Save(layout.PendingSyncConfigPath(), cfg); err != nil {
-				return fmt.Errorf("save pending sync config: %w", err)
-			}
-			filePlanPrepared = true
-			return nil
-		}
-	}
 	if cfg.Integrations.Rockbox.TagCacheUpdateMarker {
 		episodeOptions.BeforeMediaMutation = layout.SavePendingTagCacheUpdate
 	}
@@ -353,17 +332,6 @@ func syncDeviceContext(ctx context.Context, options syncOptions) error {
 	if sourcesChanged {
 		if err := repository.Save(current); err != nil {
 			return fmt.Errorf("save configured sources: %w", err)
-		}
-	}
-	if configProvided {
-		if err := devicefs.VerifyRootIdentity(layout.Root, identity); err != nil {
-			return fmt.Errorf("before installing sync config: %w", err)
-		}
-		if err := tomlconfig.Save(layout.ConfigPath(), cfg); err != nil {
-			return fmt.Errorf("save device config: %w", err)
-		}
-		if err := layout.ClearPendingSyncConfig(); err != nil {
-			return fmt.Errorf("clear pending sync config: %w", err)
 		}
 	}
 	if trash.enabled {

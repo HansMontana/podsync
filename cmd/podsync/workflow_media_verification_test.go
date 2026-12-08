@@ -38,7 +38,8 @@ func TestMediaVerificationIsOptInForSyncAndUpdate(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := run([]string{"update", "-device-root", root, "-config", hostConfig}); err != nil {
+	installDeviceConfigForTest(t, root, hostConfig)
+	if err := run([]string{"update", "-device-root", root}); err != nil {
 		t.Fatalf("initial update failed: %v", err)
 	}
 	files, err := filepath.Glob(filepath.Join(root, "Podcasts", "news", "*"))

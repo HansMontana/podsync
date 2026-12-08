@@ -45,7 +45,10 @@ func TestUpdateUsesHostDownloadLimitAndCLIOverride(t *testing.T) {
 	settings.Staging.Directory = staging
 	settings.Downloads.MaxSizeMiB = 1
 
-	err := runWithSettings([]string{"update", "-config", configPath}, server.Client(), settings)
+	if err := runWithSettings([]string{"config", "install", "-config", configPath}, server.Client(), settings); err != nil {
+		t.Fatalf("install with host device-root default failed: %v", err)
+	}
+	err := runWithSettings([]string{"update"}, server.Client(), settings)
 	if err == nil || !strings.Contains(err.Error(), "download exceeds the maximum allowed size") {
 		t.Fatalf("update with host download limit error = %v, want size-limit error", err)
 	}
@@ -58,7 +61,10 @@ func TestUpdateUsesHostDownloadLimitAndCLIOverride(t *testing.T) {
 
 	cliDeviceRoot := t.TempDir()
 	cliStaging := filepath.Join(t.TempDir(), "cli-staging")
-	if err := runWithSettings([]string{"update", "-device-root", cliDeviceRoot, "-config", configPath, "-staging", cliStaging, "-max-download-mib", "2"}, server.Client(), settings); err != nil {
+	if err := runWithSettings([]string{"config", "install", "-device-root", cliDeviceRoot, "-config", configPath}, server.Client(), settings); err != nil {
+		t.Fatalf("install with CLI device-root override failed: %v", err)
+	}
+	if err := runWithSettings([]string{"update", "-device-root", cliDeviceRoot, "-staging", cliStaging, "-max-download-mib", "2"}, server.Client(), settings); err != nil {
 		t.Fatalf("CLI overrides for device root, staging, and download limit failed: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(cliDeviceRoot, "Podsync", "managed-files.txt")); err != nil {

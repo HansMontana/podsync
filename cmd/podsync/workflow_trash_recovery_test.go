@@ -35,23 +35,20 @@ func TestDisablingTrashDuringInterruptedRenamePreservesCommittedPlaylist(t *test
 	if err := tomlconfig.Save(configPath, renamedConfig); err != nil {
 		t.Fatal(err)
 	}
+	installDeviceConfigForTest(t, root, configPath)
 	newPlaylistPath := "Playlists/Pending Trash Rename.m3u8"
 	newPlaylistFullPath := filepath.Join(root, filepath.FromSlash(newPlaylistPath))
 	if err := os.Mkdir(newPlaylistFullPath, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := run([]string{"sync", "-device-root", root, "-config", configPath}); err == nil {
+	if err := run([]string{"sync", "-device-root", root}); err == nil {
 		t.Fatal("sync succeeded despite blocked renamed Trash playlist")
 	}
 	if _, err := os.Stat(layout.PendingTrashStatePath()); err != nil {
 		t.Fatalf("interrupted rename did not retain pending Trash state: %v", err)
 	}
-	if _, err := os.Stat(layout.PendingSyncConfigPath()); err != nil {
-		t.Fatalf("interrupted rename did not retain pending config: %v", err)
-	}
-
-	if err := layout.ClearPendingSyncConfig(); err != nil {
-		t.Fatal(err)
+	if _, err := os.Stat(layout.PendingSyncConfigPath()); !os.IsNotExist(err) {
+		t.Fatalf("sync unexpectedly wrote pending config: %v", err)
 	}
 	disabledConfig := renamedConfig
 	disabledConfig.Trash = nil
@@ -108,9 +105,10 @@ func TestDisablingTrashAfterNewPlaylistInstallPreservesPendingPlaylist(t *testin
 	if err := tomlconfig.Save(configPath, renamedConfig); err != nil {
 		t.Fatal(err)
 	}
+	installDeviceConfigForTest(t, root, configPath)
 	newPlaylistPath := "Playlists/Installed Trash Rename.m3u8"
 	newPlaylistFullPath := filepath.Join(root, filepath.FromSlash(newPlaylistPath))
-	if err := run([]string{"sync", "-device-root", root, "-config", configPath}); err == nil {
+	if err := run([]string{"sync", "-device-root", root}); err == nil {
 		t.Fatal("sync succeeded despite blocked deletion of the prior playlist")
 	}
 	newPlaylist, err := os.ReadFile(newPlaylistFullPath)
@@ -122,9 +120,6 @@ func TestDisablingTrashAfterNewPlaylistInstallPreservesPendingPlaylist(t *testin
 		t.Fatalf("pending Trash state = %+v, error %v", pendingState, err)
 	}
 
-	if err := layout.ClearPendingSyncConfig(); err != nil {
-		t.Fatal(err)
-	}
 	disabledConfig := renamedConfig
 	disabledConfig.Trash = nil
 	if err := tomlconfig.Save(layout.ConfigPath(), disabledConfig); err != nil {

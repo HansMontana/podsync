@@ -9,14 +9,17 @@ import (
 func TestLoadDefaultUsesDefaultsWhenConfigIsMissing(t *testing.T) {
 	configHome := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", configHome)
-	t.Setenv("PODSYNC_DEVICE_ROOT", "")
-	t.Setenv("PODSYNC_STAGING", "")
-	t.Setenv("PODSYNC_MAX_DOWNLOAD_MIB", "")
-	t.Setenv("PODSYNC_CACHE_MAX_MIB", "")
+	t.Setenv("PODSYNC_DEVICE_ROOT", "/environment/ipod")
+	t.Setenv("PODSYNC_STAGING", "/environment/staging")
+	t.Setenv("PODSYNC_MAX_DOWNLOAD_MIB", "invalid")
+	t.Setenv("PODSYNC_CACHE_MAX_MIB", "invalid")
 
 	config, err := LoadDefault()
 	if err != nil {
 		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(configHome, "podsync", "config.toml")); !os.IsNotExist(err) {
+		t.Fatalf("LoadDefault() created a missing host config, stat error = %v", err)
 	}
 	if config.Device.Root != "" || config.Staging.Directory != "" {
 		t.Fatalf("default paths = device %q, staging %q", config.Device.Root, config.Staging.Directory)
@@ -35,6 +38,27 @@ func TestLoadDefaultUsesDefaultsWhenConfigIsMissing(t *testing.T) {
 	}
 }
 
+func TestLoadDefaultFindsConfigIndependentOfWorkingDirectory(t *testing.T) {
+	configHome := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", configHome)
+	configPath := filepath.Join(configHome, "podsync", "config.toml")
+	if err := os.MkdirAll(filepath.Dir(configPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(configPath, []byte("[device]\nroot = \"/persisted/ipod\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(t.TempDir())
+
+	config, err := LoadDefault()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if config.Device.Root != "/persisted/ipod" {
+		t.Fatalf("device root = %q, want config from user config directory", config.Device.Root)
+	}
+}
+
 func TestCacheDirectoryUsesPlatformCacheRoot(t *testing.T) {
 	cacheHome := t.TempDir()
 	t.Setenv("XDG_CACHE_HOME", cacheHome)
@@ -48,7 +72,7 @@ func TestCacheDirectoryUsesPlatformCacheRoot(t *testing.T) {
 	}
 }
 
-func TestLoadDefaultEnvironmentOverridesHostConfig(t *testing.T) {
+func TestLoadDefaultIgnoresPodsyncEnvironmentVariables(t *testing.T) {
 	configHome := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", configHome)
 	configPath := filepath.Join(configHome, "podsync", "config.toml")
@@ -72,14 +96,14 @@ func TestLoadDefaultEnvironmentOverridesHostConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if config.Device.Root != "/environment/ipod" || config.Staging.Directory != "/environment/staging" {
-		t.Fatalf("environment path overrides = device %q, staging %q", config.Device.Root, config.Staging.Directory)
+	if config.Device.Root != "/config/ipod" || config.Staging.Directory != "/config/staging" {
+		t.Fatalf("host config paths = device %q, staging %q", config.Device.Root, config.Staging.Directory)
 	}
-	if config.Downloads.MaxSizeMiB != 8192 {
-		t.Fatalf("environment download limit = %d MiB, want 8192", config.Downloads.MaxSizeMiB)
+	if config.Downloads.MaxSizeMiB != 4096 {
+		t.Fatalf("host config download limit = %d MiB, want 4096", config.Downloads.MaxSizeMiB)
 	}
-	if config.Cache.MaxSizeMiB != 4096 {
-		t.Fatalf("environment cache limit = %d MiB, want 4096", config.Cache.MaxSizeMiB)
+	if config.Cache.MaxSizeMiB != 1024 {
+		t.Fatalf("host config cache limit = %d MiB, want 1024", config.Cache.MaxSizeMiB)
 	}
 }
 
@@ -123,18 +147,11 @@ func TestLoadAllowsDisabledCache(t *testing.T) {
 	}
 }
 
-func TestLoadDefaultRejectsInvalidEnvironmentDownloadLimit(t *testing.T) {
+func TestLoadDefaultIgnoresInvalidPodsyncEnvironmentLimits(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("PODSYNC_MAX_DOWNLOAD_MIB", "not-a-number")
-	if _, err := LoadDefault(); err == nil {
-		t.Fatal("LoadDefault() accepted an invalid PODSYNC_MAX_DOWNLOAD_MIB")
-	}
-}
-
-func TestLoadDefaultRejectsInvalidEnvironmentCacheLimit(t *testing.T) {
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("PODSYNC_CACHE_MAX_MIB", "not-a-number")
-	if _, err := LoadDefault(); err == nil {
-		t.Fatal("LoadDefault() accepted an invalid PODSYNC_CACHE_MAX_MIB")
+	if _, err := LoadDefault(); err != nil {
+		t.Fatalf("LoadDefault() should ignore legacy environment values: %v", err)
 	}
 }

@@ -1,8 +1,10 @@
 package devicefs
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -12,10 +14,14 @@ func TestResolveRootUsesExplicitRoot(t *testing.T) {
 	}
 }
 
-func TestResolveRootUsesEnvironmentOverride(t *testing.T) {
+func TestResolveRootIgnoresPodsyncEnvironmentVariable(t *testing.T) {
 	t.Setenv("PODSYNC_DEVICE_ROOT", "/configured/device")
-	if got, err := ResolveRoot(""); err != nil || got != "/configured/device" {
-		t.Fatalf("ResolveRoot() = %q, %v", got, err)
+	got, err := ResolveRoot("")
+	if got == "/configured/device" {
+		t.Fatalf("ResolveRoot() used legacy environment setting %q", got)
+	}
+	if err != nil && !errors.Is(err, ErrNoDevice) && !strings.Contains(err.Error(), "multiple possible podsync devices") {
+		t.Fatalf("ResolveRoot() returned unexpected autodetection error: %v", err)
 	}
 }
 

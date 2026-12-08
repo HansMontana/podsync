@@ -96,6 +96,8 @@ func commandUsesHostConfig(args []string) bool {
 		}
 	}
 	switch args[0] {
+	case "config":
+		return len(args) > 1 && args[1] == "install"
 	case "reconcile", "refresh", "update", "status", "verify", "feed", "playlist", "briefing", "sync":
 		return true
 	default:

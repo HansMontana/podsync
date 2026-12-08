@@ -26,8 +26,8 @@ func TestRealFeedCLIWorkflow(t *testing.T) {
 	if err := run([]string{"validate-config", "-config", configPath}); err != nil {
 		t.Fatalf("validate-config command failed: %v", err)
 	}
-	if err := run([]string{"reconcile", "-device-root", root, "-config", configPath}); err != nil {
-		t.Fatalf("reconcile command failed: %v", err)
+	if err := run([]string{"config", "install", "-device-root", root, "-config", configPath}); err != nil {
+		t.Fatalf("config install command failed: %v", err)
 	}
 	assertDeviceConfig(t, root, expected)
 
@@ -102,8 +102,8 @@ func TestRealFeedCLIWorkflow(t *testing.T) {
 	if err := run([]string{"validate-config", "-config", podcastConfigPath}); err != nil {
 		t.Fatalf("validate-config podcasts command failed: %v", err)
 	}
-	if err := run([]string{"reconcile", "-device-root", podcastRoot, "-config", podcastConfigPath}); err != nil {
-		t.Fatalf("reconcile podcasts command failed: %v", err)
+	if err := run([]string{"config", "install", "-device-root", podcastRoot, "-config", podcastConfigPath}); err != nil {
+		t.Fatalf("config install podcasts command failed: %v", err)
 	}
 	assertDeviceConfig(t, podcastRoot, podcastExpected)
 	if err := run([]string{"refresh", "-device-root", podcastRoot}); err != nil {

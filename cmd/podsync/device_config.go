@@ -1,0 +1,46 @@
+package main
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/HansMontana/podsync/internal/adapters/tomlconfig"
+)
+
+func configCommand(ctx context.Context, args []string) error {
+	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" {
+		return printCommandHelp("config")
+	}
+	switch args[0] {
+	case "install":
+		return installDeviceConfig(ctx, args[1:])
+	default:
+		return fmt.Errorf("unknown config command %q", args[0])
+	}
+}
+
+func installDeviceConfig(ctx context.Context, args []string) error {
+	flags := newFlagSet("config install", "Usage: podsync config install -config PATH [-device-root PATH]")
+	deviceRoot := flags.String("device-root", hostConfigFromContext(ctx).Device.Root, "mounted iPod root (auto-detected if omitted)")
+	configPath := flags.String("config", "", "path to device TOML configuration to install")
+	if help, err := parseFlags(flags, args); err != nil {
+		return err
+	} else if help {
+		return nil
+	}
+	if *configPath == "" {
+		return fmt.Errorf("-config is required")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if _, err := tomlconfig.Load(*configPath); err != nil {
+		return fmt.Errorf("validate configuration before installation: %w", err)
+	}
+	_, err := reconcileDeviceWithLockContext(ctx, *deviceRoot, *configPath, false, nil)
+	if err != nil {
+		return err
+	}
+	commandLogger("config").Info("Installed device configuration and reconciled its source feeds")
+	return nil
+}
