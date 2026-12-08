@@ -186,6 +186,34 @@ func TestPreferRecordsKeepsPlayedLogEvidence(t *testing.T) {
 	}
 }
 
+func TestTagCacheCountAndPartialPlaybackLogRemainSeparateEvidence(t *testing.T) {
+	current := catalog.Episode{
+		FeedID:    2,
+		GUID:      "partial",
+		Enclosure: catalog.Enclosure{URL: "https://example.com/partial.mp3", Type: "audio/mpeg"},
+	}
+	resolver := media.Resolver{2: "podcast"}
+	devicePath := "/" + resolver.RelativePathFor(current)
+	partialLog, err := ParseLog(strings.NewReader("1700000000:15000:60000:" + devicePath + "\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(partialLog) != 1 || !partialLog[0].Skipped || partialLog[0].PlayCount != 0 {
+		t.Fatalf("partial playback log = %+v", partialLog)
+	}
+
+	// Rockbox runtime-data handling can increment TagCache playcount for a
+	// partial track finish, independently of the elapsed-time log record.
+	merged := PreferRecords(
+		[]Record{{Path: devicePath, Known: true, PlayCount: 1}},
+		partialLog,
+	)
+	state := ForEpisodesWithResolver([]catalog.Episode{current}, merged, resolver)[current.IdentityKey()]
+	if !state.Played() || !state.Skipped || !state.Consumed() || state.PlayCount != 1 {
+		t.Fatalf("combined TagCache/log playback state = %+v", state)
+	}
+}
+
 func TestPreferRecordsKeepsFallbackLastPlayedTimestamp(t *testing.T) {
 	playedAt := time.Date(2026, 9, 23, 12, 0, 0, 0, time.UTC)
 	got := PreferRecords(
