@@ -5,8 +5,9 @@ configuration, and generated playlists travel with the device; audio downloads
 are staged temporarily on the host.
 
 **Development disclosure:** This project is developed with AI-assisted tools,
-including OpenCode. The human project author remains responsible for the
-project’s direction, review, and published changes.
+including [OpenCode](https://github.com/anomalyco/opencode). The human project
+author remains responsible for the project’s direction, review, and published
+changes.
 
 Linux is the supported application platform. Experimental macOS CLI binaries
 are also published. Podsync expects the iPod to be mounted already and does not
