@@ -126,10 +126,11 @@ instructions.
 
 Releases use semantic-version tags and publish Linux amd64/arm64 and macOS Intel
 and Apple Silicon archives with SHA-256 checksums. The macOS artifacts are
-experimental CLI builds. Release builds disable CGO. Checksums help detect
-corruption but do not independently authenticate a
-compromised release source. Installation and archive verification instructions
-are above; detailed release notes are on the
+experimental CLI builds. Prebuilt binaries include SQLite and require no
+separate Go, C compiler, or SQLite installation. Checksums help detect
+corruption but do not independently authenticate a compromised release source.
+Installation and archive verification instructions are above; detailed release
+notes are on the
 [releases page](https://github.com/HansMontana/podsync/releases).
 
 ## License

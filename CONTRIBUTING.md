@@ -24,6 +24,13 @@ Issues and pull requests can be opened through the repository's GitHub page.
 For project architecture, device-state constraints, persistence, migrations,
 and testing guidance, see [`AGENTS.md`](AGENTS.md).
 
+## Release builds
+
+Release binaries are built with `CGO_ENABLED=0` and use `modernc.org/sqlite`, a
+pure-Go SQLite driver. This keeps cross-compilation independent of target C
+toolchains and native SQLite installations. The optional video-audio fallback
+is separate and requires host-installed FFmpeg and ffprobe; see the user guide.
+
 ## Release checklist
 
 When preparing a release:
