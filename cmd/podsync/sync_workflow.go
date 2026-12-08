@@ -7,6 +7,7 @@ import (
 	"os"
 	"path"
 	"sort"
+	"time"
 
 	devicefs "github.com/HansMontana/podsync/internal/adapters/devicefs"
 	"github.com/HansMontana/podsync/internal/adapters/hostconfig"
@@ -100,6 +101,10 @@ func syncDeviceContext(ctx context.Context, options syncOptions) error {
 	if err != nil {
 		return err
 	}
+	previousTrash, err := layout.LoadTrashState()
+	if err != nil {
+		return err
+	}
 	resolver := media.Resolver(logicalIDs).WithManagedPaths(current.Episodes, managed)
 	_, states, warnings, err := loadPlaybackRecordsAndStates(layout, current.Episodes, resolver)
 	if err != nil {
@@ -159,6 +164,21 @@ func syncDeviceContext(ctx context.Context, options syncOptions) error {
 			selected[identity] = currentEpisode
 		}
 	}
+	files := devicefs.New()
+	trash, err := planTrash(deviceRoot, cfg.Trash, current, selected, previousTrash, managed, resolver, files, time.Now())
+	if err != nil {
+		return err
+	}
+	if trash.playlist != nil {
+		playlistFiles = append(playlistFiles, *trash.playlist)
+	}
+	for _, preserved := range trash.preserve {
+		for _, playlist := range playlistFiles {
+			if playlist.Relative == preserved {
+				return fmt.Errorf("configured playlist %q conflicts with the preserved Trash playlist", preserved)
+			}
+		}
+	}
 	pendingTagCacheUpdate, err := layout.LoadPendingTagCacheUpdate()
 	if err != nil {
 		return err
@@ -186,12 +206,15 @@ func syncDeviceContext(ctx context.Context, options syncOptions) error {
 	sort.Slice(episodes, func(i, j int) bool {
 		return resolver.RelativePathFor(episodes[i]) < resolver.RelativePathFor(episodes[j])
 	})
-	newManaged := make([]string, 0, len(episodes)+len(playlistFiles))
+	newManaged := make([]string, 0, len(episodes)+len(playlistFiles)+len(trash.preserve))
 	for _, currentEpisode := range episodes {
 		newManaged = append(newManaged, resolver.RelativePathFor(currentEpisode))
 	}
 	for _, playlist := range playlistFiles {
 		newManaged = append(newManaged, playlist.Relative)
+	}
+	for _, relative := range trash.preserve {
+		newManaged = appendUnique(newManaged, relative)
 	}
 	manifest := applicationdevice.PlaylistFile{Relative: layout.ManifestRelativePath(), Content: manifestContent(newManaged)}
 	playlistFiles = append(playlistFiles, manifest)
@@ -200,24 +223,66 @@ func syncDeviceContext(ctx context.Context, options syncOptions) error {
 		for _, currentEpisode := range episodes {
 			copies = append(copies, applicationdevice.FileCopy{Relative: resolver.RelativePathFor(currentEpisode)})
 		}
-		plan, err := devicefs.New().BuildFilePlan(managed, copies, playlistFiles, nil)
+		plan, err := files.BuildFilePlan(managed, copies, playlistFiles, trash.preserve)
 		if err != nil {
 			return err
 		}
-		logger.Info(fmt.Sprintf("Dry run selected %d episodes, writes %d playlists, and deletes %d managed files", len(episodes), len(playlistFiles)-1, len(plan.Deletes)))
+		logger.Info(fmt.Sprintf("Dry run selected %d episodes, writes %d playlists, retains %d Trash episodes, and deletes %d managed files", len(episodes), len(playlistFiles)-1, len(trash.audioPaths), len(plan.Deletes)))
+		for _, relative := range trash.added {
+			logger.Info("Dry run Trash add: " + relative)
+		}
+		for _, relative := range trash.retained {
+			logger.Info("Dry run Trash retain: " + relative)
+		}
+		for _, relative := range plan.Deletes {
+			logger.Info("Dry run delete: " + relative)
+		}
 		return nil
 	}
 	episodeOptions := applicationdevice.EpisodeSyncOptions{
 		VerifyMedia:         options.verifyMedia,
 		MediaOps:            mediaops.NewWithVideoAudioExtraction(maxDownloadSize, options.extractVideoAudio),
-		Files:               devicefs.New(),
+		Files:               files,
 		EpisodePaths:        resolver.Paths,
 		SkippedEpisodePaths: make(map[string]string),
 		PathReplacements:    make(map[string]string),
-		RetainedPaths:       make(map[string]struct{}),
+		RetainedPaths:       pathSet(trash.audioPaths),
+		PreservePaths:       trash.preserve,
 		VerifyDevice: func() error {
 			return devicefs.VerifyRootIdentity(layout.Root, identity)
 		},
+	}
+	if trash.enabled {
+		filePlanPrepared := false
+		episodeOptions.BeforeFilePlan = func() error {
+			if filePlanPrepared {
+				return nil
+			}
+			if err := devicefs.VerifyRootIdentity(layout.Root, identity); err != nil {
+				return fmt.Errorf("before saving pending Trash state: %w", err)
+			}
+			if err := layout.SavePendingTrashState(trash.state); err != nil {
+				return fmt.Errorf("save pending Trash state: %w", err)
+			}
+			filePlanPrepared = true
+			return nil
+		}
+	}
+	if configProvided {
+		filePlanPrepared := false
+		episodeOptions.BeforeFinalFilePlan = func() error {
+			if filePlanPrepared {
+				return nil
+			}
+			if err := devicefs.VerifyRootIdentity(layout.Root, identity); err != nil {
+				return fmt.Errorf("before saving pending sync config: %w", err)
+			}
+			if err := tomlconfig.Save(layout.PendingSyncConfigPath(), cfg); err != nil {
+				return fmt.Errorf("save pending sync config: %w", err)
+			}
+			filePlanPrepared = true
+			return nil
+		}
 	}
 	if cfg.Integrations.Rockbox.TagCacheUpdateMarker {
 		episodeOptions.BeforeMediaMutation = layout.SavePendingTagCacheUpdate
@@ -250,17 +315,6 @@ func syncDeviceContext(ctx context.Context, options syncOptions) error {
 	if err := devicefs.VerifyRootIdentity(layout.Root, identity); err != nil {
 		return fmt.Errorf("before persisting sync state: %w", err)
 	}
-	if configProvided {
-		if err := devicefs.VerifyRootIdentity(layout.Root, identity); err != nil {
-			return fmt.Errorf("before saving sync config: %w", err)
-		}
-		if err := tomlconfig.Save(layout.PendingSyncConfigPath(), cfg); err != nil {
-			return fmt.Errorf("save pending sync config: %w", err)
-		}
-	}
-	if err := devicefs.VerifyRootIdentity(layout.Root, identity); err != nil {
-		return fmt.Errorf("before persisting sync state: %w", err)
-	}
 	if err := repository.Save(current); err != nil {
 		return fmt.Errorf("save configured sources: %w", err)
 	}
@@ -273,6 +327,19 @@ func syncDeviceContext(ctx context.Context, options syncOptions) error {
 		}
 		if err := layout.ClearPendingSyncConfig(); err != nil {
 			return fmt.Errorf("clear pending sync config: %w", err)
+		}
+	}
+	if trash.enabled {
+		if err := devicefs.VerifyRootIdentity(layout.Root, identity); err != nil {
+			return fmt.Errorf("before committing Trash state: %w", err)
+		}
+		committedTrash := trash.state
+		committedTrash.PendingDeletes = nil
+		if err := layout.SaveTrashState(committedTrash); err != nil {
+			return fmt.Errorf("save Trash state: %w", err)
+		}
+		if err := layout.ClearPendingTrashState(); err != nil {
+			return fmt.Errorf("clear pending Trash state: %w", err)
 		}
 	}
 	tagCacheUpdateRequested := cfg.Integrations.Rockbox.TagCacheUpdateMarker && (result.MediaChanged || pendingTagCacheUpdate)

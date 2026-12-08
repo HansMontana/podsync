@@ -229,13 +229,30 @@ func TestChunkedSyncRecoversAfterFinalizationInterruption(t *testing.T) {
 			}
 
 			ctx, cancel := context.WithCancel(context.Background())
-			err := EpisodesWithResolverAndProgressAndWarningsWithOptions(ctx, server.Client(), staging, root, episodes, playlists, initialManaged, nil, resolver, EpisodeSyncOptions{MediaOps: realMediaOperations(), Files: realDeviceFiles()}, nil, func(progress FileProgress) {
+			filePlanCalls := 0
+			finalFilePlanCalls := 0
+			options := EpisodeSyncOptions{
+				MediaOps: realMediaOperations(),
+				Files:    realDeviceFiles(),
+				BeforeFilePlan: func() error {
+					filePlanCalls++
+					return nil
+				},
+				BeforeFinalFilePlan: func() error {
+					finalFilePlanCalls++
+					return nil
+				},
+			}
+			err := EpisodesWithResolverAndProgressAndWarningsWithOptions(ctx, server.Client(), staging, root, episodes, playlists, initialManaged, nil, resolver, options, nil, func(progress FileProgress) {
 				if progress.Phase == test.phase {
 					cancel()
 				}
 			}, nil)
 			if err == nil {
 				t.Fatal("interrupted finalization succeeded")
+			}
+			if filePlanCalls != 3 || finalFilePlanCalls != 1 {
+				t.Fatalf("file plan hooks called %d/%d times, want 3 chunk/final and 1 final-only", filePlanCalls, finalFilePlanCalls)
 			}
 			pending, err := (devicefs.Layout{Root: root}).LoadPendingManagedPaths()
 			if err != nil {

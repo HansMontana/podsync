@@ -26,6 +26,9 @@ type EpisodeSyncOptions struct {
 	SkippedEpisodePaths map[string]string
 	PathReplacements    map[string]string
 	RetainedPaths       map[string]struct{}
+	PreservePaths       []string
+	BeforeFilePlan      func() error // Runs before each batch applies its device file plan.
+	BeforeFinalFilePlan func() error // Runs once before the complete playlists and deletions are applied.
 }
 
 const existingReadAttempts = 3
@@ -97,7 +100,7 @@ func EpisodesWithResolverAndProgressAndWarningsWithOptionsResult(ctx context.Con
 		return EpisodeSyncResult{}, fmt.Errorf("load pending episode ownership: %w", err)
 	}
 	pendingActive := len(pending) > 0
-	pendingPaths := appendUniquePaths(pending, pendingManagedPaths(episodes, playlists, resolver))
+	pendingPaths := appendUniquePaths(pending, pendingManagedPaths(episodes, playlists, resolver, options.PreservePaths))
 	if len(pendingPaths) > 0 {
 		if err := ctx.Err(); err != nil {
 			return EpisodeSyncResult{}, err
@@ -153,8 +156,8 @@ func EpisodesWithResolverAndProgressAndWarningsWithOptionsResult(ctx context.Con
 	return EpisodeSyncResult{MediaChanged: mediaChanged}, nil
 }
 
-func pendingManagedPaths(episodes []catalog.Episode, playlists []PlaylistFile, resolver PathResolver) []string {
-	paths := make([]string, 0, len(episodes)+len(playlists))
+func pendingManagedPaths(episodes []catalog.Episode, playlists []PlaylistFile, resolver PathResolver, preserve []string) []string {
+	paths := make([]string, 0, len(episodes)+len(playlists)+len(preserve))
 	for _, current := range episodes {
 		paths = append(paths, resolver.RelativePathFor(current))
 	}
@@ -163,6 +166,7 @@ func pendingManagedPaths(episodes []catalog.Episode, playlists []PlaylistFile, r
 			paths = append(paths, playlist.Relative)
 		}
 	}
+	paths = appendUniquePaths(paths, preserve)
 	return paths
 }
 
@@ -357,15 +361,26 @@ func syncEpisodeBatch(ctx context.Context, client *http.Client, stagingDir, devi
 			return false, fmt.Errorf("save pending output ownership: %w", err)
 		}
 	}
+	keep = appendUniquePaths(keep, options.PreservePaths)
 	plan, err := options.Files.BuildFilePlan(managed, copies, planPlaylists, keep)
 	if err != nil {
-		return false, fmt.Errorf("build episode sync plan: %w", err)
+		return false, fmt.Errorf("build episode sync plan with preserved paths: %w", err)
 	}
 	if options.VerifyDevice != nil {
 		if err := options.VerifyDevice(); err != nil {
 			return false, fmt.Errorf("verify device before file application: %w", err)
 		}
 		plan.VerifyDevice = options.VerifyDevice
+	}
+	if options.BeforeFilePlan != nil {
+		if err := options.BeforeFilePlan(); err != nil {
+			return false, fmt.Errorf("prepare file plan: %w", err)
+		}
+	}
+	if (managed != nil || playlists != nil) && options.BeforeFinalFilePlan != nil {
+		if err := options.BeforeFinalFilePlan(); err != nil {
+			return false, fmt.Errorf("prepare final file plan: %w", err)
+		}
 	}
 	if err := prepareMediaMutation(plan, options); err != nil {
 		return false, err

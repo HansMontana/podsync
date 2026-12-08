@@ -23,7 +23,17 @@ type plannedTrash struct {
 	playlist   *applicationdevice.PlaylistFile
 	preserve   []string
 	audioPaths []string
+	added      []string
+	retained   []string
 	enabled    bool
+}
+
+func pathSet(paths []string) map[string]struct{} {
+	result := make(map[string]struct{}, len(paths))
+	for _, relative := range paths {
+		result[relative] = struct{}{}
+	}
+	return result
 }
 
 func planTrash(
@@ -37,9 +47,22 @@ func planTrash(
 	files deviceport.DeviceFiles,
 	now time.Time,
 ) (plannedTrash, error) {
+	activeIdentities := make(map[string]struct{}, len(active))
+	activeHashes := make(map[string]struct{}, len(active))
+	activePaths := make(map[string]struct{}, len(active))
+	for identity, episode := range active {
+		activeIdentities[identity] = struct{}{}
+		activeHashes[media.IdentityHash(episode)] = struct{}{}
+		if resolver != nil {
+			activePaths[resolver.RelativePathFor(episode)] = struct{}{}
+		}
+	}
 	if config == nil {
 		result := plannedTrash{state: previous}
 		for _, entry := range previous.Entries {
+			if _, activePath := activePaths[entry.Relative]; activePath {
+				continue
+			}
 			exists, err := existingManagedAudio(deviceRoot, entry.Relative, files)
 			if err != nil {
 				return plannedTrash{}, err
@@ -47,6 +70,7 @@ func planTrash(
 			if exists {
 				result.preserve = appendUnique(result.preserve, entry.Relative)
 				result.audioPaths = appendUnique(result.audioPaths, entry.Relative)
+				result.retained = appendUnique(result.retained, entry.Relative)
 			}
 		}
 		if previous.Playlist != "" {
@@ -66,14 +90,11 @@ func planTrash(
 	if now.IsZero() {
 		now = time.Now()
 	}
-
-	activeIdentities := make(map[string]struct{}, len(active))
-	activeHashes := make(map[string]struct{}, len(active))
-	activePaths := make(map[string]struct{}, len(active))
-	for identity, episode := range active {
-		activeIdentities[identity] = struct{}{}
-		activeHashes[media.IdentityHash(episode)] = struct{}{}
-		activePaths[resolver.RelativePathFor(episode)] = struct{}{}
+	admissionTime := now.UTC()
+	for _, entry := range previous.Entries {
+		if !admissionTime.After(entry.EnteredAt) {
+			admissionTime = entry.EnteredAt.Add(time.Nanosecond)
+		}
 	}
 
 	episodeByHash := make(map[string]catalog.Episode, len(current.Episodes))
@@ -101,6 +122,11 @@ func planTrash(
 		}
 		candidatePaths = appendUnique(candidatePaths, entry.Relative)
 	}
+	pendingDeletes := make(map[string]struct{}, len(previous.PendingDeletes))
+	for _, relative := range previous.PendingDeletes {
+		pendingDeletes[relative] = struct{}{}
+		candidatePaths = appendUnique(candidatePaths, relative)
+	}
 	for _, relative := range managed {
 		if strings.HasPrefix(relative, "Podcasts/") {
 			candidatePaths = appendUnique(candidatePaths, relative)
@@ -108,6 +134,8 @@ func planTrash(
 	}
 
 	entries := make([]devicefs.TrashEntry, 0, len(candidatePaths))
+	newEntries := make(map[string]struct{}, len(candidatePaths))
+	var discarded []string
 	seenPaths := make(map[string]struct{}, len(candidatePaths))
 	seenIdentities := make(map[string]struct{}, len(candidatePaths))
 	for _, relative := range candidatePaths {
@@ -128,6 +156,10 @@ func planTrash(
 
 		hash := media.IdentityHashFromRelativePath(relative)
 		if _, activeHash := activeHashes[hash]; hash != "" && activeHash {
+			continue
+		}
+		if _, wasPendingDelete := pendingDeletes[relative]; wasPendingDelete {
+			discarded = appendUnique(discarded, relative)
 			continue
 		}
 		episode, matched := episodeByHash[hash]
@@ -158,10 +190,12 @@ func planTrash(
 			seenIdentities[identity] = struct{}{}
 		}
 
-		entry := devicefs.TrashEntry{Relative: relative, EnteredAt: now.UTC()}
+		entry := devicefs.TrashEntry{Relative: relative, EnteredAt: admissionTime}
 		if priorFound {
 			entry = prior
 			entry.Relative = relative
+		} else {
+			newEntries[relative] = struct{}{}
 		}
 		if matched {
 			entry.Identity = episode.IdentityKey()
@@ -200,13 +234,16 @@ func planTrash(
 		return entries[i].Relative < entries[j].Relative
 	})
 	if len(entries) > config.Limit {
+		for _, entry := range entries[config.Limit:] {
+			discarded = appendUnique(discarded, entry.Relative)
+		}
 		entries = entries[:config.Limit]
 	}
 
 	playlistRelative := path.Join("Playlists", playlists.Filename(config.EffectiveTitle(), curation.DefaultTrashPlaylistTitle)+".m3u8")
 	tracks := make([]playlists.Track, len(entries))
 	result := plannedTrash{
-		state:    devicefs.TrashState{Playlist: playlistRelative, Entries: entries},
+		state:    devicefs.TrashState{Playlist: playlistRelative, Entries: entries, PendingDeletes: discarded},
 		playlist: &applicationdevice.PlaylistFile{Relative: playlistRelative},
 		enabled:  true,
 	}
@@ -217,6 +254,11 @@ func planTrash(
 		}
 		result.preserve = appendUnique(result.preserve, entry.Relative)
 		result.audioPaths = appendUnique(result.audioPaths, entry.Relative)
+		if _, isNew := newEntries[entry.Relative]; isNew {
+			result.added = append(result.added, entry.Relative)
+		} else {
+			result.retained = append(result.retained, entry.Relative)
+		}
 	}
 	result.playlist.Content = playlists.M3U(tracks)
 	return result, nil

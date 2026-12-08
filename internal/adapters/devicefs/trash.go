@@ -19,8 +19,9 @@ type TrashEntry struct {
 }
 
 type TrashState struct {
-	Playlist string       `json:"playlist,omitempty"`
-	Entries  []TrashEntry `json:"entries"`
+	Playlist       string       `json:"playlist,omitempty"`
+	Entries        []TrashEntry `json:"entries"`
+	PendingDeletes []string     `json:"pending_deletes,omitempty"`
 }
 
 func (l Layout) TrashStatePath() string {
@@ -34,6 +35,9 @@ func (l Layout) PendingTrashStatePath() string {
 // LoadTrashState prefers a pending state because it records the intended
 // retention order if a sync stopped before its manifest was committed.
 func (l Layout) LoadTrashState() (TrashState, error) {
+	if err := RejectSymlink(l.StateDirectory()); err != nil {
+		return TrashState{}, err
+	}
 	if state, exists, err := loadTrashState(l.PendingTrashStatePath()); err != nil {
 		return TrashState{}, err
 	} else if exists {
@@ -44,14 +48,23 @@ func (l Layout) LoadTrashState() (TrashState, error) {
 }
 
 func (l Layout) SaveTrashState(state TrashState) error {
+	if err := EnsureStateDirectory(l.Root); err != nil {
+		return err
+	}
 	return saveTrashState(l.TrashStatePath(), state)
 }
 
 func (l Layout) SavePendingTrashState(state TrashState) error {
+	if err := EnsureStateDirectory(l.Root); err != nil {
+		return err
+	}
 	return saveTrashState(l.PendingTrashStatePath(), state)
 }
 
 func (l Layout) ClearPendingTrashState() error {
+	if err := RejectSymlink(l.StateDirectory()); err != nil {
+		return err
+	}
 	path := l.PendingTrashStatePath()
 	if err := RejectSymlink(path); err != nil {
 		return err
@@ -102,12 +115,18 @@ func saveTrashState(path string, state TrashState) error {
 	if err != nil {
 		return fmt.Errorf("encode Trash state: %w", err)
 	}
+	if len(content) > maxDeviceJSONSize {
+		return fmt.Errorf("Trash state exceeds %d bytes", maxDeviceJSONSize)
+	}
 	return writeAtomic(path, content, 0o600, "Trash state")
 }
 
 func validateTrashState(state TrashState) error {
 	if len(state.Entries) > maxManagedPaths {
 		return fmt.Errorf("Trash state exceeds %d entries", maxManagedPaths)
+	}
+	if len(state.PendingDeletes) > maxManagedPaths {
+		return fmt.Errorf("Trash pending deletions exceed %d entries", maxManagedPaths)
 	}
 	if state.Playlist != "" {
 		if err := validateOwnedPath(state.Playlist); err != nil {
@@ -119,6 +138,7 @@ func validateTrashState(state TrashState) error {
 	}
 	paths := make(map[string]struct{}, len(state.Entries))
 	identities := make(map[string]struct{}, len(state.Entries))
+	pendingPaths := make(map[string]struct{}, len(state.PendingDeletes))
 	for _, entry := range state.Entries {
 		if err := validateOwnedPath(entry.Relative); err != nil {
 			return err
@@ -145,6 +165,21 @@ func validateTrashState(state TrashState) error {
 			}
 			identities[entry.Identity] = struct{}{}
 		}
+	}
+	for _, relative := range state.PendingDeletes {
+		if err := validateOwnedPath(relative); err != nil {
+			return err
+		}
+		if !strings.HasPrefix(relative, "Podcasts/") {
+			return fmt.Errorf("pending Trash deletion is not podcast audio: %q", relative)
+		}
+		if _, exists := paths[relative]; exists {
+			return fmt.Errorf("Trash path is both retained and pending deletion: %q", relative)
+		}
+		if _, exists := pendingPaths[relative]; exists {
+			return fmt.Errorf("duplicate pending Trash deletion %q", relative)
+		}
+		pendingPaths[relative] = struct{}{}
 	}
 	return nil
 }

@@ -81,6 +81,75 @@ func TestPlanTrashPreservesAdmissionTimeAcrossRuns(t *testing.T) {
 	}
 }
 
+func TestPlanTrashDoesNotReAdmitEntriesPendingDeletionAfterInterruption(t *testing.T) {
+	root := t.TempDir()
+	resolver := media.Resolver{1: "news"}
+	older := trashTestEpisode(1, "older", "Older", time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC))
+	newer := trashTestEpisode(1, "newer", "Newer", time.Date(2026, 11, 2, 0, 0, 0, 0, time.UTC))
+	managed := []string{resolver.RelativePathFor(older), resolver.RelativePathFor(newer)}
+	writeTrashTestFiles(t, root, managed)
+	config := &curation.TrashConfig{Limit: 1}
+	current := catalog.Catalog{Episodes: []catalog.Episode{older, newer}}
+	now := time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)
+	first, err := planTrash(root, config, current, nil, devicefs.TrashState{}, managed, resolver, devicefs.New(), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(first.state.Entries) != 1 || len(first.state.PendingDeletes) != 1 || first.state.PendingDeletes[0] != managed[0] {
+		t.Fatalf("initial plan = %+v, want the older file pending deletion", first.state)
+	}
+	second, err := planTrash(root, config, current, nil, first.state, managed, resolver, devicefs.New(), now.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(second.state.Entries) != 1 || second.state.Entries[0].Identity != newer.IdentityKey() {
+		t.Fatalf("retry re-admitted an episode pending deletion: %+v", second.state)
+	}
+	if !second.state.Entries[0].EnteredAt.Equal(first.state.Entries[0].EnteredAt) {
+		t.Fatalf("retry changed retained admission time from %v to %v", first.state.Entries[0].EnteredAt, second.state.Entries[0].EnteredAt)
+	}
+	if len(second.state.PendingDeletes) != 1 || second.state.PendingDeletes[0] != managed[0] {
+		t.Fatalf("retry lost pending deletion: %v", second.state.PendingDeletes)
+	}
+}
+
+func TestPlanTrashAdmissionTimeRemainsMonotonicAcrossHostClocks(t *testing.T) {
+	root := t.TempDir()
+	resolver := media.Resolver{1: "news"}
+	previousEpisode := trashTestEpisode(1, "previous", "Previous", time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC))
+	newEpisode := trashTestEpisode(1, "new", "New", time.Date(2026, 11, 2, 0, 0, 0, 0, time.UTC))
+	previousPath := resolver.RelativePathFor(previousEpisode)
+	newPath := resolver.RelativePathFor(newEpisode)
+	writeTrashTestFiles(t, root, []string{previousPath, newPath})
+	previousAdmission := time.Date(2026, 12, 9, 0, 0, 0, 0, time.UTC)
+	previous := devicefs.TrashState{Entries: []devicefs.TrashEntry{{
+		Identity:  previousEpisode.IdentityKey(),
+		Relative:  previousPath,
+		Title:     previousEpisode.Title,
+		EnteredAt: previousAdmission,
+	}}}
+	plan, err := planTrash(
+		root,
+		&curation.TrashConfig{Limit: 2},
+		catalog.Catalog{Episodes: []catalog.Episode{previousEpisode, newEpisode}},
+		nil,
+		previous,
+		[]string{previousPath, newPath},
+		resolver,
+		devicefs.New(),
+		time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.state.Entries) != 2 || plan.state.Entries[0].Identity != newEpisode.IdentityKey() {
+		t.Fatalf("new entry did not sort after the prior Trash admission: %+v", plan.state.Entries)
+	}
+	if want := previousAdmission.Add(time.Nanosecond); !plan.state.Entries[0].EnteredAt.Equal(want) {
+		t.Fatalf("new admission time = %v, want monotonic time %v", plan.state.Entries[0].EnteredAt, want)
+	}
+}
+
 func TestPlanTrashUsesFilenameForUnmatchedManagedFile(t *testing.T) {
 	root := t.TempDir()
 	relative := "Podcasts/removed/Orphan title - 2026-03-04 -- 0123456789ab.mp3"

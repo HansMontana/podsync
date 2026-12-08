@@ -19,6 +19,7 @@ func TestTrashStatePersistsAcrossLayoutReopen(t *testing.T) {
 			DurationSeconds: 87,
 			EnteredAt:       time.Date(2026, 12, 8, 12, 30, 0, 0, time.UTC),
 		}},
+		PendingDeletes: []string{"Podcasts/news/old episode -- fedcba987654.mp3"},
 	}
 	if err := (Layout{Root: root}).SaveTrashState(state); err != nil {
 		t.Fatalf("SaveTrashState() returned error: %v", err)
@@ -75,5 +76,20 @@ func TestTrashStateRejectsUnsafeEntriesAndSymlinks(t *testing.T) {
 	}
 	if _, err := layout.LoadTrashState(); err == nil {
 		t.Fatal("LoadTrashState() accepted a symlink")
+	}
+}
+
+func TestTrashStateRejectsSymlinkedStateDirectory(t *testing.T) {
+	root := t.TempDir()
+	outside := t.TempDir()
+	layout := Layout{Root: root}
+	if err := os.Symlink(outside, layout.StateDirectory()); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if err := layout.SaveTrashState(TrashState{}); err == nil {
+		t.Fatal("SaveTrashState() followed a symlinked state directory")
+	}
+	if _, err := layout.LoadTrashState(); err == nil {
+		t.Fatal("LoadTrashState() followed a symlinked state directory")
 	}
 }
