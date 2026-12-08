@@ -131,7 +131,7 @@ func saveTrashState(path string, state TrashState) error {
 	if len(content) > maxDeviceJSONSize {
 		return fmt.Errorf("Trash state exceeds %d bytes", maxDeviceJSONSize)
 	}
-	return writeAtomic(path, content, 0o600, "Trash state")
+	return writeAtomicIfChanged(path, content, 0o600, "Trash state")
 }
 
 func validateTrashState(state TrashState) error {

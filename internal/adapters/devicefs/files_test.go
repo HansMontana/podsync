@@ -94,6 +94,78 @@ func TestApplyFilePlanReportsCopyAndPlaylistProgress(t *testing.T) {
 	}
 }
 
+func TestApplyFilePlanLeavesIdenticalFilesUntouchedAndReplacesChangedPlaylist(t *testing.T) {
+	root := t.TempDir()
+	playlistPath := "Playlists/current.m3u8"
+	changedPlaylistPath := "Playlists/changed.m3u8"
+	manifestPath := "Podsync/managed-files.txt"
+	playlistContent := []byte("#EXTM3U\n#EXTINF:180,Episode\n../Podcasts/feed/episode.mp3\n")
+	changedPlaylistContent := []byte("#EXTM3U\nnew playlist\n")
+	manifestContent := []byte("Podcasts/feed/episode.mp3\n" + playlistPath + "\n" + changedPlaylistPath + "\n")
+	for relative, content := range map[string][]byte{
+		playlistPath:        playlistContent,
+		changedPlaylistPath: []byte("#EXTM3U\nold playlist\n"),
+		manifestPath:        manifestContent,
+	} {
+		fullPath := filepath.Join(root, filepath.FromSlash(relative))
+		if err := os.MkdirAll(filepath.Dir(fullPath), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(fullPath, content, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	playlistBefore, err := os.Stat(filepath.Join(root, filepath.FromSlash(playlistPath)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifestBefore, err := os.Stat(filepath.Join(root, filepath.FromSlash(manifestPath)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	changedPlaylistFullPath := filepath.Join(root, filepath.FromSlash(changedPlaylistPath))
+	changedPlaylistBefore, err := os.Stat(changedPlaylistFullPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	plan := FilePlan{Playlists: []PlaylistFile{
+		{Relative: playlistPath, Content: playlistContent},
+		{Relative: changedPlaylistPath, Content: changedPlaylistContent},
+		{Relative: manifestPath, Content: manifestContent},
+	}}
+	var progress []FileProgress
+	if err := ApplyFilePlanWithProgress(context.Background(), root, plan, func(current FileProgress) {
+		progress = append(progress, current)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	playlistAfter, err := os.Stat(filepath.Join(root, filepath.FromSlash(playlistPath)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifestAfter, err := os.Stat(filepath.Join(root, filepath.FromSlash(manifestPath)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	changedPlaylistAfter, err := os.Stat(changedPlaylistFullPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !os.SameFile(playlistBefore, playlistAfter) || !os.SameFile(manifestBefore, manifestAfter) {
+		t.Fatal("identical playlist or manifest was replaced")
+	}
+	if os.SameFile(changedPlaylistBefore, changedPlaylistAfter) {
+		t.Fatal("changed playlist was not replaced")
+	}
+	if data, err := os.ReadFile(changedPlaylistFullPath); err != nil || string(data) != string(changedPlaylistContent) {
+		t.Fatalf("changed playlist content = %q, error %v", data, err)
+	}
+	if len(progress) != 1 || progress[0].Phase != "playlist" || progress[0].Completed != 1 || progress[0].Total != 1 || progress[0].Relative != changedPlaylistPath {
+		t.Fatalf("playlist progress = %+v, want one changed playlist", progress)
+	}
+}
+
 func TestBuildFilePlanRejectsUnownedManifestPaths(t *testing.T) {
 	for _, current := range []string{"iPod_Control/iTunes/iTunesDB", "Podsync/podsync.db", "Music/manual.mp3", "Podcasts/feed-1/aaaaaaaaaaaaaaaa.mp3"} {
 		if _, err := BuildFilePlan([]string{current}, nil, nil, nil); err == nil {
@@ -158,6 +230,35 @@ func TestApplyFilePlanCancellationLeavesExistingDestinationUntouched(t *testing.
 	data, err := os.ReadFile(destination)
 	if err != nil || string(data) != "old" {
 		t.Fatalf("existing destination changed to %q, error %v", data, err)
+	}
+}
+
+func TestApplyFilePlanHonorsCancellationWhenPlaylistsAreUnchanged(t *testing.T) {
+	root := t.TempDir()
+	playlistPath := "Playlists/current.m3u8"
+	manifestPath := "Podsync/managed-files.txt"
+	playlistContent := []byte("#EXTM3U\n")
+	manifestContent := []byte(playlistPath + "\n")
+	for relative, content := range map[string][]byte{
+		playlistPath: playlistContent,
+		manifestPath: manifestContent,
+	} {
+		fullPath := filepath.Join(root, filepath.FromSlash(relative))
+		if err := os.MkdirAll(filepath.Dir(fullPath), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(fullPath, content, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	plan := FilePlan{Playlists: []PlaylistFile{
+		{Relative: playlistPath, Content: playlistContent},
+		{Relative: manifestPath, Content: manifestContent},
+	}}
+	if err := ApplyFilePlan(ctx, root, plan); !errors.Is(err, context.Canceled) {
+		t.Fatalf("ApplyFilePlan() error = %v, want context cancellation", err)
 	}
 }
 

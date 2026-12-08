@@ -24,6 +24,20 @@ func TestTrashStatePersistsAcrossLayoutReopen(t *testing.T) {
 	if err := (Layout{Root: root}).SaveTrashState(state); err != nil {
 		t.Fatalf("SaveTrashState() returned error: %v", err)
 	}
+	stateInfo, err := os.Stat((Layout{Root: root}).TrashStatePath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := (Layout{Root: root}).SaveTrashState(state); err != nil {
+		t.Fatalf("repeat SaveTrashState() returned error: %v", err)
+	}
+	unchangedInfo, err := os.Stat((Layout{Root: root}).TrashStatePath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !os.SameFile(stateInfo, unchangedInfo) {
+		t.Fatal("unchanged Trash state file was replaced")
+	}
 	got, err := (Layout{Root: root}).LoadTrashState()
 	if err != nil {
 		t.Fatalf("LoadTrashState() returned error: %v", err)

@@ -114,6 +114,9 @@ func ApplyFilePlan(ctx context.Context, deviceRoot string, plan FilePlan) error 
 }
 
 func ApplyFilePlanWithProgress(ctx context.Context, deviceRoot string, plan FilePlan, progress FileProgressFunc) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	copyTotal := len(plan.Copies)
 	for i, copy := range plan.Copies {
 		if err := copyFile(ctx, deviceRoot, copy, plan.VerifyDevice); err != nil {
@@ -125,16 +128,34 @@ func ApplyFilePlanWithProgress(ctx context.Context, deviceRoot string, plan File
 	}
 	var manifest *PlaylistFile
 	playlistTotal := 0
-	for _, playlist := range plan.Playlists {
-		if playlist.Relative != "Podsync/managed-files.txt" {
+	playlistCompleted := 0
+	playlistWrites := make([]bool, len(plan.Playlists))
+	for i, playlist := range plan.Playlists {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if playlist.Relative == "Podsync/managed-files.txt" {
+			continue
+		}
+		unchanged, err := fileMatchesContent(deviceRoot, playlist.Relative, playlist.Content)
+		if err != nil {
+			return fmt.Errorf("compare playlist %q: %w", playlist.Relative, err)
+		}
+		playlistWrites[i] = !unchanged
+		if playlistWrites[i] {
 			playlistTotal++
 		}
 	}
-	playlistCompleted := 0
 	for i := range plan.Playlists {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		playlist := plan.Playlists[i]
 		if playlist.Relative == "Podsync/managed-files.txt" {
 			manifest = &playlist
+			continue
+		}
+		if !playlistWrites[i] {
 			continue
 		}
 		if err := writeFile(ctx, deviceRoot, playlist.Relative, playlist.Content, plan.VerifyDevice); err != nil {
@@ -168,11 +189,48 @@ func ApplyFilePlanWithProgress(ctx context.Context, deviceRoot string, plan File
 		}
 	}
 	if manifest != nil {
-		if err := writeFile(ctx, deviceRoot, manifest.Relative, manifest.Content, plan.VerifyDevice); err != nil {
+		if err := ctx.Err(); err != nil {
 			return err
+		}
+		unchanged, err := fileMatchesContent(deviceRoot, manifest.Relative, manifest.Content)
+		if err != nil {
+			return fmt.Errorf("compare managed manifest: %w", err)
+		}
+		if !unchanged {
+			if err := writeFile(ctx, deviceRoot, manifest.Relative, manifest.Content, plan.VerifyDevice); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
+}
+
+func fileMatchesContent(root, relative string, content []byte) (bool, error) {
+	destination, err := SafeDevicePath(root, relative, false)
+	if err != nil {
+		return false, err
+	}
+	info, err := os.Lstat(destination)
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || info.Size() != int64(len(content)) {
+		return false, nil
+	}
+	file, err := os.Open(destination)
+	if err != nil {
+		return false, nil
+	}
+	defer file.Close()
+	openedInfo, err := file.Stat()
+	if err != nil || !openedInfo.Mode().IsRegular() || !os.SameFile(info, openedInfo) {
+		return false, nil
+	}
+	existing, err := io.ReadAll(io.LimitReader(file, int64(len(content))+1))
+	if err != nil || len(existing) != len(content) {
+		return false, nil
+	}
+	return bytes.Equal(existing, content), nil
 }
 
 func copyFile(ctx context.Context, root string, copy FileCopy, verifyDevice func() error) error {

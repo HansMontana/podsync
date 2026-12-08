@@ -89,10 +89,12 @@ func syncDeviceContext(ctx context.Context, options syncOptions) error {
 	if err != nil {
 		return err
 	}
+	feedCount := len(current.Feeds)
 	current, err = cfg.EnsureSources(current)
 	if err != nil {
 		return err
 	}
+	sourcesChanged := len(current.Feeds) != feedCount
 	logicalIDs, err := cfg.LogicalFeedIDs(current)
 	if err != nil {
 		return err
@@ -336,8 +338,10 @@ func syncDeviceContext(ctx context.Context, options syncOptions) error {
 	if err := devicefs.VerifyRootIdentity(layout.Root, identity); err != nil {
 		return fmt.Errorf("before persisting sync state: %w", err)
 	}
-	if err := repository.Save(current); err != nil {
-		return fmt.Errorf("save configured sources: %w", err)
+	if sourcesChanged {
+		if err := repository.Save(current); err != nil {
+			return fmt.Errorf("save configured sources: %w", err)
+		}
 	}
 	if configProvided {
 		if err := devicefs.VerifyRootIdentity(layout.Root, identity); err != nil {

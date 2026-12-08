@@ -180,13 +180,15 @@ func recoverPendingSyncConfig(layout devicefs.Layout, repository applicationcata
 	if err != nil {
 		return fmt.Errorf("reconcile pending sync configuration: %w", err)
 	}
-	if verify != nil {
-		if err := verify(); err != nil {
-			return fmt.Errorf("verify device before recovering sync state: %w", err)
+	if len(reconciled.Feeds) != len(current.Feeds) {
+		if verify != nil {
+			if err := verify(); err != nil {
+				return fmt.Errorf("verify device before recovering sync state: %w", err)
+			}
 		}
-	}
-	if err := repository.Save(reconciled); err != nil {
-		return fmt.Errorf("recover pending sync state: %w", err)
+		if err := repository.Save(reconciled); err != nil {
+			return fmt.Errorf("recover pending sync state: %w", err)
+		}
 	}
 	if verify != nil {
 		if err := verify(); err != nil {
@@ -322,6 +324,9 @@ func reconcileState(repository applicationcatalog.Repository, cfg curation.Confi
 	reconciled, err := cfg.EnsureSources(current)
 	if err != nil {
 		return err
+	}
+	if len(reconciled.Feeds) == len(current.Feeds) {
+		return nil
 	}
 	if err := repository.Save(reconciled); err != nil {
 		return fmt.Errorf("save configured sources: %w", err)

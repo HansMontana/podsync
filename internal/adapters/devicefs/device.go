@@ -2,9 +2,11 @@ package devicefs
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -215,7 +217,7 @@ func (l Layout) SaveMediaSignatures(signatures map[string]string) error {
 	if err != nil {
 		return fmt.Errorf("encode media signatures: %w", err)
 	}
-	return writeAtomic(l.MediaSignaturesPath(), content, 0o600, "media signatures")
+	return writeAtomicIfChanged(l.MediaSignaturesPath(), content, 0o600, "media signatures")
 }
 
 func (l Layout) PendingFeedRemovalPath() string {
@@ -426,6 +428,26 @@ func writeAtomic(path string, content []byte, mode os.FileMode, description stri
 		return fmt.Errorf("install %s: %w", description, err)
 	}
 	return syncDirectory(filepath.Dir(path))
+}
+
+func writeAtomicIfChanged(path string, content []byte, mode os.FileMode, description string) error {
+	info, err := os.Lstat(path)
+	if err == nil && info.Mode().IsRegular() && info.Mode().Perm() == mode.Perm() && info.Size() == int64(len(content)) {
+		file, openErr := os.Open(path)
+		if openErr == nil {
+			openedInfo, statErr := file.Stat()
+			if statErr == nil && openedInfo.Mode().IsRegular() && os.SameFile(info, openedInfo) {
+				existing, readErr := io.ReadAll(io.LimitReader(file, int64(len(content))+1))
+				_ = file.Close()
+				if readErr == nil && len(existing) == len(content) && bytes.Equal(existing, content) {
+					return nil
+				}
+			} else {
+				_ = file.Close()
+			}
+		}
+	}
+	return writeAtomic(path, content, mode, description)
 }
 
 func syncDirectory(path string) error {

@@ -16,6 +16,37 @@ func TestLayoutUsesDeviceRelativePaths(t *testing.T) {
 	}
 }
 
+func TestSaveMediaSignaturesSkipsUnchangedFile(t *testing.T) {
+	layout := Layout{Root: t.TempDir()}
+	signatures := map[string]string{"Podcasts/news/episode.mp3": "source-signature"}
+	if err := layout.SaveMediaSignatures(signatures); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.Stat(layout.MediaSignaturesPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := layout.SaveMediaSignatures(signatures); err != nil {
+		t.Fatal(err)
+	}
+	after, err := os.Stat(layout.MediaSignaturesPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !os.SameFile(before, after) {
+		t.Fatal("unchanged media signatures file was replaced")
+	}
+
+	signatures["Podcasts/news/episode.mp3"] = "updated-signature"
+	if err := layout.SaveMediaSignatures(signatures); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := layout.LoadMediaSignatures()
+	if err != nil || loaded["Podcasts/news/episode.mp3"] != "updated-signature" {
+		t.Fatalf("updated media signatures = %v, error %v", loaded, err)
+	}
+}
+
 func TestPendingManagedPathsRecoverOwnership(t *testing.T) {
 	layout := Layout{Root: t.TempDir()}
 	if err := os.MkdirAll(layout.StateDirectory(), 0o755); err != nil {
