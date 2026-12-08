@@ -20,7 +20,22 @@ type Config struct {
 	Sources      []SourceFeed
 	Feeds        []LogicalFeed
 	Briefings    []Briefing
+	Trash        *TrashConfig
 	Integrations IntegrationConfig
+}
+
+const DefaultTrashPlaylistTitle = "Trash"
+
+type TrashConfig struct {
+	Title string
+	Limit int
+}
+
+func (c TrashConfig) EffectiveTitle() string {
+	if strings.TrimSpace(c.Title) == "" {
+		return DefaultTrashPlaylistTitle
+	}
+	return c.Title
 }
 
 type IntegrationConfig struct {
@@ -141,6 +156,14 @@ func (c Config) Validate() error {
 			return fmt.Errorf("briefing %q: %w", briefing.ID, err)
 		}
 		briefings[briefing.ID] = struct{}{}
+	}
+	if c.Trash != nil {
+		if c.Trash.Limit <= 0 {
+			return fmt.Errorf("trash limit must be positive")
+		}
+		if err := registerPlaylistName(playlistNames, "trash", c.Trash.EffectiveTitle()); err != nil {
+			return fmt.Errorf("trash playlist: %w", err)
+		}
 	}
 
 	return nil

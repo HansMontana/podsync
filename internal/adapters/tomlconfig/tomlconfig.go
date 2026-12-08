@@ -17,7 +17,13 @@ type configDTO struct {
 	Sources      []sourceFeedDTO  `toml:"source"`
 	Feeds        []logicalFeedDTO `toml:"feed"`
 	Briefings    []briefingDTO    `toml:"briefing"`
+	Trash        *trashDTO        `toml:"trash"`
 	Integrations *integrationsDTO `toml:"integrations"`
+}
+
+type trashDTO struct {
+	Title string `toml:"title"`
+	Limit int    `toml:"limit"`
 }
 
 type integrationsDTO struct {
@@ -146,6 +152,9 @@ func toDTO(cfg curation.Config) configDTO {
 			TagCacheUpdateMarker: cfg.Integrations.Rockbox.TagCacheUpdateMarker,
 		}},
 	}
+	if cfg.Trash != nil {
+		result.Trash = &trashDTO{Title: cfg.Trash.Title, Limit: cfg.Trash.Limit}
+	}
 	if !cfg.Integrations.Rockbox.TagCacheUpdateMarker {
 		result.Integrations = nil
 	}
@@ -179,6 +188,9 @@ func fromDTO(dto configDTO) curation.Config {
 		Sources:   make([]curation.SourceFeed, len(dto.Sources)),
 		Feeds:     make([]curation.LogicalFeed, len(dto.Feeds)),
 		Briefings: make([]curation.Briefing, len(dto.Briefings)),
+	}
+	if dto.Trash != nil {
+		result.Trash = &curation.TrashConfig{Title: dto.Trash.Title, Limit: dto.Trash.Limit}
 	}
 	if dto.Integrations != nil {
 		result.Integrations.Rockbox.TagCacheUpdateMarker = dto.Integrations.Rockbox.TagCacheUpdateMarker

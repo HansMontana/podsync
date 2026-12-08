@@ -20,6 +20,7 @@ func TestSaveAndLoadRoundTrip(t *testing.T) {
 			Title:    "Morning",
 			Sections: []curation.BriefingSection{{Feed: "world", Order: curation.OldestFirst, Limit: 3, UnplayedOnly: true}},
 		}},
+		Trash: &curation.TrashConfig{Title: "Papierkorb", Limit: 100},
 	}
 	if err := Save(path, want); err != nil {
 		t.Fatalf("Save() returned error: %v", err)
@@ -30,6 +31,16 @@ func TestSaveAndLoadRoundTrip(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got config %+v, want %+v", got, want)
+	}
+}
+
+func TestParseTrashConfigWithDefaultTitle(t *testing.T) {
+	cfg, err := Parse(strings.NewReader("[trash]\nlimit = 100\n"))
+	if err != nil {
+		t.Fatalf("Parse() returned error: %v", err)
+	}
+	if cfg.Trash == nil || cfg.Trash.Limit != 100 || cfg.Trash.EffectiveTitle() != curation.DefaultTrashPlaylistTitle {
+		t.Fatalf("got Trash config %+v", cfg.Trash)
 	}
 }
 
