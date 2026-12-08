@@ -101,9 +101,31 @@ func syncDeviceContext(ctx context.Context, options syncOptions) error {
 	if err != nil {
 		return err
 	}
-	previousTrash, err := layout.LoadTrashState()
+	files := devicefs.New()
+	committedTrash, hasCommittedTrash, err := layout.LoadCommittedTrashState()
 	if err != nil {
 		return err
+	}
+	pendingTrash, hasPendingTrash, err := layout.LoadPendingTrashState()
+	if err != nil {
+		return err
+	}
+	previousTrash := committedTrash
+	pendingTrashSelected := false
+	if hasPendingTrash && (cfg.Trash != nil || !hasCommittedTrash) {
+		previousTrash = pendingTrash
+		pendingTrashSelected = true
+	} else if hasPendingTrash && pendingTrash.Playlist != "" {
+		// With Trash disabled, retain the last playlist that actually reached the
+		// device. A pending rename takes precedence only if its playlist exists.
+		exists, err := existingManagedFile(deviceRoot, pendingTrash.Playlist, files)
+		if err != nil {
+			return err
+		}
+		if exists {
+			previousTrash = pendingTrash
+			pendingTrashSelected = true
+		}
 	}
 	resolver := media.Resolver(logicalIDs).WithManagedPaths(current.Episodes, managed)
 	_, states, warnings, err := loadPlaybackRecordsAndStates(layout, current.Episodes, resolver)
@@ -164,7 +186,6 @@ func syncDeviceContext(ctx context.Context, options syncOptions) error {
 			selected[identity] = currentEpisode
 		}
 	}
-	files := devicefs.New()
 	trash, err := planTrash(deviceRoot, cfg.Trash, current, selected, previousTrash, managed, resolver, files, time.Now())
 	if err != nil {
 		return err
@@ -340,6 +361,23 @@ func syncDeviceContext(ctx context.Context, options syncOptions) error {
 		}
 		if err := layout.ClearPendingTrashState(); err != nil {
 			return fmt.Errorf("clear pending Trash state: %w", err)
+		}
+	} else if hasPendingTrash {
+		if !hasCommittedTrash || pendingTrashSelected {
+			if err := devicefs.VerifyRootIdentity(layout.Root, identity); err != nil {
+				return fmt.Errorf("before committing preserved Trash state: %w", err)
+			}
+			preservedTrash := previousTrash
+			preservedTrash.PendingDeletes = nil
+			if err := layout.SaveTrashState(preservedTrash); err != nil {
+				return fmt.Errorf("save preserved Trash state: %w", err)
+			}
+		}
+		if err := devicefs.VerifyRootIdentity(layout.Root, identity); err != nil {
+			return fmt.Errorf("before clearing abandoned pending Trash state: %w", err)
+		}
+		if err := layout.ClearPendingTrashState(); err != nil {
+			return fmt.Errorf("clear abandoned pending Trash state: %w", err)
 		}
 	}
 	tagCacheUpdateRequested := cfg.Integrations.Rockbox.TagCacheUpdateMarker && (result.MediaChanged || pendingTagCacheUpdate)

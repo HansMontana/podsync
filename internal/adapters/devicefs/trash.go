@@ -35,16 +35,29 @@ func (l Layout) PendingTrashStatePath() string {
 // LoadTrashState prefers a pending state because it records the intended
 // retention order if a sync stopped before its manifest was committed.
 func (l Layout) LoadTrashState() (TrashState, error) {
-	if err := RejectSymlink(l.StateDirectory()); err != nil {
-		return TrashState{}, err
-	}
-	if state, exists, err := loadTrashState(l.PendingTrashStatePath()); err != nil {
+	if state, exists, err := l.LoadPendingTrashState(); err != nil {
 		return TrashState{}, err
 	} else if exists {
 		return state, nil
 	}
-	state, _, err := loadTrashState(l.TrashStatePath())
+	state, _, err := l.LoadCommittedTrashState()
 	return state, err
+}
+
+// LoadCommittedTrashState loads the last Trash state covered by the manifest.
+func (l Layout) LoadCommittedTrashState() (TrashState, bool, error) {
+	if err := RejectSymlink(l.StateDirectory()); err != nil {
+		return TrashState{}, false, err
+	}
+	return loadTrashState(l.TrashStatePath())
+}
+
+// LoadPendingTrashState loads the intended state of an interrupted sync.
+func (l Layout) LoadPendingTrashState() (TrashState, bool, error) {
+	if err := RejectSymlink(l.StateDirectory()); err != nil {
+		return TrashState{}, false, err
+	}
+	return loadTrashState(l.PendingTrashStatePath())
 }
 
 func (l Layout) SaveTrashState(state TrashState) error {
