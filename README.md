@@ -79,6 +79,11 @@ before the first real sync. Only manifest-listed podsync paths are eligible for
 deletion; generated destinations can be replaced. The iPod remains the
 authoritative location for podsync state.
 
+An opt-in video-audio fallback is available for audio-declared feeds whose
+enclosure URLs return video. It is not support for subscribing to video feeds.
+See [video-audio fallback](docs/user-guide.md#video-audio-fallback) for the
+FFmpeg requirement and `-extract-video-audio` flag.
+
 Optional per-computer defaults for the device root, staging directory, and
 download limit are described in the [user guide](docs/user-guide.md#host-configuration).
 See the [user guide](docs/user-guide.md) for configuration, commands, playback,

@@ -16,6 +16,8 @@ import (
 
 type httpClientContextKey struct{}
 
+const mediaDownloadTimeout = 2 * time.Hour
+
 func withHTTPClient(ctx context.Context, client *http.Client) context.Context {
 	return context.WithValue(ctx, httpClientContextKey{}, client)
 }
@@ -25,6 +27,14 @@ func httpClientFromContext(ctx context.Context) *http.Client {
 		return client
 	}
 	return httpclient.New(10 * time.Minute)
+}
+
+func mediaDownloadHTTPClient(client *http.Client) *http.Client {
+	copy := *client
+	if copy.Timeout < mediaDownloadTimeout {
+		copy.Timeout = mediaDownloadTimeout
+	}
+	return &copy
 }
 
 func main() {

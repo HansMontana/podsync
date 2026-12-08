@@ -152,6 +152,44 @@ location is configured, podsync uses the system temporary directory (including
 The download limit applies to episode downloads. The settings file is specific
 to this computer; it does not hold podcast or playback state.
 
+## Video-audio fallback
+
+`-extract-video-audio` is an opt-in fallback for RSS items that declare an
+**audio enclosure** but whose enclosure URL responds with video. It is not a
+feature for subscribing to video feeds; RSS items declared only as video remain
+excluded.
+
+Enable it for one sync or update:
+
+```bash
+podsync sync -extract-video-audio
+podsync update -extract-video-audio
+```
+
+The host must have `ffprobe` and `ffmpeg` available on `PATH`; the FFmpeg build
+also needs an MP3 encoder for fallback conversion. Podsync downloads the video
+to host staging, probes its first audio stream, and writes audio only to the
+iPod. It stream-copies audio formats known to play on the targeted Rockbox iPod
+mini 2G when a suitable container is available (including AAC/ALAC in M4A,
+MP3, FLAC, Vorbis, Opus, AC3, WavPack, TTA, WMA, ADX, Speex, MPEG audio, and
+common PCM WAV). Other decodable codecs are encoded to MP3. If there is no audio
+stream, the required tools are missing, or extraction and fallback conversion
+fail, podsync warns and skips that episode. Ordinary download errors follow the
+usual sync error and existing-file retention behavior.
+
+The video download is subject to the configured per-episode limit (5 GiB by
+default) and a bounded two-hour media-request timeout. The host needs temporary
+free space for the video and extracted audio; staging stays outside the iPod.
+Podsync stores the actual output path and source signature with device-managed
+state on the iPod. On a later run, a matching extracted file is reused without
+`-extract-video-audio` or FFmpeg.
+
+The flag affects only whether podsync may extract a newly selected video
+response. It does not change feed selection or backfill older episodes if an
+episode is skipped. If replacement is skipped but an older managed audio file
+exists, that playable file is retained in the playlist with its original source
+signature until replacement succeeds or the episode is no longer selected.
+
 The `-config PATH` option is separate: it supplies feed, briefing, and device
 integration settings that belong in `Podsync/podsync.toml` on the iPod. It is
 not the host settings file.

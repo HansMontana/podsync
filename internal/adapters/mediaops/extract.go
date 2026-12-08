@@ -20,13 +20,40 @@ type audioOutputFormat struct {
 // These codecs are supported by Rockbox on the iPod mini 2G. Everything else
 // that FFmpeg can decode is converted to MP3.
 var rockboxAudioFormats = map[string]audioOutputFormat{
-	"aac":    {extension: ".m4a", muxer: "ipod"},
-	"ac3":    {extension: ".ac3", muxer: "ac3"},
-	"alac":   {extension: ".m4a", muxer: "ipod"},
-	"flac":   {extension: ".flac", muxer: "flac"},
-	"mp3":    {extension: ".mp3", muxer: "mp3"},
-	"opus":   {extension: ".opus", muxer: "opus"},
-	"vorbis": {extension: ".ogg", muxer: "ogg"},
+	"aac":       {extension: ".m4a", muxer: "ipod"},
+	"ac3":       {extension: ".ac3", muxer: "ac3"},
+	"adx":       {extension: ".adx", muxer: "adx"},
+	"alac":      {extension: ".m4a", muxer: "ipod"},
+	"atrac3":    {extension: ".rm", muxer: "rm"},
+	"cook":      {extension: ".rm", muxer: "rm"},
+	"flac":      {extension: ".flac", muxer: "flac"},
+	"mp1":       {extension: ".mp1", muxer: "mp3"},
+	"mp2":       {extension: ".mp2", muxer: "mp2"},
+	"mp3":       {extension: ".mp3", muxer: "mp3"},
+	"opus":      {extension: ".opus", muxer: "opus"},
+	"speex":     {extension: ".spx", muxer: "spx"},
+	"vorbis":    {extension: ".ogg", muxer: "ogg"},
+	"wavpack":   {extension: ".wv", muxer: "wv"},
+	"wmav1":     {extension: ".wma", muxer: "asf"},
+	"wmav2":     {extension: ".wma", muxer: "asf"},
+	"wmapro":    {extension: ".wma", muxer: "asf"},
+	"tta":       {extension: ".tta", muxer: "tta"},
+	"pcm_alaw":  {extension: ".wav", muxer: "wav"},
+	"pcm_mulaw": {extension: ".wav", muxer: "wav"},
+	"pcm_s8":    {extension: ".wav", muxer: "wav"},
+	"pcm_s16be": {extension: ".wav", muxer: "wav"},
+	"pcm_s16le": {extension: ".wav", muxer: "wav"},
+	"pcm_s24be": {extension: ".wav", muxer: "wav"},
+	"pcm_s24le": {extension: ".wav", muxer: "wav"},
+	"pcm_s32be": {extension: ".wav", muxer: "wav"},
+	"pcm_s32le": {extension: ".wav", muxer: "wav"},
+	"pcm_u8":    {extension: ".wav", muxer: "wav"},
+	"pcm_u16be": {extension: ".wav", muxer: "wav"},
+	"pcm_u16le": {extension: ".wav", muxer: "wav"},
+	"pcm_u24be": {extension: ".wav", muxer: "wav"},
+	"pcm_u24le": {extension: ".wav", muxer: "wav"},
+	"pcm_u32be": {extension: ".wav", muxer: "wav"},
+	"pcm_u32le": {extension: ".wav", muxer: "wav"},
 }
 
 func extractVideoAudio(ctx context.Context, inputPath, stagingDir string) (string, string, error) {
@@ -73,6 +100,9 @@ func probeAudioCodec(ctx context.Context, ffprobe, inputPath string) (string, er
 	command.Stdout = &output
 	command.Stderr = &diagnostic
 	if err := command.Run(); err != nil {
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
 		return "", fmt.Errorf("probe video audio: %w: %s", err, diagnostic.String())
 	}
 	codec := strings.ToLower(strings.TrimSpace(strings.SplitN(output.String(), "\n", 2)[0]))
@@ -119,6 +149,9 @@ func runAudioConversion(ctx context.Context, ffmpeg, inputPath, stagingDir strin
 	command.Stdout = io.Discard
 	command.Stderr = &diagnostic
 	if err := command.Run(); err != nil {
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
 		return "", fmt.Errorf("run ffmpeg: %w: %s", err, diagnostic.String())
 	}
 	info, err := os.Stat(outputPath)

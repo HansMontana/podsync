@@ -14,12 +14,13 @@ import (
 
 func update(ctx context.Context, args []string) error {
 	settings := hostConfigFromContext(ctx)
-	flags := newFlagSet("update", "Usage: podsync update [-device-root PATH] [-config PATH] [-staging PATH] [-max-download-mib N] [-verify-media]")
+	flags := newFlagSet("update", "Usage: podsync update [-device-root PATH] [-config PATH] [-staging PATH] [-max-download-mib N] [-verify-media] [-extract-video-audio]")
 	deviceRoot := flags.String("device-root", settings.Device.Root, "mounted iPod root (auto-detected if omitted)")
 	configPath := flags.String("config", "", "path to podsync TOML configuration (defaults to device config)")
 	stagingDir := flags.String("staging", settings.Staging.Directory, "host-side staging parent directory")
 	maxDownloadMiB := flags.Int64("max-download-mib", settings.Downloads.MaxSizeMiB, "maximum download size in MiB")
 	verifyMedia := flags.Bool("verify-media", false, "inspect existing MP3 metadata and repair missing fields")
+	extractVideoAudio := flags.Bool("extract-video-audio", false, "extract audio from video responses for audio-declared feeds")
 	if help, err := parseFlags(flags, args); err != nil {
 		return err
 	} else if help {
@@ -30,22 +31,24 @@ func update(ctx context.Context, args []string) error {
 		return err
 	}
 	return runUpdate(ctx, updateOptions{
-		deviceRoot:      *deviceRoot,
-		configPath:      *configPath,
-		stagingDir:      *stagingDir,
-		maxDownloadSize: maxDownloadSize,
-		verifyMedia:     *verifyMedia,
+		deviceRoot:        *deviceRoot,
+		configPath:        *configPath,
+		stagingDir:        *stagingDir,
+		maxDownloadSize:   maxDownloadSize,
+		extractVideoAudio: *extractVideoAudio,
+		verifyMedia:       *verifyMedia,
 	})
 }
 
 type updateOptions struct {
-	deviceRoot      string
-	configPath      string
-	stagingDir      string
-	maxDownloadSize int64
-	verifyMedia     bool
-	lock            *devicefs.Lock
-	identity        fs.FileInfo
+	deviceRoot        string
+	configPath        string
+	stagingDir        string
+	maxDownloadSize   int64
+	extractVideoAudio bool
+	verifyMedia       bool
+	lock              *devicefs.Lock
+	identity          fs.FileInfo
 }
 
 func runUpdate(ctx context.Context, options updateOptions) error {
@@ -90,7 +93,7 @@ func runUpdate(ctx context.Context, options updateOptions) error {
 	if err := devicefs.VerifyRootIdentity(resolvedRoot, identity); err != nil {
 		return fmt.Errorf("before update sync: %w", err)
 	}
-	if err := syncDeviceContext(ctx, syncOptions{deviceRoot: resolvedRoot, configPath: options.configPath, stagingDir: options.stagingDir, maxDownloadSize: options.maxDownloadSize, verifyMedia: options.verifyMedia, lock: lock, identity: identity}); err != nil {
+	if err := syncDeviceContext(ctx, syncOptions{deviceRoot: resolvedRoot, configPath: options.configPath, stagingDir: options.stagingDir, maxDownloadSize: options.maxDownloadSize, extractVideoAudio: options.extractVideoAudio, verifyMedia: options.verifyMedia, lock: lock, identity: identity}); err != nil {
 		return fmt.Errorf("update sync: %w", err)
 	}
 	logger.Info("Sync complete")

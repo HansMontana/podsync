@@ -96,7 +96,7 @@ func printCommandHelp(command string) error {
 	case "refresh":
 		text = "Usage: podsync refresh [-device-root PATH] [-config PATH]\n\nReconcile and refresh all configured source feeds."
 	case "update":
-		text = "Usage: podsync update [-device-root PATH] [-config PATH] [-staging PATH] [-max-download-mib N] [-verify-media]\n\nRefresh feeds, sync selected media, and verify the device."
+		text = "Usage: podsync update [-device-root PATH] [-config PATH] [-staging PATH] [-max-download-mib N] [-verify-media] [-extract-video-audio]\n\nRefresh feeds, sync selected media, and verify the device."
 	case "status":
 		text = "Usage: podsync status [-device-root PATH]\n\nShow feed, episode, and playback counts."
 	case "verify":
@@ -112,7 +112,7 @@ func printCommandHelp(command string) error {
 	case "briefing":
 		text = "Usage: podsync briefing [-device-root PATH] -id BRIEFING [-config PATH]\n\nGenerate one briefing playlist."
 	case "sync":
-		text = "Usage: podsync sync [-device-root PATH] [-config PATH] [-staging PATH] [-max-download-mib N] [-dry-run] [-verify-media]\n\nApply selected audio, playlists, and managed-file cleanup."
+		text = "Usage: podsync sync [-device-root PATH] [-config PATH] [-staging PATH] [-max-download-mib N] [-dry-run] [-verify-media] [-extract-video-audio]\n\nApply selected audio, playlists, and managed-file cleanup."
 	case "version":
 		text = "Usage: podsync version\n\nShow the podsync version."
 	default:

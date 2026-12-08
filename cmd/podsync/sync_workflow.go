@@ -21,25 +21,27 @@ import (
 )
 
 type syncOptions struct {
-	deviceRoot      string
-	configPath      string
-	stagingDir      string
-	maxDownloadSize int64
-	dryRun          bool
-	verifyMedia     bool
-	lock            *devicefs.Lock
-	identity        fs.FileInfo
+	deviceRoot        string
+	configPath        string
+	stagingDir        string
+	maxDownloadSize   int64
+	extractVideoAudio bool
+	dryRun            bool
+	verifyMedia       bool
+	lock              *devicefs.Lock
+	identity          fs.FileInfo
 }
 
 func sync(ctx context.Context, args []string) error {
 	settings := hostConfigFromContext(ctx)
-	flags := newFlagSet("sync", "Usage: podsync sync -device-root PATH [-config PATH] [-staging PATH] [-max-download-mib N] [-dry-run] [-verify-media]")
+	flags := newFlagSet("sync", "Usage: podsync sync -device-root PATH [-config PATH] [-staging PATH] [-max-download-mib N] [-dry-run] [-verify-media] [-extract-video-audio]")
 	deviceRoot := flags.String("device-root", settings.Device.Root, "mounted iPod root (auto-detected if omitted)")
 	configPath := flags.String("config", "", "path to podsync TOML configuration (defaults to device config)")
 	stagingDir := flags.String("staging", settings.Staging.Directory, "host-side staging parent directory")
 	maxDownloadMiB := flags.Int64("max-download-mib", settings.Downloads.MaxSizeMiB, "maximum download size in MiB")
 	dryRun := flags.Bool("dry-run", false, "show the sync plan without downloading or changing the device")
 	verifyMedia := flags.Bool("verify-media", false, "inspect existing MP3 metadata and repair missing fields")
+	extractVideoAudio := flags.Bool("extract-video-audio", false, "extract audio from video responses for audio-declared feeds")
 	if help, err := parseFlags(flags, args); err != nil {
 		return err
 	} else if help {
@@ -49,7 +51,7 @@ func sync(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	return syncDeviceContext(ctx, syncOptions{deviceRoot: *deviceRoot, configPath: *configPath, stagingDir: *stagingDir, maxDownloadSize: maxDownloadSize, dryRun: *dryRun, verifyMedia: *verifyMedia})
+	return syncDeviceContext(ctx, syncOptions{deviceRoot: *deviceRoot, configPath: *configPath, stagingDir: *stagingDir, maxDownloadSize: maxDownloadSize, extractVideoAudio: *extractVideoAudio, dryRun: *dryRun, verifyMedia: *verifyMedia})
 }
 
 func syncDevice(options syncOptions) error {
@@ -207,7 +209,7 @@ func syncDeviceContext(ctx context.Context, options syncOptions) error {
 	}
 	episodeOptions := applicationdevice.EpisodeSyncOptions{
 		VerifyMedia:         options.verifyMedia,
-		MediaOps:            mediaops.NewWithMaxDownloadSize(maxDownloadSize),
+		MediaOps:            mediaops.NewWithVideoAudioExtraction(maxDownloadSize, options.extractVideoAudio),
 		Files:               devicefs.New(),
 		EpisodePaths:        resolver.Paths,
 		SkippedEpisodePaths: make(map[string]string),
@@ -220,7 +222,7 @@ func syncDeviceContext(ctx context.Context, options syncOptions) error {
 	if cfg.Integrations.Rockbox.TagCacheUpdateMarker {
 		episodeOptions.BeforeMediaMutation = layout.SavePendingTagCacheUpdate
 	}
-	result, err := applicationdevice.EpisodesWithResolverAndProgressAndWarningsWithOptionsResult(ctx, httpClientFromContext(ctx), stagingDir, layout.Root, episodes, playlistFiles, managed, feedNames, resolver, episodeOptions, func(completed, total int, current catalog.Episode, reused bool) {
+	result, err := applicationdevice.EpisodesWithResolverAndProgressAndWarningsWithOptionsResult(ctx, mediaDownloadHTTPClient(httpClientFromContext(ctx)), stagingDir, layout.Root, episodes, playlistFiles, managed, feedNames, resolver, episodeOptions, func(completed, total int, current catalog.Episode, reused bool) {
 		if logProgress(completed, total) {
 			logger.Info(fmt.Sprintf("Prepared episodes: %d/%d", completed, total))
 		}

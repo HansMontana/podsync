@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/HansMontana/podsync/internal/adapters/hostconfig"
 	"github.com/HansMontana/podsync/internal/adapters/tomlconfig"
@@ -68,5 +69,21 @@ func TestUpdateUsesHostDownloadLimitAndCLIOverride(t *testing.T) {
 	}
 	if entries, err := os.ReadDir(cliStaging); err != nil || len(entries) != 0 {
 		t.Fatalf("CLI staging directory after successful update has entries %v, error %v", entries, err)
+	}
+}
+
+func TestMediaDownloadHTTPClientUsesLongBoundedTimeout(t *testing.T) {
+	client := &http.Client{Timeout: 10 * time.Minute}
+	mediaClient := mediaDownloadHTTPClient(client)
+	if mediaClient.Timeout != 2*time.Hour {
+		t.Fatalf("media timeout = %s, want 2h", mediaClient.Timeout)
+	}
+	if client.Timeout != 10*time.Minute {
+		t.Fatalf("original HTTP client timeout changed to %s", client.Timeout)
+	}
+
+	longerClient := mediaDownloadHTTPClient(&http.Client{Timeout: 3 * time.Hour})
+	if longerClient.Timeout != 3*time.Hour {
+		t.Fatalf("longer caller timeout was reduced to %s", longerClient.Timeout)
 	}
 }

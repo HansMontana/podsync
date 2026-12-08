@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/HansMontana/podsync/internal/adapters/download"
 	"github.com/HansMontana/podsync/internal/domain/catalog"
@@ -157,6 +158,26 @@ func TestExtractVideoAudioRejectsVideosWithoutAudio(t *testing.T) {
 	}
 	if _, _, err := extractVideoAudio(context.Background(), input, t.TempDir()); err == nil || !strings.Contains(err.Error(), "no audio stream") {
 		t.Fatalf("extractVideoAudio() error = %v, want no-audio error", err)
+	}
+}
+
+func TestExtractVideoAudioHonorsCancellationDuringProbe(t *testing.T) {
+	directory := t.TempDir()
+	writeFakeTool(t, filepath.Join(directory, "ffprobe"), "exec /bin/sleep 10\n")
+	writeFakeTool(t, filepath.Join(directory, "ffmpeg"), "exit 1\n")
+	t.Setenv("PATH", directory)
+	input := filepath.Join(t.TempDir(), "video.mp4")
+	if err := os.WriteFile(input, []byte("video"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		time.Sleep(20 * time.Millisecond)
+		cancel()
+	}()
+	defer cancel()
+	if _, _, err := extractVideoAudio(ctx, input, t.TempDir()); !errors.Is(err, context.Canceled) {
+		t.Fatalf("extractVideoAudio() error = %v, want cancellation", err)
 	}
 }
 
