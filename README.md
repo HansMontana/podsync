@@ -5,9 +5,9 @@ configuration, and generated playlists travel with the device; audio downloads
 are staged temporarily on the host.
 
 **Development disclosure:** This project is developed with AI-assisted tools,
-including [OpenCode](https://github.com/anomalyco/opencode). The human project
-author remains responsible for the project’s direction, review, and published
-changes.
+including [OpenCode](https://github.com/anomalyco/opencode) and
+[GitHub Copilot](https://github.com/features/copilot). The human project author
+remains responsible for the project’s direction, review, and published changes.
 
 Linux is the supported application platform. Experimental macOS CLI binaries
 are also published. Podsync expects the iPod to be mounted already and does not
@@ -35,7 +35,7 @@ tar -xzf "$artifact"
 
 Archives contain the executable and a copy of the GPL license. macOS binaries
 are experimental, unsigned, and not notarized; verify the checksum before
-opening one. See the [user guide](docs/user-guide.md#build) for details.
+opening one.
 
 Alternatively, build from source with Go 1.26.0 or later:
 
