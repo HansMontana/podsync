@@ -49,8 +49,8 @@ func TestTrashStatePersistsAcrossLayoutReopen(t *testing.T) {
 
 func TestPendingTrashStateTakesPrecedenceUntilCleared(t *testing.T) {
 	layout := Layout{Root: t.TempDir()}
-	committed := TrashState{Entries: []TrashEntry{{Relative: "Podcasts/news/old.mp3", Title: "old", EnteredAt: time.Unix(1, 0)}}}
-	pending := TrashState{Entries: []TrashEntry{{Relative: "Podcasts/news/new.mp3", Title: "new", EnteredAt: time.Unix(2, 0)}}}
+	committed := TrashState{Entries: []TrashEntry{{Relative: "Podcasts/news/old.mp3", Title: "old", EnteredAt: time.Unix(1, 0).UTC()}}}
+	pending := TrashState{Entries: []TrashEntry{{Relative: "Podcasts/news/new.mp3", Title: "new", EnteredAt: time.Unix(2, 0).UTC()}}}
 	if err := layout.SaveTrashState(committed); err != nil {
 		t.Fatal(err)
 	}
