@@ -459,15 +459,24 @@ Sources are used in this order:
 3. Missing or untrusted records are treated as unplayed.
 
 A playback-log entry counts as played only when at least 90% of the episode
-duration was reached. A valid shorter entry is recorded as skipped: it is not
-completed playback, but it is consumed by briefing sections using
-`unplayed_only = true`.
+duration was reached. A valid shorter entry is recorded as skipped. These are
+threshold-based classifications from elapsed time, not an explicit Rockbox
+signal of the listener's intent. A partial log alone does not count as played
+for a regular feed's `unplayed_only`, but it is consumed by briefing sections
+using `unplayed_only = true`.
+
+TagCache play count is imported separately and any positive count currently
+counts as played by podsync. In the inspected Rockbox implementation, runtime
+data gathering can increment that count after a partial session (normally once
+at least 15 seconds elapsed); it does not guarantee that the episode was
+completed. When a matching TagCache path has a zero count, a positive playback
+log can supply playback evidence. Missing or untrusted records remain unplayed.
 
 Rockbox playback logging can be enabled from its playback/settings menu. The
 log is useful for newly played files before TagCache is refreshed.
 
-After syncing new audio, Rockbox’s own database should be updated from the
-device, usually through:
+Without the optional marker integration below, update Rockbox’s own database
+after syncing new audio, usually through:
 
 ```text
 Settings -> General Settings -> Database -> Update Now
@@ -489,10 +498,15 @@ tagcache_update_marker = true
 
 When enabled, `sync` and `update` create
 `.rockbox/tagcache_update.pending` after podcast media is added, replaced,
-deleted, or rewritten. Rockbox removes the marker after it successfully updates
-TagCache. Podsync never writes TagCache databases directly. This setting is
-disabled by default, is not autodetected from the device, and has no effect on
-upstream or other Rockbox builds.
+deleted, or rewritten. In this fork, Rockbox checks for the marker at startup
+and when a TagCache scan starts. After running the deleted-file reference
+check, Rockbox attempts to remove the marker if the TagCache build reported
+success and the commit was not delayed. Marker removal is not an acknowledgment
+that the separate reference check succeeded; podsync does not receive that
+result. A failed or delayed build leaves the marker for a later firmware retry.
+Podsync never writes TagCache databases directly. This setting is disabled by
+default, is not autodetected from the device, and has no effect on upstream or
+other Rockbox builds.
 
 If the marker cannot be created, podsync leaves the request pending, completes
 the normal sync, and retries it on a later run.
@@ -500,14 +514,15 @@ the normal sync, and retries it on a later run.
 During sync, podsync fills missing metadata on MP3 files using the RSS episode
 and feed state. It fills the title, album, artist, `Podcast` genre, and
 publication year when available without replacing existing values. Existing
-selected managed MP3 files are checked by default. Other audio formats are
-copied without metadata changes.
+selected MP3 files are inspected only when `-verify-media` is supplied. Other
+audio formats are copied without metadata changes.
 
 ## Storage and Deletion
 
-The SQLite database stores current feed and episode metadata, not audio files
-or playback logs. Refresh replaces the current episode set for each feed, so
-historical RSS episodes do not accumulate indefinitely.
+The SQLite database stores feed and episode metadata, not audio files or
+playback logs. A normal feed refresh replaces that feed's current episode set;
+an `archive = true` logical feed retains known historical episodes even when
+the RSS source exposes only a recent window.
 
 Host staging files are removed after a normal or failed sync. A forcibly killed
 process can leave a temporary staging directory under `/tmp`; it is safe to
