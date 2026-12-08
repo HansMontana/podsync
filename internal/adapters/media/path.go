@@ -102,6 +102,12 @@ func IdentityHash(e catalog.Episode) string {
 	return hex.EncodeToString(sum[:])[:12]
 }
 
+// IdentityHashFromRelativePath returns the stable episode hash encoded in a
+// podsync-managed podcast filename, or an empty string for other paths.
+func IdentityHashFromRelativePath(relative string) string {
+	return identityHashFromRelativePath(relative)
+}
+
 func sanitizeTitle(value string) string {
 	var result strings.Builder
 	for _, character := range strings.TrimSpace(value) {

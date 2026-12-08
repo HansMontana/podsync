@@ -27,6 +27,17 @@ func TestRelativePathForKeepsIdentityHashWhenMetadataChanges(t *testing.T) {
 	}
 }
 
+func TestIdentityHashFromRelativePath(t *testing.T) {
+	episodeValue := catalog.Episode{FeedID: 7, GUID: "episode-1"}
+	relative := (Resolver{7: "podcast"}).RelativePathFor(episodeValue)
+	if got, want := IdentityHashFromRelativePath(relative), IdentityHash(episodeValue); got != want {
+		t.Fatalf("IdentityHashFromRelativePath() = %q, want %q", got, want)
+	}
+	if got := IdentityHashFromRelativePath("Podcasts/old/legacy-file.mp3"); got != "" {
+		t.Fatalf("IdentityHashFromRelativePath() for legacy path = %q, want empty", got)
+	}
+}
+
 func TestRelativePathForDoesNotEscapeDeviceRoot(t *testing.T) {
 	path := (Resolver{1: "podcast"}).RelativePathFor(catalog.Episode{FeedID: 1, GUID: "../../outside", Enclosure: catalog.Enclosure{URL: "https://example.com/file.mp3", Type: "audio/mpeg"}})
 	if strings.HasPrefix(path, "../") || strings.Contains(path, "/../") {
