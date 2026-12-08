@@ -1,11 +1,40 @@
 package rockbox
 
 import (
+	"encoding/base64"
 	"encoding/binary"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
+
+func TestParseTagCacheRockboxGeneratedFixture(t *testing.T) {
+	fixtureDirectory := filepath.Join("testdata", "rockbox-19c2d176-ipodmini2g")
+	databaseDirectory := t.TempDir()
+	for _, name := range []string{"database_idx.tcd", "database_4.tcd"} {
+		encoded, err := os.ReadFile(filepath.Join(fixtureDirectory, name+".b64"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := base64.StdEncoding.DecodeString(strings.TrimSpace(string(encoded)))
+		if err != nil {
+			t.Fatalf("decode Rockbox fixture %s: %v", name, err)
+		}
+		if err := os.WriteFile(filepath.Join(databaseDirectory, name), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	records, err := ParseTagCache(databaseDirectory)
+	if err != nil {
+		t.Fatalf("ParseTagCache() rejected Rockbox-generated fixture: %v", err)
+	}
+	if len(records) != 1 || records[0].Path != "/Podcasts/fixture/episode.mp3" ||
+		!records[0].Known || records[0].PlayCount != 0 || !records[0].LastPlayed.IsZero() {
+		t.Fatalf("Rockbox-generated TagCache records = %+v", records)
+	}
+}
 
 func TestParseTagCacheLittleEndian(t *testing.T) {
 	directory := writeTagCacheFixture(t, binary.LittleEndian, false)
@@ -56,6 +85,74 @@ func TestParseTagCacheRejectsDirtyMaster(t *testing.T) {
 	}
 	if _, err := ParseTagCache(directory); err == nil {
 		t.Fatal("ParseTagCache() accepted a dirty master")
+	}
+}
+
+func TestParseTagCacheRejectsMalformedFixtureFields(t *testing.T) {
+	tests := []struct {
+		name     string
+		file     string
+		truncate int
+		edit     func([]byte)
+	}{
+		{
+			name: "master magic",
+			file: "database_idx.tcd",
+			edit: func(data []byte) { binary.LittleEndian.PutUint32(data[:4], 0) },
+		},
+		{
+			name: "filename entry count mismatch",
+			file: "database_4.tcd",
+			edit: func(data []byte) { binary.LittleEndian.PutUint32(data[8:12], 2) },
+		},
+		{
+			name: "filename index out of range",
+			file: "database_4.tcd",
+			edit: func(data []byte) { binary.LittleEndian.PutUint32(data[16:20], 1) },
+		},
+		{
+			name: "filename missing terminator",
+			file: "database_4.tcd",
+			edit: func(data []byte) {
+				for i := 20; i < len(data); i++ {
+					data[i] = 'x'
+				}
+			},
+		},
+		{
+			name: "negative play count",
+			file: "database_idx.tcd",
+			edit: func(data []byte) {
+				binary.LittleEndian.PutUint32(data[tagCacheMasterHeader+tagPlayCount*4:], ^uint32(0))
+			},
+		},
+		{
+			name:     "truncated master entry",
+			file:     "database_idx.tcd",
+			truncate: 1,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			directory := writeTagCacheFixture(t, binary.LittleEndian, false)
+			path := filepath.Join(directory, test.file)
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if test.truncate > 0 {
+				data = data[:len(data)-test.truncate]
+			} else {
+				test.edit(data)
+			}
+			if err := os.WriteFile(path, data, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := ParseTagCache(directory); err == nil {
+				t.Fatal("ParseTagCache() accepted malformed TagCache data")
+			}
+		})
 	}
 }
 
