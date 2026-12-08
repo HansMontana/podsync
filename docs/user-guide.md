@@ -94,9 +94,7 @@ contents are disposable.
 
 Precedence is command line, host config, then built-in default. Configured host
 paths must be absolute, and the staging directory must remain outside the iPod.
-Podsync-specific environment variables are not configuration inputs. If an
-older setup used them, move the values to this TOML file or use the listed CLI
-flags. The cache uses the platform's user cache directory at
+The cache uses the platform's user cache directory at
 `podsync/episode-cache-v1`; its size limit applies only to cached originals.
 Episodes larger than the cache limit are downloaded normally and not retained.
 Delete that cache directory while podsync is not running to clear it. Cache
@@ -109,8 +107,7 @@ Podsync commands are one-shot and can be run by a systemd service or timer. Run
 the command as the user whose host configuration should apply, and ensure the
 iPod is mounted before the command starts. If the service uses a non-standard
 configuration directory, set the operating-system variable `XDG_CONFIG_HOME`.
-For example, a service can run `podsync update`; no podsync-specific environment
-variables are required.
+For example, a service can run `podsync update`.
 
 ## Video-audio fallback
 
@@ -316,22 +313,3 @@ files are left alone.
   otherwise set `device.root` in host config or pass `-device-root PATH`.
 - Computers sharing an iPod should use compatible podsync versions. Downgrading
   requires restoring a backup made with the older version.
-
-## Upgrading Configuration
-
-Runtime support for these legacy application-specific environment variables has
-been removed: `PODSYNC_DEVICE_ROOT`, `PODSYNC_STAGING`,
-`PODSYNC_MAX_DOWNLOAD_MIB`, and `PODSYNC_CACHE_MAX_MIB`. Move each value to the
-corresponding host TOML key or CLI flag:
-
-| Legacy variable | Replacement |
-| --- | --- |
-| `PODSYNC_DEVICE_ROOT` | `[device] root` or `-device-root` |
-| `PODSYNC_STAGING` | `[staging] directory` or `-staging` |
-| `PODSYNC_MAX_DOWNLOAD_MIB` | `[downloads] max_size_mib` or `-max-download-mib` |
-| `PODSYNC_CACHE_MAX_MIB` | `[cache] max_size_mib` |
-
-Podsync ignores these variables; it does not migrate them automatically.
-If an ordinary device command previously used `-config PATH`, install that file
-once with `podsync config install -config PATH [-device-root PATH]`; subsequent
-device commands read the installed iPod configuration.

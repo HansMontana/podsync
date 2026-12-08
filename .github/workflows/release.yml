@@ -49,10 +49,17 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
+          notes_file="docs/releases/${GITHUB_REF_NAME}.md"
+          if [ -f "$notes_file" ]; then
+            notes=(--notes-file "$notes_file")
+          else
+            notes=(--generate-notes)
+          fi
           gh release create "${GITHUB_REF_NAME}" \
             --verify-tag \
             --title "podsync ${GITHUB_REF_NAME}" \
-            --generate-notes \
+            "${notes[@]}" \
             dist/*
 
   smoke:

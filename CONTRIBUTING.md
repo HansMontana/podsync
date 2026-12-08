@@ -37,6 +37,8 @@ is separate and requires host-installed FFmpeg and ffprobe; see the user guide.
 When preparing a release:
 
 - Review generated release notes and add user-facing highlights where useful.
+- Add `docs/releases/<tag>.md` when curated notes or upgrade instructions are
+  needed; the release workflow uses it when present.
 - Call out migration, compatibility, or platform changes that affect users.
 - Confirm release artifacts include the executable and license and pass the
   release smoke checks.
