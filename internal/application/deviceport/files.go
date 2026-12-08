@@ -2,6 +2,13 @@ package deviceport
 
 import "context"
 
+// DownloadedMedia describes staged audio and its actual output extension.
+// Extension is empty when the media can use the source-derived device path.
+type DownloadedMedia struct {
+	Path      string
+	Extension string
+}
+
 type FileCopy struct {
 	Source   string
 	Relative string

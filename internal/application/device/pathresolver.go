@@ -6,4 +6,6 @@ import "github.com/HansMontana/podsync/internal/domain/catalog"
 // Path naming remains owned by the technical media adapter.
 type PathResolver interface {
 	RelativePathFor(catalog.Episode) string
+	SourcePathFor(catalog.Episode) string
+	PathForExtension(catalog.Episode, string) (string, error)
 }

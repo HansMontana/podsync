@@ -2,6 +2,7 @@ package device
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/HansMontana/podsync/internal/adapters/devicefs"
 	"github.com/HansMontana/podsync/internal/adapters/media"
+	"github.com/HansMontana/podsync/internal/application/deviceport"
 	"github.com/HansMontana/podsync/internal/domain/catalog"
 )
 
@@ -46,6 +48,10 @@ func TestEpisodesDoesNotRetainMissingManagedPathForSkippedEpisode(t *testing.T) 
 			old.Title = test.oldTitle
 			oldPath := resolver.RelativePathFor(old)
 			currentPath := resolver.RelativePathFor(current)
+			files := realDeviceFiles()
+			if err := files.SaveMediaSignatures(root, map[string]string{oldPath: "previous-source-signature"}); err != nil {
+				t.Fatal(err)
+			}
 			playlistPath := "Playlists/test.m3u8"
 			playlists := []PlaylistFile{
 				{
@@ -58,7 +64,7 @@ func TestEpisodesDoesNotRetainMissingManagedPathForSkippedEpisode(t *testing.T) 
 				},
 			}
 
-			err := Episodes(context.Background(), server.Client(), t.TempDir(), root, []catalog.Episode{current}, playlists, []string{oldPath, playlistPath}, resolver, EpisodeSyncOptions{MediaOps: realMediaOperations(), Files: realDeviceFiles()})
+			err := Episodes(context.Background(), server.Client(), t.TempDir(), root, []catalog.Episode{current}, playlists, []string{oldPath, playlistPath}, resolver, EpisodeSyncOptions{MediaOps: realMediaOperations(), Files: files})
 			if err != nil {
 				t.Fatalf("Episodes() returned error: %v", err)
 			}
@@ -75,6 +81,13 @@ func TestEpisodesDoesNotRetainMissingManagedPathForSkippedEpisode(t *testing.T) 
 			if string(manifest) != playlistPath+"\n" {
 				t.Fatalf("manifest = %q, want only playlist path", manifest)
 			}
+			signatures, err := files.LoadMediaSignatures(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(signatures) != 0 {
+				t.Fatalf("signatures for missing skipped episode remain: %v", signatures)
+			}
 			if err := devicefs.VerifyManagedFiles(root, strings.Split(strings.TrimSpace(string(manifest)), "\n")); err != nil {
 				t.Fatalf("final manifest contains an invalid managed path: %v", err)
 			}
@@ -87,6 +100,55 @@ func TestEpisodesDoesNotRetainMissingManagedPathForSkippedEpisode(t *testing.T) 
 				t.Fatalf("playlist references skipped episode: %q", playlist)
 			}
 		})
+	}
+}
+
+func TestEpisodesPreservesSourceSignatureForSkippedSamePathReplacement(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "video/mp4")
+		_, _ = w.Write([]byte("video"))
+	}))
+	defer server.Close()
+
+	root := t.TempDir()
+	resolver := media.Resolver{1: "podcast-1"}
+	oldEpisode := catalog.Episode{FeedID: 1, GUID: "episode-guid", Title: "Episode title", Enclosure: catalog.Enclosure{URL: "https://example.com/old.mp3", Type: "audio/mpeg"}}
+	current := oldEpisode
+	current.Enclosure.URL = server.URL + "/episode"
+	relative := resolver.RelativePathFor(current)
+	destination := filepath.Join(root, filepath.FromSlash(relative))
+	if err := os.MkdirAll(filepath.Dir(destination), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(destination, []byte("old audio"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	files := realDeviceFiles()
+	oldSignature := mediaSignature(oldEpisode)
+	if err := files.SaveMediaSignatures(root, map[string]string{relative: oldSignature}); err != nil {
+		t.Fatal(err)
+	}
+	playlistPath := "Playlists/test.m3u8"
+	playlists := []PlaylistFile{
+		{Relative: playlistPath, Content: []byte("#EXTM3U\n#EXTINF:0," + current.Title + "\n../" + relative + "\n")},
+		{Relative: "Podsync/managed-files.txt", Content: []byte(relative + "\n" + playlistPath + "\n")},
+	}
+
+	if err := Episodes(context.Background(), server.Client(), t.TempDir(), root, []catalog.Episode{current}, playlists, []string{relative, playlistPath}, resolver, EpisodeSyncOptions{MediaOps: realMediaOperations(), Files: files}); err != nil {
+		t.Fatalf("Episodes() returned error: %v", err)
+	}
+	if data, err := os.ReadFile(destination); err != nil || string(data) != "old audio" {
+		t.Fatalf("old same-path media changed: data %q, error %v", data, err)
+	}
+	signatures, err := files.LoadMediaSignatures(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if signatures[relative] != oldSignature || signatures[relative] == mediaSignature(current) {
+		t.Fatalf("same-path signature = %q; want preserved old source signature %q", signatures[relative], oldSignature)
+	}
+	if err := devicefs.VerifyManagedFiles(root, []string{playlistPath, relative}); err != nil {
+		t.Fatalf("retained file manifest is invalid: %v", err)
 	}
 }
 
@@ -241,4 +303,94 @@ func TestEpisodesRejectsUnsafePreviouslyManagedPathForSkippedEpisode(t *testing.
 			}
 		})
 	}
+}
+
+func TestManifestRemembersExtractedMediaPathAcrossSyncs(t *testing.T) {
+	root := t.TempDir()
+	resolverBase := media.Resolver{1: "podcast-1"}
+	episode := catalog.Episode{FeedID: 1, GUID: "episode-guid", Title: "Episode", Enclosure: catalog.Enclosure{URL: "https://example.com/episode", Type: "audio/mpeg"}}
+	sourcePath := resolverBase.SourcePathFor(episode)
+	resolver := resolverBase.WithManagedPaths([]catalog.Episode{episode}, nil)
+	playlistPath := "Playlists/test.m3u8"
+	manifest := func(relative string) []PlaylistFile {
+		return []PlaylistFile{
+			{Relative: playlistPath, Content: []byte("#EXTM3U\n#EXTINF:0,Episode\n../" + relative + "\n")},
+			{Relative: "Podsync/managed-files.txt", Content: []byte(relative + "\n" + playlistPath + "\n")},
+		}
+	}
+	operations := &fixedM4AMediaOperations{}
+	options := EpisodeSyncOptions{MediaOps: operations, Files: realDeviceFiles(), EpisodePaths: resolver.Paths}
+
+	if err := Episodes(context.Background(), nil, t.TempDir(), root, []catalog.Episode{episode}, manifest(sourcePath), nil, resolver, options); err != nil {
+		t.Fatalf("first sync failed: %v", err)
+	}
+	if operations.downloads != 1 {
+		t.Fatalf("downloads after initial extraction = %d, want 1", operations.downloads)
+	}
+	actualPath := strings.TrimSuffix(sourcePath, ".mp3") + ".m4a"
+	if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(actualPath))); err != nil {
+		t.Fatalf("extracted audio not installed at actual-format path: %v", err)
+	}
+	managed, err := (devicefs.Layout{Root: root}).LoadManagedPaths()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !containsPath(managed, actualPath) || containsPath(managed, sourcePath) {
+		t.Fatalf("managed paths = %v, want m4a path %q and no mp3 path %q", managed, actualPath, sourcePath)
+	}
+	playlist, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(playlistPath)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(playlist), actualPath) || strings.Contains(string(playlist), sourcePath) {
+		t.Fatalf("playlist does not reference extracted format: %q", playlist)
+	}
+	if err := devicefs.VerifyManagedFiles(root, managed); err != nil {
+		t.Fatalf("verify extracted file manifest: %v", err)
+	}
+
+	reopenedResolver := resolverBase.WithManagedPaths([]catalog.Episode{episode}, managed)
+	if got := reopenedResolver.RelativePathFor(episode); got != actualPath {
+		t.Fatalf("reopened resolver path = %q, want %q", got, actualPath)
+	}
+	options.EpisodePaths = reopenedResolver.Paths
+	if err := Episodes(context.Background(), nil, t.TempDir(), root, []catalog.Episode{episode}, manifest(actualPath), managed, reopenedResolver, options); err != nil {
+		t.Fatalf("second sync without extraction work failed: %v", err)
+	}
+	if operations.downloads != 1 {
+		t.Fatalf("second sync redownloaded extracted media; download count = %d", operations.downloads)
+	}
+}
+
+type fixedM4AMediaOperations struct {
+	downloads int
+}
+
+func (operations *fixedM4AMediaOperations) DownloadEpisode(_ context.Context, _ *http.Client, _ catalog.Episode, staging string) (deviceport.DownloadedMedia, bool, error) {
+	operations.downloads++
+	if err := os.MkdirAll(staging, 0o755); err != nil {
+		return deviceport.DownloadedMedia{}, false, err
+	}
+	path := filepath.Join(staging, "episode.m4a")
+	if err := os.WriteFile(path, []byte("audio"), 0o644); err != nil {
+		return deviceport.DownloadedMedia{}, false, err
+	}
+	return deviceport.DownloadedMedia{Path: path, Extension: ".m4a"}, false, nil
+}
+
+func (*fixedM4AMediaOperations) NeedsNormalization(string, catalog.Episode) (bool, error) {
+	return false, fmt.Errorf("metadata inspection must not run for m4a")
+}
+
+func (*fixedM4AMediaOperations) NormalizeMP3(string, string, catalog.Episode) (bool, error) {
+	return false, fmt.Errorf("MP3 normalization must not run for m4a")
+}
+
+func containsPath(paths []string, wanted string) bool {
+	for _, current := range paths {
+		if current == wanted {
+			return true
+		}
+	}
+	return false
 }

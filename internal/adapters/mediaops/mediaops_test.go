@@ -19,9 +19,9 @@ func TestDownloadEpisodeReportsUnsupportedMedia(t *testing.T) {
 	}))
 	defer server.Close()
 
-	path, unsupported, err := New().DownloadEpisode(context.Background(), server.Client(), catalog.Episode{Enclosure: catalog.Enclosure{URL: server.URL}}, t.TempDir())
-	if path != "" || !unsupported || !errors.Is(err, download.ErrUnsupportedMedia) {
-		t.Fatalf("got path=%q unsupported=%v error=%v", path, unsupported, err)
+	result, unsupported, err := New().DownloadEpisode(context.Background(), server.Client(), catalog.Episode{Enclosure: catalog.Enclosure{URL: server.URL}}, t.TempDir())
+	if result.Path != "" || !unsupported || !errors.Is(err, download.ErrUnsupportedMedia) {
+		t.Fatalf("got result=%+v unsupported=%v error=%v", result, unsupported, err)
 	}
 }
 
@@ -32,9 +32,9 @@ func TestDownloadEpisodeUsesConfiguredLimit(t *testing.T) {
 	}))
 	defer server.Close()
 
-	path, unsupported, err := NewWithMaxDownloadSize(4).DownloadEpisode(context.Background(), server.Client(), catalog.Episode{Enclosure: catalog.Enclosure{URL: server.URL, Type: "audio/mpeg"}}, t.TempDir())
-	if path != "" || unsupported || !errors.Is(err, download.ErrDownloadTooLarge) {
-		t.Fatalf("got path=%q unsupported=%v error=%v", path, unsupported, err)
+	result, unsupported, err := NewWithMaxDownloadSize(4).DownloadEpisode(context.Background(), server.Client(), catalog.Episode{Enclosure: catalog.Enclosure{URL: server.URL, Type: "audio/mpeg"}}, t.TempDir())
+	if result.Path != "" || unsupported || !errors.Is(err, download.ErrDownloadTooLarge) {
+		t.Fatalf("got result=%+v unsupported=%v error=%v", result, unsupported, err)
 	}
 }
 

@@ -78,9 +78,17 @@ func appendManagedManifestPaths(content []byte, retained []string) []byte {
 	return []byte(strings.Join(lines, "\n") + "\n")
 }
 
-func filterSkippedPlaylists(playlists []PlaylistFile, skipped map[string]struct{}, retained []string) []PlaylistFile {
+func filterSkippedPlaylists(playlists []PlaylistFile, skipped map[string]struct{}, retained []string, replacements map[string]string) []PlaylistFile {
 	if len(skipped) == 0 && len(retained) == 0 {
-		return playlists
+		if len(replacements) == 0 {
+			return playlists
+		}
+	}
+	retainedByIdentity := make(map[string]string, len(retained))
+	for _, relative := range retained {
+		if marker := managedPathIdentityMarker(relative); marker != "" {
+			retainedByIdentity[marker] = relative
+		}
 	}
 	filtered := make([]PlaylistFile, len(playlists))
 	copy(filtered, playlists)
@@ -89,12 +97,26 @@ func filterSkippedPlaylists(playlists []PlaylistFile, skipped map[string]struct{
 		kept := make([]string, 0, len(lines))
 		for _, line := range lines {
 			path := strings.TrimSpace(line)
+			prefix := ""
+			if strings.HasPrefix(path, "../") {
+				prefix = "../"
+			}
 			relative := strings.TrimPrefix(path, "../")
+			if _, wasSkipped := skipped[relative]; wasSkipped && filtered[i].Relative == "Podsync/managed-files.txt" {
+				continue
+			}
 			if _, remove := skipped[relative]; remove {
+				if retainedPath := retainedByIdentity[managedPathIdentityMarker(relative)]; retainedPath != "" && filtered[i].Relative != "Podsync/managed-files.txt" {
+					kept = append(kept, prefix+retainedPath)
+					continue
+				}
 				if len(kept) > 0 && strings.HasPrefix(kept[len(kept)-1], "#EXTINF:") {
 					kept = kept[:len(kept)-1]
 				}
 				continue
+			}
+			if replacement := replacements[relative]; replacement != "" {
+				line = prefix + replacement
 			}
 			kept = append(kept, line)
 		}

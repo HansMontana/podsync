@@ -8,16 +8,21 @@ import (
 	"github.com/HansMontana/podsync/internal/domain/catalog"
 )
 
-func saveEpisodeSignatures(deviceRoot string, episodes []catalog.Episode, skipped map[string]struct{}, resolver PathResolver, files DeviceFiles) error {
+func saveEpisodeSignatures(deviceRoot string, episodes []catalog.Episode, previous map[string]string, options EpisodeSyncOptions, resolver PathResolver) error {
 	signatures := make(map[string]string, len(episodes))
+	for relative := range options.RetainedPaths {
+		if signature, exists := previous[relative]; exists {
+			signatures[relative] = signature
+		}
+	}
 	for _, current := range episodes {
-		relative := resolver.RelativePathFor(current)
-		if _, skip := skipped[relative]; skip {
+		if _, skip := options.SkippedEpisodePaths[current.IdentityKey()]; skip {
 			continue
 		}
+		relative := resolvedEpisodePath(current, resolver, options.EpisodePaths)
 		signatures[relative] = mediaSignature(current)
 	}
-	if err := files.SaveMediaSignatures(deviceRoot, signatures); err != nil {
+	if err := options.Files.SaveMediaSignatures(deviceRoot, signatures); err != nil {
 		return fmt.Errorf("save media signatures: %w", err)
 	}
 	return nil

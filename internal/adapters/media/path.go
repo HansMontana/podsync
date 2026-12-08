@@ -15,6 +15,17 @@ import (
 // Resolver maps durable source-feed IDs to logical-feed IDs for device paths.
 type Resolver map[int64]string
 
+type PathResolver interface {
+	RelativePathFor(catalog.Episode) string
+	SourcePathFor(catalog.Episode) string
+	PathForExtension(catalog.Episode, string) (string, error)
+}
+
+type ResolverWithManagedPaths struct {
+	Fallback Resolver
+	Paths    map[string]string
+}
+
 // RelativePathFor returns the logical-feed path for an episode.
 func (r Resolver) RelativePathFor(e catalog.Episode) string {
 	logicalID := r[e.FeedID]
@@ -27,6 +38,62 @@ func (r Resolver) RelativePathFor(e catalog.Episode) string {
 	}
 	name := fmt.Sprintf("%s - %s -- %s%s", title, date, hash, extension(e))
 	return path.Join("Podcasts", logicalID, name)
+}
+
+func (r Resolver) SourcePathFor(e catalog.Episode) string {
+	return r.RelativePathFor(e)
+}
+
+func (r Resolver) PathForExtension(e catalog.Episode, extension string) (string, error) {
+	if !validExtension(extension) {
+		return "", fmt.Errorf("invalid media extension %q", extension)
+	}
+	base := r.RelativePathFor(e)
+	name := strings.TrimSuffix(path.Base(base), path.Ext(base)) + strings.ToLower(extension)
+	return path.Join(path.Dir(base), name), nil
+}
+
+// WithManagedPaths reuses device-managed extensions for episodes with the same
+// stable identity. Later paths win so pending paths from an interrupted sync
+// take precedence over the committed manifest.
+func (r Resolver) WithManagedPaths(episodes []catalog.Episode, managed []string) ResolverWithManagedPaths {
+	candidates := make(map[string]string, len(managed))
+	for _, relative := range managed {
+		if !strings.HasPrefix(relative, "Podcasts/") {
+			continue
+		}
+		hash := identityHashFromRelativePath(relative)
+		if hash == "" {
+			continue
+		}
+		key := path.Join(path.Dir(relative), hash)
+		candidates[key] = relative
+	}
+
+	overrides := make(map[string]string)
+	for _, episode := range episodes {
+		fallbackPath := r.RelativePathFor(episode)
+		key := path.Join(path.Dir(fallbackPath), IdentityHash(episode))
+		if relative, exists := candidates[key]; exists {
+			overrides[episode.IdentityKey()] = relative
+		}
+	}
+	return ResolverWithManagedPaths{Fallback: r, Paths: overrides}
+}
+
+func (r ResolverWithManagedPaths) RelativePathFor(e catalog.Episode) string {
+	if relative := r.Paths[e.IdentityKey()]; relative != "" {
+		return relative
+	}
+	return r.Fallback.RelativePathFor(e)
+}
+
+func (r ResolverWithManagedPaths) SourcePathFor(e catalog.Episode) string {
+	return r.Fallback.RelativePathFor(e)
+}
+
+func (r ResolverWithManagedPaths) PathForExtension(e catalog.Episode, extension string) (string, error) {
+	return r.Fallback.PathForExtension(e, extension)
 }
 
 // IdentityHash returns the short identity suffix used in managed filenames.
@@ -90,4 +157,20 @@ func validExtension(value string) bool {
 		}
 	}
 	return true
+}
+
+func identityHashFromRelativePath(relative string) string {
+	name := path.Base(relative)
+	marker := strings.LastIndex(name, " -- ")
+	if marker < 0 {
+		return ""
+	}
+	hash := strings.TrimSuffix(name[marker+4:], path.Ext(name))
+	if len(hash) != 12 {
+		return ""
+	}
+	if _, err := hex.DecodeString(hash); err != nil {
+		return ""
+	}
+	return strings.ToLower(hash)
 }

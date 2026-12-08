@@ -156,10 +156,15 @@ func TestEpisodesKeepsOldManagedPathWhenUnsupportedReplacementChangesPath(t *tes
 	if err := os.WriteFile(oldDestination, []byte("old audio"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	files := realDeviceFiles()
+	oldSignature := mediaSignature(oldEpisode)
+	if err := files.SaveMediaSignatures(root, map[string]string{oldPath: oldSignature}); err != nil {
+		t.Fatal(err)
+	}
 	playlist := PlaylistFile{Relative: "Playlists/test.m3u8", Content: []byte("#EXTM3U\n#EXTINF:0,New title\n../" + newPath + "\n")}
 	manifest := PlaylistFile{Relative: "Podsync/managed-files.txt", Content: []byte(newPath + "\n")}
 
-	if err := Episodes(context.Background(), server.Client(), t.TempDir(), root, []catalog.Episode{currentEpisode}, []PlaylistFile{playlist, manifest}, []string{oldPath}, resolver, EpisodeSyncOptions{MediaOps: realMediaOperations(), Files: realDeviceFiles()}); err != nil {
+	if err := Episodes(context.Background(), server.Client(), t.TempDir(), root, []catalog.Episode{currentEpisode}, []PlaylistFile{playlist, manifest}, []string{oldPath}, resolver, EpisodeSyncOptions{MediaOps: realMediaOperations(), Files: files}); err != nil {
 		t.Fatalf("Episodes() returned error: %v", err)
 	}
 	if data, err := os.ReadFile(oldDestination); err != nil || string(data) != "old audio" {
@@ -179,8 +184,15 @@ func TestEpisodesKeepsOldManagedPathWhenUnsupportedReplacementChangesPath(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(playlistData), oldPath) || strings.Contains(string(playlistData), newPath) {
+	if !strings.Contains(string(playlistData), oldPath) || strings.Contains(string(playlistData), newPath) {
 		t.Fatalf("playlist = %q", playlistData)
+	}
+	signatures, err := files.LoadMediaSignatures(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if signatures[oldPath] != oldSignature || len(signatures) != 1 {
+		t.Fatalf("retained file signatures = %v, want old source signature for %q", signatures, oldPath)
 	}
 }
 

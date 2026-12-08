@@ -21,6 +21,18 @@ func TestForEpisodesMatchesNormalizedDevicePaths(t *testing.T) {
 	}
 }
 
+func TestForEpisodesMatchesManagedExtractedExtension(t *testing.T) {
+	current := catalog.Episode{FeedID: 2, GUID: "one", Enclosure: catalog.Enclosure{URL: "https://example.com/one.mp3", Type: "audio/mpeg"}}
+	base := media.Resolver{2: "podcast"}
+	sourcePath := base.SourcePathFor(current)
+	actualPath := strings.TrimSuffix(sourcePath, ".mp3") + ".m4a"
+	resolver := base.WithManagedPaths([]catalog.Episode{current}, []string{actualPath})
+	state := ForEpisodesWithResolver([]catalog.Episode{current}, []Record{{Path: actualPath, Known: true, PlayCount: 1}}, resolver)[current.IdentityKey()]
+	if !state.Known || !state.Played() {
+		t.Fatalf("playback at extracted path was not matched: %+v", state)
+	}
+}
+
 func TestForEpisodesPreservesSkippedState(t *testing.T) {
 	current := catalog.Episode{FeedID: 2, GUID: "one", Enclosure: catalog.Enclosure{URL: "https://example.com/one.mp3", Type: "audio/mpeg"}}
 	resolver := media.Resolver{2: "podcast"}

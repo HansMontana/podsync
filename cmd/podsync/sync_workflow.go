@@ -94,7 +94,11 @@ func syncDeviceContext(ctx context.Context, options syncOptions) error {
 	if err != nil {
 		return err
 	}
-	resolver := media.Resolver(logicalIDs)
+	managed, err := layout.LoadManagedPaths()
+	if err != nil {
+		return err
+	}
+	resolver := media.Resolver(logicalIDs).WithManagedPaths(current.Episodes, managed)
 	_, states, warnings, err := loadPlaybackRecordsAndStates(layout, current.Episodes, resolver)
 	if err != nil {
 		return err
@@ -104,7 +108,6 @@ func syncDeviceContext(ctx context.Context, options syncOptions) error {
 	}
 	selected := make(map[string]catalog.Episode)
 	var playlistFiles []applicationdevice.PlaylistFile
-	var managed []string
 	feedNames := make(map[int64]string, len(current.Feeds))
 	for _, known := range current.Feeds {
 		feedNames[known.ID] = known.Name
@@ -154,10 +157,6 @@ func syncDeviceContext(ctx context.Context, options syncOptions) error {
 			selected[identity] = currentEpisode
 		}
 	}
-	managed, err = layout.LoadManagedPaths()
-	if err != nil {
-		return err
-	}
 	pendingTagCacheUpdate, err := layout.LoadPendingTagCacheUpdate()
 	if err != nil {
 		return err
@@ -206,9 +205,18 @@ func syncDeviceContext(ctx context.Context, options syncOptions) error {
 		logger.Info(fmt.Sprintf("Dry run selected %d episodes, writes %d playlists, and deletes %d managed files", len(episodes), len(playlistFiles)-1, len(plan.Deletes)))
 		return nil
 	}
-	episodeOptions := applicationdevice.EpisodeSyncOptions{VerifyMedia: options.verifyMedia, MediaOps: mediaops.NewWithMaxDownloadSize(maxDownloadSize), Files: devicefs.New(), VerifyDevice: func() error {
-		return devicefs.VerifyRootIdentity(layout.Root, identity)
-	}}
+	episodeOptions := applicationdevice.EpisodeSyncOptions{
+		VerifyMedia:         options.verifyMedia,
+		MediaOps:            mediaops.NewWithMaxDownloadSize(maxDownloadSize),
+		Files:               devicefs.New(),
+		EpisodePaths:        resolver.Paths,
+		SkippedEpisodePaths: make(map[string]string),
+		PathReplacements:    make(map[string]string),
+		RetainedPaths:       make(map[string]struct{}),
+		VerifyDevice: func() error {
+			return devicefs.VerifyRootIdentity(layout.Root, identity)
+		},
+	}
 	if cfg.Integrations.Rockbox.TagCacheUpdateMarker {
 		episodeOptions.BeforeMediaMutation = layout.SavePendingTagCacheUpdate
 	}

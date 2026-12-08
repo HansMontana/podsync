@@ -59,6 +59,32 @@ func TestEpisodeRejectsNonAudioResponse(t *testing.T) {
 	}
 }
 
+func TestEpisodeReturnsDeclaredVideoAsExtractionCandidateOnlyWhenEnabled(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "video/mp4")
+		_, _ = w.Write([]byte("video"))
+	}))
+	defer server.Close()
+	episodeValue := catalog.Episode{Enclosure: catalog.Enclosure{URL: server.URL, Type: "audio/mpeg"}}
+
+	path, candidate, err := EpisodeWithVideoCandidate(context.Background(), server.Client(), episodeValue, t.TempDir(), 1024, true)
+	if err != nil || !candidate {
+		t.Fatalf("EpisodeWithVideoCandidate() = %q, %v, %v; want staged video candidate", path, candidate, err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+
+	if path, candidate, err := EpisodeWithVideoCandidate(context.Background(), server.Client(), episodeValue, t.TempDir(), 1024, false); path != "" || candidate || !errors.Is(err, ErrUnsupportedMedia) {
+		t.Fatalf("disabled candidate result = %q, %v, %v; want unsupported media", path, candidate, err)
+	}
+
+	episodeValue.Enclosure.Type = "video/mp4"
+	if path, candidate, err := EpisodeWithVideoCandidate(context.Background(), server.Client(), episodeValue, t.TempDir(), 1024, true); path != "" || candidate || !errors.Is(err, ErrUnsupportedMedia) {
+		t.Fatalf("video-declared RSS result = %q, %v, %v; want unsupported media", path, candidate, err)
+	}
+}
+
 func TestEpisodeRejectsHTMLResponseDeclaredAsAudio(t *testing.T) {
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html")

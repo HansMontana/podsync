@@ -42,7 +42,12 @@ func status(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	states := rockbox.ForEpisodesWithResolver(current.Episodes, records, media.Resolver(logicalIDs))
+	managed, err := layout.LoadManagedPaths()
+	if err != nil {
+		return err
+	}
+	resolver := media.Resolver(logicalIDs).WithManagedPaths(current.Episodes, managed)
+	states := rockbox.ForEpisodesWithResolver(current.Episodes, records, resolver)
 	played := 0
 	skipped := 0
 	consumed := 0
@@ -127,7 +132,11 @@ func generatePlaylist(ctx context.Context, args []string, briefingMode bool) err
 	if err != nil {
 		return err
 	}
-	resolver := media.Resolver(logicalIDs)
+	managedPaths, err := layout.LoadManagedPaths()
+	if err != nil {
+		return err
+	}
+	resolver := media.Resolver(logicalIDs).WithManagedPaths(current.Episodes, managedPaths)
 	_, playbackStates, warnings, err := loadPlaybackRecordsAndStates(layout, current.Episodes, resolver)
 	if err != nil {
 		return err

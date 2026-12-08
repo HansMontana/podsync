@@ -104,7 +104,7 @@ func loadPlaybackRecords(layout devicefs.Layout) ([]rockboxplayback.Record, []er
 	return rockboxplayback.MergeRecords(records), warnings, nil
 }
 
-func loadPlaybackRecordsAndStates(layout devicefs.Layout, episodes []catalog.Episode, resolver media.Resolver) ([]rockboxplayback.Record, map[string]playback.State, []error, error) {
+func loadPlaybackRecordsAndStates(layout devicefs.Layout, episodes []catalog.Episode, resolver media.PathResolver) ([]rockboxplayback.Record, map[string]playback.State, []error, error) {
 	records, warnings, err := loadPlaybackRecords(layout)
 	if err != nil {
 		return nil, nil, nil, err

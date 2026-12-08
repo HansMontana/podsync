@@ -61,3 +61,29 @@ func TestRelativePathForUsesLogicalIDTitleDateAndHash(t *testing.T) {
 		t.Fatalf("got path %q", got)
 	}
 }
+
+func TestResolverWithManagedPathsUsesActualDeviceExtension(t *testing.T) {
+	episodeValue := catalog.Episode{FeedID: 7, GUID: "episode-1", Title: "Episode", Enclosure: catalog.Enclosure{Type: "audio/mpeg"}}
+	base := Resolver{7: "podcast"}
+	sourcePath := base.RelativePathFor(episodeValue)
+	actualPath := strings.TrimSuffix(sourcePath, ".mp3") + ".m4a"
+	resolver := base.WithManagedPaths([]catalog.Episode{episodeValue}, []string{actualPath})
+
+	if got := resolver.RelativePathFor(episodeValue); got != actualPath {
+		t.Fatalf("RelativePathFor() = %q, want managed path %q", got, actualPath)
+	}
+	if got := resolver.SourcePathFor(episodeValue); got != sourcePath {
+		t.Fatalf("SourcePathFor() = %q, want source-derived path %q", got, sourcePath)
+	}
+	if got, err := resolver.PathForExtension(episodeValue, ".mp3"); err != nil || got != sourcePath {
+		t.Fatalf("PathForExtension() = %q, %v; want source path %q", got, err, sourcePath)
+	}
+}
+
+func TestPathForExtensionRejectsUnsafeExtension(t *testing.T) {
+	resolver := Resolver{1: "podcast"}
+	episodeValue := catalog.Episode{FeedID: 1, GUID: "episode"}
+	if _, err := resolver.PathForExtension(episodeValue, "../outside"); err == nil {
+		t.Fatal("PathForExtension() accepted an unsafe extension")
+	}
+}

@@ -103,7 +103,7 @@ func PreferRecords(primary, fallback []Record) []Record {
 // ForEpisodesWithResolver matches device records by current logical media
 // paths. Episodes without a trusted matching record remain unknown and
 // therefore unplayed.
-func ForEpisodesWithResolver(episodes []catalog.Episode, records []Record, resolver media.Resolver) map[string]domainplayback.State {
+func ForEpisodesWithResolver(episodes []catalog.Episode, records []Record, resolver media.PathResolver) map[string]domainplayback.State {
 	byPath := make(map[string]domainplayback.State, len(records))
 	byIdentityHash := make(map[string]hashedState, len(records))
 	for _, record := range records {

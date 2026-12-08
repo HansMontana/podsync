@@ -41,13 +41,24 @@ func Episode(ctx context.Context, client *http.Client, e catalog.Episode, stagin
 
 // EpisodeWithLimit downloads one episode using a maximum response size in bytes.
 func EpisodeWithLimit(ctx context.Context, client *http.Client, e catalog.Episode, stagingDir string, maxSize int64) (path string, err error) {
+	path, _, err = EpisodeWithVideoCandidate(ctx, client, e, stagingDir, maxSize, false)
+	return path, err
+}
+
+func EpisodeWithVideoCandidate(ctx context.Context, client *http.Client, e catalog.Episode, stagingDir string, maxSize int64, allowVideo bool) (path string, videoCandidate bool, err error) {
 	if maxSize <= 0 {
-		return "", fmt.Errorf("maximum download size must be positive")
+		return "", false, fmt.Errorf("maximum download size must be positive")
 	}
-	return episode(ctx, client, e, stagingDir, maxSize)
+	path, err = episodeWithOptions(ctx, client, e, stagingDir, maxSize, allowVideo, &videoCandidate)
+	return path, videoCandidate, err
 }
 
 func episode(ctx context.Context, client *http.Client, e catalog.Episode, stagingDir string, maxSize int64) (path string, err error) {
+	path, err = episodeWithOptions(ctx, client, e, stagingDir, maxSize, false, nil)
+	return path, err
+}
+
+func episodeWithOptions(ctx context.Context, client *http.Client, e catalog.Episode, stagingDir string, maxSize int64, allowVideo bool, videoCandidate *bool) (path string, err error) {
 	if e.Enclosure.URL == "" {
 		return "", fmt.Errorf("episode has no audio URL")
 	}
@@ -83,9 +94,20 @@ func episode(ctx context.Context, client *http.Client, e catalog.Episode, stagin
 	if strings.HasPrefix(declaredType, "video/") || declaredType == "application/mp4" {
 		return "", &UnsupportedMediaError{ContentType: declaredType}
 	}
-	if isKnownNonAudioType(mediaType) || strings.HasPrefix(strings.ToLower(mediaType), "video/") || mediaType == "application/mp4" ||
+	responseIsVideo := strings.HasPrefix(strings.ToLower(mediaType), "video/") || mediaType == "application/mp4"
+	if responseIsVideo {
+		if !allowVideo || !declaredAudio {
+			return "", &UnsupportedMediaError{ContentType: mediaType}
+		}
+		if videoCandidate != nil {
+			*videoCandidate = true
+		}
+	}
+	if isKnownNonAudioType(mediaType) ||
 		(mediaType != "" && !strings.HasPrefix(strings.ToLower(mediaType), "audio/") && !genericBinaryType(mediaType) && !(declaredAudio && mediaType == "text/plain")) {
-		return "", &UnsupportedMediaError{ContentType: mediaType}
+		if !(allowVideo && declaredAudio && responseIsVideo) {
+			return "", &UnsupportedMediaError{ContentType: mediaType}
+		}
 	}
 	prefix := make([]byte, 512)
 	n, readErr := io.ReadFull(response.Body, prefix)
@@ -94,8 +116,17 @@ func episode(ctx context.Context, client *http.Client, e catalog.Episode, stagin
 	}
 	detected := http.DetectContentType(prefix[:n])
 	looksLikeMP4 := n >= 8 && bytes.Equal(prefix[4:8], []byte("ftyp"))
-	if isKnownNonAudioType(detected) || strings.HasPrefix(detected, "video/") || (looksLikeMP4 && declaredType != "audio/mp4") {
+	if isKnownNonAudioType(detected) {
 		return "", &UnsupportedMediaError{ContentType: mediaType, Detected: detected}
+	}
+	videoDetected := (strings.HasPrefix(detected, "video/") && declaredType != "audio/mp4") || (looksLikeMP4 && declaredType != "audio/mp4")
+	if videoDetected {
+		if !allowVideo || !declaredAudio {
+			return "", &UnsupportedMediaError{ContentType: mediaType, Detected: detected}
+		}
+		if videoCandidate != nil {
+			*videoCandidate = true
+		}
 	}
 
 	file, err := os.CreateTemp(stagingDir, "podsync-download-*")
