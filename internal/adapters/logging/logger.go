@@ -7,6 +7,8 @@ import (
 	"time"
 )
 
+const timestampLayout = "2006-01-02T15:04:05.000000000Z07:00"
+
 // Logger writes concise, timestamped application logs for CLI operations.
 type Logger struct {
 	output    io.Writer
@@ -42,5 +44,5 @@ func (l *Logger) write(level, message string) {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	_, _ = fmt.Fprintf(l.output, "%s\t%s\t%s\t%s\n", l.now().Format(time.RFC3339Nano), level, component, message)
+	_, _ = fmt.Fprintf(l.output, "%s\t%s\t%s\t%s\n", l.now().Format(timestampLayout), level, component, message)
 }

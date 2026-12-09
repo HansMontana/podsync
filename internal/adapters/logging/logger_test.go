@@ -23,9 +23,9 @@ func TestLoggerFormatsReadableTimestampedLines(t *testing.T) {
 	logger.Warn("Keeping existing file")
 	logger.Error("Sync failed")
 
-	want := "2026-08-17T12:51:28.508+02:00\tINFO\tsync\tStarting sync\n" +
-		"2026-08-17T12:51:28.508+02:00\tWARN\tsync\tKeeping existing file\n" +
-		"2026-08-17T12:51:28.508+02:00\tERROR\tsync\tSync failed\n"
+	want := "2026-08-17T12:51:28.508000000+02:00\tINFO\tsync\tStarting sync\n" +
+		"2026-08-17T12:51:28.508000000+02:00\tWARN\tsync\tKeeping existing file\n" +
+		"2026-08-17T12:51:28.508000000+02:00\tERROR\tsync\tSync failed\n"
 	if output.String() != want {
 		t.Fatalf("got %q, want %q", output.String(), want)
 	}
