@@ -23,7 +23,6 @@ func TestFeedRefreshProgressUsesMilestonesAndReportsEveryFailure(t *testing.T) {
 	}
 
 	for _, want := range []string{
-		"Refreshing source feeds: 0/5 (0%)",
 		"Source refresh progress: 1/5 (20%)",
 		"Source refresh progress: 2/5 (40%)",
 		"Source refresh progress: 3/5 (60%)",
@@ -35,5 +34,8 @@ func TestFeedRefreshProgressUsesMilestonesAndReportsEveryFailure(t *testing.T) {
 		if !strings.Contains(output.String(), want) {
 			t.Errorf("feed refresh output does not contain %q:\n%s", want, output.String())
 		}
+	}
+	if strings.Contains(output.String(), "0/5") {
+		t.Fatalf("feed refresh progress started at zero:\n%s", output.String())
 	}
 }

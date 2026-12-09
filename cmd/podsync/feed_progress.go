@@ -23,12 +23,10 @@ func newFeedRefreshProgress(logger *logging.Logger, total int, sourceIDs map[int
 
 func (progress *feedRefreshProgress) Start() {
 	if progress.total == 0 {
-		progress.logger.Info("Refreshing 0 source feeds")
+		progress.logger.Info("No source feeds to refresh")
 		return
 	}
-	if percent, ok := progress.milestones.Start(); ok {
-		progress.logger.Info(fmt.Sprintf("Refreshing source feeds: 0/%d (%d%%)", progress.total, percent))
-	}
+	progress.milestones.Start()
 }
 
 func (progress *feedRefreshProgress) Handle(event applicationcatalog.RefreshProgress) {
@@ -40,6 +38,6 @@ func (progress *feedRefreshProgress) Handle(event applicationcatalog.RefreshProg
 		progress.logger.Warn(fmt.Sprintf("refresh source %s: %v", sourceID, event.Err))
 	}
 	if percent, ok := progress.milestones.Advance(event.Completed); ok {
-		progress.logger.Info(fmt.Sprintf("Source refresh progress: %d/%d (%d%%)", event.Completed, event.Total, percent))
+		progress.logger.Info(fmt.Sprintf("Source refresh progress: %s", progressCount(event.Completed, event.Total, percent)))
 	}
 }

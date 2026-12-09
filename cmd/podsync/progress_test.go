@@ -16,7 +16,7 @@ func TestProgressMilestonesUseTwentyPercentSteps(t *testing.T) {
 			milestones = append(milestones, percent)
 		}
 	}
-	if want := []int{20, 40, 60, 80, 100}; !reflect.DeepEqual(milestones, want) {
+	if want := []int{0, 20, 40, 60, 80, 100}; !reflect.DeepEqual(milestones, want) {
 		t.Fatalf("milestones = %v, want %v", milestones, want)
 	}
 }

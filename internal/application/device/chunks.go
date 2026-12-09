@@ -170,9 +170,7 @@ func revalidateDeviceReuse(ctx context.Context, deviceRoot string, episodes []*e
 				return ctx.Err()
 			}
 			warn(warning, fmt.Sprintf("episode cache comparison failed for %q: %v; will download", item.episode.Title, err))
-			return nil
-		}
-		if found {
+		} else if found {
 			item.action = PreparationCache
 			item.cacheCandidate = &candidate
 		}

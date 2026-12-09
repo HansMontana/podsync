@@ -271,7 +271,7 @@ func syncDeviceContext(ctx context.Context, options syncOptions) error {
 		}
 		return nil
 	}
-	preparationReport := newSyncPreparationReport(logger, len(episodes), options.cacheMaxBytes > 0)
+	preparationReport := newSyncPreparationReport(logger, len(episodes), feedNames)
 	episodeOptions := applicationdevice.EpisodeSyncOptions{
 		VerifyMedia:         options.repairMetadata,
 		ReportPreparation:   preparationReport.Handle,

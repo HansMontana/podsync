@@ -1,9 +1,12 @@
 package main
 
+import "fmt"
+
 type progressMilestones struct {
-	total   int
-	last    int
-	started bool
+	total    int
+	last     int
+	started  bool
+	advanced bool
 }
 
 func newProgressMilestones(total int) progressMilestones {
@@ -33,9 +36,20 @@ func (progress *progressMilestones) Advance(completed int) (int, bool) {
 	if completed == progress.total {
 		milestone = 100
 	}
-	if milestone <= progress.last {
+	first := !progress.advanced
+	progress.advanced = true
+	if !first && milestone <= progress.last {
 		return 0, false
 	}
-	progress.last = milestone
+	if milestone > progress.last {
+		progress.last = milestone
+	}
 	return percent, true
+}
+
+func progressCount(completed, total, percent int) string {
+	if percent <= 0 {
+		return fmt.Sprintf("%d/%d", completed, total)
+	}
+	return fmt.Sprintf("%d/%d (%d%%)", completed, total, percent)
 }

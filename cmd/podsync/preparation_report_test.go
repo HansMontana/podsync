@@ -15,9 +15,10 @@ import (
 
 func TestPreparationReportSeparatesCacheCandidatesFromCompletedSources(t *testing.T) {
 	var output bytes.Buffer
-	report := newSyncPreparationReport(logging.New(&output), 2, true)
+	report := newSyncPreparationReport(logging.New(&output), 2, map[int64]string{1: "News"})
 	deviceEpisode := catalog.Episode{FeedID: 1, GUID: "device"}
 	cacheEpisode := catalog.Episode{FeedID: 1, GUID: "cache"}
+	report.Handle(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationComparing, Total: 2})
 	report.Handle(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationComparing, Completed: 1, Total: 2, Episode: deviceEpisode})
 	report.Handle(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationComparing, Completed: 2, Total: 2, Episode: cacheEpisode})
 	report.Handle(applicationdevice.PreparationEvent{
@@ -32,7 +33,9 @@ func TestPreparationReportSeparatesCacheCandidatesFromCompletedSources(t *testin
 	report.Finish(nil)
 
 	for _, want := range []string{
-		"Comparing selected episodes against existing device media and cache candidates: 2/2",
+		"Comparing episodes: 1/2 (50%)",
+		"Comparing episodes: 2/2 (100%)",
+		"Downloaded (cache miss): 1/1 — News: cache",
 		"cache candidates 1",
 		"Downloads completed: 1 (planned 0, cache fallbacks 1)",
 		"Retrieved from cache: 0 of 1 candidates",
@@ -46,7 +49,7 @@ func TestPreparationReportSeparatesCacheCandidatesFromCompletedSources(t *testin
 
 func TestPreparationReportExplainsSyncWithoutMediaRetrieval(t *testing.T) {
 	var output bytes.Buffer
-	report := newSyncPreparationReport(logging.New(&output), 1, false)
+	report := newSyncPreparationReport(logging.New(&output), 1, nil)
 	episode := catalog.Episode{FeedID: 1, GUID: "already-on-device"}
 	report.Handle(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationComparing, Completed: 1, Total: 1, Episode: episode})
 	report.Handle(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationCompared, Total: 1, Summary: applicationdevice.PreparationSummary{OnDevice: 1}})
@@ -61,7 +64,7 @@ func TestPreparationReportExplainsSyncWithoutMediaRetrieval(t *testing.T) {
 
 func TestPreparationReportCountsFailedAndUnattemptedEpisodes(t *testing.T) {
 	var output bytes.Buffer
-	report := newSyncPreparationReport(logging.New(&output), 3, false)
+	report := newSyncPreparationReport(logging.New(&output), 3, nil)
 	first := catalog.Episode{FeedID: 1, GUID: "first"}
 	second := catalog.Episode{FeedID: 1, GUID: "second"}
 	report.Handle(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationCompared, Total: 3, Summary: applicationdevice.PreparationSummary{DownloadsNeeded: 3}})
@@ -76,10 +79,127 @@ func TestPreparationReportCountsFailedAndUnattemptedEpisodes(t *testing.T) {
 	}
 }
 
-func TestPreparationProgressLogsTwentyPercentMilestones(t *testing.T) {
+func TestPreparationAcquisitionMessagesCountOnlyCacheAndDownloads(t *testing.T) {
+	var output bytes.Buffer
+	report := newSyncPreparationReport(logging.New(&output), 1203, map[int64]string{1: "News"})
+	report.Handle(applicationdevice.PreparationEvent{
+		Stage: applicationdevice.PreparationCompared,
+		Total: 1203,
+		Summary: applicationdevice.PreparationSummary{
+			OnDevice: 1199, RepairExisting: 1, CacheCandidates: 2, DownloadsNeeded: 1,
+		},
+	})
+	report.Handle(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationStarted, Total: 1203})
+	for episode := 1; episode <= 1199; episode++ {
+		report.Handle(applicationdevice.PreparationEvent{
+			Stage:   applicationdevice.PreparationEpisodeReady,
+			Episode: catalog.Episode{FeedID: 1, GUID: "device-" + strconv.Itoa(episode)},
+			Action:  applicationdevice.PreparationOnDevice,
+		})
+	}
+	report.Handle(applicationdevice.PreparationEvent{
+		Stage:   applicationdevice.PreparationEpisodeReady,
+		Episode: catalog.Episode{FeedID: 1, GUID: "repaired"},
+		Action:  applicationdevice.PreparationRepair,
+	})
+	report.Handle(applicationdevice.PreparationEvent{
+		Stage: applicationdevice.PreparationAcquired, Episode: catalog.Episode{FeedID: 1, Title: "Cached episode"},
+		Action: applicationdevice.PreparationCache, Source: deviceport.MediaSourceCache,
+	})
+	report.Handle(applicationdevice.PreparationEvent{
+		Stage: applicationdevice.PreparationEpisodeReady, Episode: catalog.Episode{FeedID: 1, GUID: "cached"},
+		Action: applicationdevice.PreparationCache,
+	})
+	report.Handle(applicationdevice.PreparationEvent{
+		Stage: applicationdevice.PreparationAcquired, Episode: catalog.Episode{FeedID: 1, Title: "Fresh episode"},
+		Action: applicationdevice.PreparationDownload, Source: deviceport.MediaSourceNetwork,
+	})
+	report.Handle(applicationdevice.PreparationEvent{
+		Stage: applicationdevice.PreparationEpisodeReady, Episode: catalog.Episode{FeedID: 1, GUID: "fresh"},
+		Action: applicationdevice.PreparationDownload,
+	})
+	report.Handle(applicationdevice.PreparationEvent{
+		Stage: applicationdevice.PreparationAcquired, Episode: catalog.Episode{FeedID: 1, Title: "Fallback episode"},
+		Action: applicationdevice.PreparationCache, Source: deviceport.MediaSourceNetwork,
+	})
+	report.Handle(applicationdevice.PreparationEvent{
+		Stage: applicationdevice.PreparationEpisodeReady, Episode: catalog.Episode{FeedID: 1, GUID: "fallback"},
+		Action: applicationdevice.PreparationDownload,
+	})
+	report.Finish(nil)
+
+	for _, want := range []string{
+		"Cache hit: 1/3 — News: Cached episode",
+		"Downloaded: 2/3 — News: Fresh episode",
+		"Downloaded (cache miss): 3/3 — News: Fallback episode",
+	} {
+		if !strings.Contains(output.String(), want) {
+			t.Errorf("acquisition report does not include %q:\n%s", want, output.String())
+		}
+	}
+	if strings.Contains(output.String(), "1203/") {
+		t.Fatalf("acquisition progress used all selected episodes as its denominator:\n%s", output.String())
+	}
+	if !strings.Contains(output.String(), "Episode preparation complete: on-device 1199, repaired 1, cache 1, downloaded 2, skipped 0") {
+		t.Fatalf("final report did not include all selected episodes:\n%s", output.String())
+	}
+}
+
+func TestLateReclassificationExtendsAcquisitionDenominator(t *testing.T) {
+	var output bytes.Buffer
+	report := newSyncPreparationReport(logging.New(&output), 4, map[int64]string{1: "News"})
+	report.Handle(applicationdevice.PreparationEvent{
+		Stage:   applicationdevice.PreparationCompared,
+		Total:   4,
+		Summary: applicationdevice.PreparationSummary{OnDevice: 3, DownloadsNeeded: 1},
+	})
+	report.Handle(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationStarted, Total: 4})
+	report.Handle(applicationdevice.PreparationEvent{
+		Stage:   applicationdevice.PreparationAcquired,
+		Episode: catalog.Episode{FeedID: 1, Title: "Planned download"},
+		Action:  applicationdevice.PreparationDownload,
+		Source:  deviceport.MediaSourceNetwork,
+	})
+	report.Handle(applicationdevice.PreparationEvent{
+		Stage:   applicationdevice.PreparationReclassified,
+		Episode: catalog.Episode{FeedID: 1, Title: "Missing after comparison"},
+		Action:  applicationdevice.PreparationDownload,
+	})
+	report.Handle(applicationdevice.PreparationEvent{
+		Stage:   applicationdevice.PreparationAcquired,
+		Episode: catalog.Episode{FeedID: 1, Title: "Missing after comparison"},
+		Action:  applicationdevice.PreparationDownload,
+		Source:  deviceport.MediaSourceNetwork,
+	})
+
+	for _, want := range []string{
+		"Downloaded: 1/1 — News: Planned download",
+		"Downloaded: 2/2 — News: Missing after comparison",
+	} {
+		if !strings.Contains(output.String(), want) {
+			t.Fatalf("late acquisition did not extend the retrieval total:\n%s", output.String())
+		}
+	}
+}
+
+func TestEpisodeLabelUsesFeedAndTitleAndLimitsLength(t *testing.T) {
+	if got := episodeLabel(catalog.Episode{FeedID: 1, Title: "\nNew\tEpisode  "}, map[int64]string{1: " News "}); got != "News: New Episode" {
+		t.Fatalf("episode label with whitespace = %q, want single-line metadata", got)
+	}
+	label := episodeLabel(catalog.Episode{FeedID: 1, Title: strings.Repeat("界", 120)}, map[int64]string{1: "News"})
+	runes := []rune(label)
+	if len(runes) != maxEpisodeLabelRunes || !strings.HasPrefix(label, "News: ") || !strings.HasSuffix(label, "...") {
+		t.Fatalf("episode label = %q (%d runes), want feed/title label capped at %d runes", label, len(runes), maxEpisodeLabelRunes)
+	}
+	if got := episodeLabel(catalog.Episode{FeedID: 2, GUID: "episode-guid"}, nil); got != "episode-guid" {
+		t.Fatalf("episode label fallback = %q, want GUID", got)
+	}
+}
+
+func TestComparisonProgressStartsAtFirstEpisodeThenTwentyPercentMilestones(t *testing.T) {
 	const total = 1202
 	var output bytes.Buffer
-	report := newSyncPreparationReport(logging.New(&output), total, false)
+	report := newSyncPreparationReport(logging.New(&output), total, nil)
 	report.Handle(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationComparing, Total: total})
 	for completed := 1; completed <= total; completed++ {
 		report.Handle(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationComparing, Completed: completed, Total: total})
@@ -102,27 +222,24 @@ func TestPreparationProgressLogsTwentyPercentMilestones(t *testing.T) {
 	report.Finish(nil)
 
 	for _, want := range []string{
-		"Comparing selected episodes against existing device media: 0/1202 (0%)",
-		"Comparing selected episodes against existing device media: 241/1202 (20%)",
-		"Comparing selected episodes against existing device media: 481/1202 (40%)",
-		"Comparing selected episodes against existing device media: 722/1202 (60%)",
-		"Comparing selected episodes against existing device media: 962/1202 (80%)",
-		"Comparing selected episodes against existing device media: 1202/1202 (100%)",
-		"Episode preparation outcomes: 0/1202 (0%)",
-		"Episode preparation outcomes: 241/1202 (20%)",
-		"Episode preparation outcomes: 481/1202 (40%)",
-		"Episode preparation outcomes: 722/1202 (60%)",
-		"Episode preparation outcomes: 962/1202 (80%)",
-		"Episode preparation outcomes: 1202/1202 (100%)",
+		"Comparing episodes: 1/1202",
+		"Comparing episodes: 241/1202 (20%)",
+		"Comparing episodes: 481/1202 (40%)",
+		"Comparing episodes: 722/1202 (60%)",
+		"Comparing episodes: 962/1202 (80%)",
+		"Comparing episodes: 1202/1202 (100%)",
 	} {
 		if !strings.Contains(output.String(), want) {
 			t.Errorf("preparation progress does not include %q", want)
 		}
 	}
-	if got := strings.Count(output.String(), "Comparing selected episodes against existing device media:"); got != 6 {
+	if got := strings.Count(output.String(), "Comparing episodes:"); got != 6 {
 		t.Errorf("comparison progress messages = %d, want 6 milestones", got)
 	}
-	if got := strings.Count(output.String(), "Episode preparation outcomes:"); got != 6 {
-		t.Errorf("preparation outcome messages = %d, want 6 milestones", got)
+	if strings.Contains(output.String(), "0/1202") {
+		t.Errorf("comparison progress started at zero:\n%s", output.String())
+	}
+	if strings.Contains(output.String(), "Episode preparation outcomes:") {
+		t.Errorf("already-on-device episodes were included in acquisition progress:\n%s", output.String())
 	}
 }

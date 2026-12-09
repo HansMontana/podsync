@@ -2,6 +2,7 @@ package device
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -156,6 +157,7 @@ func TestRevalidatesPreviouslyReusableEpisodesAfterChunkedAcquisition(t *testing
 	checks, probes, downloads, lateProbes := 0, 0, 0, 0
 	files := &countedDeviceChecks{DeviceFiles: realDeviceFiles(), checks: &checks}
 	operations := orderedMediaOperations{
+		probeErr: errors.New("synthetic cache probe failure"),
 		onProbe: func() {
 			probes++
 			if downloads > 0 {
@@ -171,6 +173,7 @@ func TestRevalidatesPreviouslyReusableEpisodesAfterChunkedAcquisition(t *testing
 			}
 		},
 	}
+	var events []PreparationEvent
 	episodes := make([]catalog.Episode, 0, missingCount+1)
 	episodes = append(episodes, deviceEpisode)
 	for i := 0; i < missingCount; i++ {
@@ -179,7 +182,13 @@ func TestRevalidatesPreviouslyReusableEpisodesAfterChunkedAcquisition(t *testing
 
 	err := EpisodesWithResolverAndProgressAndWarningsWithOptions(
 		context.Background(), &http.Client{}, staging, root, episodes, nil, nil, nil, resolver,
-		EpisodeSyncOptions{MediaOps: operations, Files: files}, nil, nil, nil,
+		EpisodeSyncOptions{
+			MediaOps: operations,
+			Files:    files,
+			ReportPreparation: func(event PreparationEvent) {
+				events = append(events, event)
+			},
+		}, nil, nil, nil,
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -193,6 +202,12 @@ func TestRevalidatesPreviouslyReusableEpisodesAfterChunkedAcquisition(t *testing
 	if _, err := os.Stat(devicePath); err != nil {
 		t.Fatalf("removed reusable episode was not reacquired before finalization: %v", err)
 	}
+	for _, event := range events {
+		if event.Stage == PreparationReclassified && event.Episode.GUID == "device" && event.Action == PreparationDownload {
+			return
+		}
+	}
+	t.Fatal("late cache probe failure did not report the replacement download action")
 }
 
 func TestRevalidatesDeviceReuseWhenNoPreparationChunksExist(t *testing.T) {
@@ -261,6 +276,7 @@ func (files *countedDeviceChecks) SafeDevicePath(root, relative string, allowMis
 type orderedMediaOperations struct {
 	onProbe    func()
 	onDownload func()
+	probeErr   error
 }
 
 type classifiedMediaOperations struct {
@@ -327,7 +343,7 @@ func (operations orderedMediaOperations) ProbeCache(context.Context, catalog.Epi
 	if operations.onProbe != nil {
 		operations.onProbe()
 	}
-	return deviceport.CachedMediaCandidate{}, false, nil
+	return deviceport.CachedMediaCandidate{}, false, operations.probeErr
 }
 
 func (operations orderedMediaOperations) AcquireEpisode(ctx context.Context, client *http.Client, episode catalog.Episode, staging string, _ *deviceport.CachedMediaCandidate) (deviceport.DownloadedMedia, bool, error) {
