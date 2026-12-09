@@ -31,6 +31,7 @@ const (
 )
 
 var ErrBusy = errors.New("episode cache is busy")
+var ErrCandidateUnavailable = errors.New("episode cache candidate is unavailable")
 
 // Cache stores verified copies of original downloaded media on the host.
 type Cache struct {
@@ -57,98 +58,6 @@ type mediaEntry struct {
 
 func New(directory string, maxBytes int64) *Cache {
 	return &Cache{directory: directory, maxBytes: maxBytes}
-}
-
-// Load copies a verified original media file into staging. A normal cache miss
-// returns hit=false and no error. Video candidates retain their source type so
-// callers can repeat the normal extraction step.
-func (cache *Cache) Load(ctx context.Context, episode catalog.Episode, stagingDir string) (path string, videoCandidate, hit bool, err error) {
-	if cache == nil || cache.maxBytes <= 0 {
-		return "", false, false, nil
-	}
-	if err := cache.prepare(); err != nil {
-		return "", false, false, err
-	}
-	lock, err := cache.acquire()
-	if err != nil {
-		return "", false, false, err
-	}
-	defer release(lock)
-
-	mediaPath, metaPath := cache.entryPaths(episode)
-	mediaInfo, mediaErr := os.Lstat(mediaPath)
-	metaInfo, metaErr := os.Lstat(metaPath)
-	if errors.Is(mediaErr, os.ErrNotExist) && errors.Is(metaErr, os.ErrNotExist) {
-		return "", false, false, nil
-	}
-	if mediaErr != nil && !errors.Is(mediaErr, os.ErrNotExist) {
-		return "", false, false, fmt.Errorf("inspect cached media: %w", mediaErr)
-	}
-	if metaErr != nil && !errors.Is(metaErr, os.ErrNotExist) {
-		return "", false, false, fmt.Errorf("inspect cache metadata: %w", metaErr)
-	}
-	if mediaErr != nil || metaErr != nil || !mediaInfo.Mode().IsRegular() || !metaInfo.Mode().IsRegular() || metaInfo.Size() > maxMetaSize {
-		return "", false, false, cache.invalidate(episode, "incomplete or invalid cache entry")
-	}
-
-	contents, err := os.ReadFile(metaPath)
-	if err != nil {
-		return "", false, false, fmt.Errorf("read cache metadata: %w", err)
-	}
-	var info metadata
-	if err := json.Unmarshal(contents, &info); err != nil {
-		return "", false, false, cache.invalidate(episode, fmt.Sprintf("decode cache metadata: %v", err))
-	}
-	key := cache.key(episode)
-	if info.Version != cacheVersion || info.Key != key || info.Size <= 0 || info.Size > cache.maxBytes || len(info.SHA256) != sha256.Size*2 || mediaInfo.Size() != info.Size {
-		return "", false, false, cache.invalidate(episode, "cache metadata does not match media")
-	}
-	if _, err := hex.DecodeString(info.SHA256); err != nil {
-		return "", false, false, cache.invalidate(episode, "cache metadata has an invalid checksum")
-	}
-
-	if err := os.MkdirAll(stagingDir, 0o755); err != nil {
-		return "", false, false, fmt.Errorf("create staging directory for cache hit: %w", err)
-	}
-	staged, err := os.CreateTemp(stagingDir, "podsync-cache-hit-*")
-	if err != nil {
-		return "", false, false, fmt.Errorf("create staged cache copy: %w", err)
-	}
-	stagedPath := staged.Name()
-	removeStaged := true
-	defer func() {
-		if removeStaged {
-			_ = os.Remove(stagedPath)
-		}
-	}()
-
-	source, err := os.Open(mediaPath)
-	if err != nil {
-		_ = staged.Close()
-		return "", false, false, cache.invalidate(episode, fmt.Sprintf("open cached media: %v", err))
-	}
-	digest := sha256.New()
-	size, copyErr := copyContext(ctx, io.MultiWriter(staged, digest), source)
-	sourceCloseErr := source.Close()
-	syncErr := staged.Sync()
-	stagedCloseErr := staged.Close()
-	if copyErr != nil || sourceCloseErr != nil || syncErr != nil || stagedCloseErr != nil {
-		return "", false, false, errors.Join(
-			wrapError("copy cached media", copyErr),
-			wrapError("close cached media", sourceCloseErr),
-			wrapError("sync staged cache copy", syncErr),
-			wrapError("close staged cache copy", stagedCloseErr),
-		)
-	}
-	if size != info.Size || hex.EncodeToString(digest.Sum(nil)) != info.SHA256 {
-		return "", false, false, cache.invalidate(episode, "cached media checksum mismatch")
-	}
-	// Access time is represented by modification time so LRU works on filesystems
-	// that do not reliably expose access times.
-	now := time.Now()
-	_ = os.Chtimes(mediaPath, now, now)
-	removeStaged = false
-	return stagedPath, info.VideoCandidate, true, nil
 }
 
 // Store publishes a copy of the original media when it fits the configured

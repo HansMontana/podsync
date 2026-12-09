@@ -1,6 +1,59 @@
 package device
 
-import "github.com/HansMontana/podsync/internal/domain/catalog"
+import (
+	"github.com/HansMontana/podsync/internal/application/deviceport"
+	"github.com/HansMontana/podsync/internal/domain/catalog"
+)
+
+type PreparationAction string
+
+const (
+	PreparationOnDevice PreparationAction = "device"
+	PreparationRepair   PreparationAction = "repair"
+	PreparationCache    PreparationAction = "cache"
+	PreparationDownload PreparationAction = "download"
+	PreparationSkipped  PreparationAction = "skipped"
+	PreparationFailed   PreparationAction = "failed"
+)
+
+type PreparationStage uint8
+
+const (
+	PreparationComparing PreparationStage = iota + 1
+	PreparationCompared
+	PreparationReclassified
+	PreparationStarted
+	PreparationAcquired
+	PreparationEpisodeReady
+	PreparationEpisodeSkipped
+	PreparationEpisodeFailed
+)
+
+type PreparationSummary struct {
+	OnDevice        int
+	RepairExisting  int
+	CacheCandidates int
+	DownloadsNeeded int
+}
+
+type PreparationEvent struct {
+	Stage     PreparationStage
+	Completed int
+	Total     int
+	Episode   catalog.Episode
+	Action    PreparationAction
+	Source    deviceport.MediaSource
+	Summary   PreparationSummary
+	Err       error
+}
+
+type PreparationReporter func(PreparationEvent)
+
+func reportPreparation(report PreparationReporter, event PreparationEvent) {
+	if report != nil {
+		report(event)
+	}
+}
 
 type preparationProgress struct {
 	total     int
@@ -19,15 +72,15 @@ func newPreparationProgress(total int, resolver PathResolver, report ProgressFun
 	}
 }
 
-func (p *preparationProgress) Report(_ int, _ int, current catalog.Episode, reused bool) {
-	if p.report == nil {
-		return
-	}
+func (p *preparationProgress) Report(_ int, _ int, current catalog.Episode, reused bool) int {
 	key := p.resolver.RelativePathFor(current)
 	if _, exists := p.seen[key]; exists {
-		return
+		return p.completed
 	}
 	p.seen[key] = struct{}{}
 	p.completed++
-	p.report(p.completed, p.total, current, reused)
+	if p.report != nil {
+		p.report(p.completed, p.total, current, reused)
+	}
+	return p.completed
 }

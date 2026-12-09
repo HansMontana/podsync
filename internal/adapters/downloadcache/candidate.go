@@ -1,0 +1,208 @@
+package downloadcache
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"time"
+
+	"github.com/HansMontana/podsync/internal/application/deviceport"
+	"github.com/HansMontana/podsync/internal/domain/catalog"
+)
+
+// Probe checks whether a structurally valid cache entry is available without
+// copying or hashing its media. The returned candidate is provisional until
+// LoadCandidate verifies the media checksum during retrieval.
+func (cache *Cache) Probe(ctx context.Context, episode catalog.Episode) (deviceport.CachedMediaCandidate, bool, error) {
+	if cache == nil || cache.maxBytes <= 0 {
+		return deviceport.CachedMediaCandidate{}, false, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return deviceport.CachedMediaCandidate{}, false, err
+	}
+	if err := cache.prepare(); err != nil {
+		return deviceport.CachedMediaCandidate{}, false, err
+	}
+	lock, err := cache.acquire()
+	if err != nil {
+		return deviceport.CachedMediaCandidate{}, false, err
+	}
+	defer release(lock)
+
+	info, contents, hit, err := cache.readCandidate(episode)
+	if err != nil || !hit {
+		return deviceport.CachedMediaCandidate{}, hit, err
+	}
+	return deviceport.CachedMediaCandidate{Size: info.Size, Token: string(contents), VideoCandidate: info.VideoCandidate}, true, nil
+}
+
+// Load retrieves a verified original media file into staging. A normal cache
+// miss returns hit=false and no error.
+func (cache *Cache) Load(ctx context.Context, episode catalog.Episode, stagingDir string) (path string, videoCandidate, hit bool, err error) {
+	candidate, hit, err := cache.Probe(ctx, episode)
+	if err != nil || !hit {
+		return "", false, false, err
+	}
+	path, videoCandidate, err = cache.LoadCandidate(ctx, episode, candidate, stagingDir)
+	if err != nil {
+		return "", false, false, err
+	}
+	return path, videoCandidate, true, nil
+}
+
+// LoadCandidate retrieves a previously probed entry, revalidating its current
+// file state and verifying its checksum while copying into staging.
+func (cache *Cache) LoadCandidate(ctx context.Context, episode catalog.Episode, candidate deviceport.CachedMediaCandidate, stagingDir string) (path string, videoCandidate bool, err error) {
+	if cache == nil || cache.maxBytes <= 0 {
+		return "", false, ErrCandidateUnavailable
+	}
+	if err := ctx.Err(); err != nil {
+		return "", false, err
+	}
+	if err := cache.prepare(); err != nil {
+		return "", false, err
+	}
+	lock, err := cache.acquire()
+	if err != nil {
+		return "", false, err
+	}
+	defer release(lock)
+
+	info, err := cache.candidateMetadata(episode, candidate)
+	if err != nil {
+		return "", false, err
+	}
+	mediaPath, metaPath := cache.entryPaths(episode)
+	mediaInfo, mediaErr := os.Lstat(mediaPath)
+	metaInfo, metaErr := os.Lstat(metaPath)
+	if errors.Is(metaErr, os.ErrNotExist) {
+		return "", false, fmt.Errorf("%w: %q", ErrCandidateUnavailable, episode.Title)
+	}
+	if metaErr != nil {
+		return "", false, fmt.Errorf("inspect cache metadata: %w", metaErr)
+	}
+	if !metaInfo.Mode().IsRegular() || metaInfo.Size() > maxMetaSize {
+		return "", false, cache.invalidate(episode, "cache candidate metadata changed after comparison")
+	}
+	currentMetadata, err := os.ReadFile(metaPath)
+	if err != nil {
+		return "", false, fmt.Errorf("revalidate cache candidate metadata: %w", err)
+	}
+	if !bytes.Equal(currentMetadata, []byte(candidate.Token)) {
+		return "", false, fmt.Errorf("%w: entry metadata changed after comparison", ErrCandidateUnavailable)
+	}
+	if errors.Is(mediaErr, os.ErrNotExist) {
+		return "", false, cache.invalidate(episode, "cache candidate media disappeared after comparison")
+	}
+	if mediaErr != nil {
+		return "", false, fmt.Errorf("inspect cached media: %w", mediaErr)
+	}
+	if !mediaInfo.Mode().IsRegular() || mediaInfo.Size() != info.Size {
+		return "", false, cache.invalidate(episode, "cache candidate media changed after comparison")
+	}
+	if err := os.MkdirAll(stagingDir, 0o755); err != nil {
+		return "", false, fmt.Errorf("create staging directory for cache hit: %w", err)
+	}
+	staged, err := os.CreateTemp(stagingDir, "podsync-cache-hit-*")
+	if err != nil {
+		return "", false, fmt.Errorf("create staged cache copy: %w", err)
+	}
+	stagedPath := staged.Name()
+	removeStaged := true
+	defer func() {
+		if removeStaged {
+			_ = os.Remove(stagedPath)
+		}
+	}()
+
+	source, err := os.Open(mediaPath)
+	if err != nil {
+		_ = staged.Close()
+		return "", false, cache.invalidate(episode, fmt.Sprintf("open cached media: %v", err))
+	}
+	digest := sha256.New()
+	size, copyErr := copyContext(ctx, io.MultiWriter(staged, digest), source)
+	sourceCloseErr := source.Close()
+	syncErr := staged.Sync()
+	stagedCloseErr := staged.Close()
+	if copyErr != nil || sourceCloseErr != nil || syncErr != nil || stagedCloseErr != nil {
+		return "", false, errors.Join(
+			wrapError("copy cached media", copyErr),
+			wrapError("close cached media", sourceCloseErr),
+			wrapError("sync staged cache copy", syncErr),
+			wrapError("close staged cache copy", stagedCloseErr),
+		)
+	}
+	if size != info.Size || hex.EncodeToString(digest.Sum(nil)) != info.SHA256 {
+		return "", false, cache.invalidate(episode, "cached media checksum mismatch")
+	}
+	// Access time is represented by modification time so LRU works on filesystems
+	// that do not reliably expose access times.
+	now := time.Now()
+	_ = os.Chtimes(mediaPath, now, now)
+	removeStaged = false
+	return stagedPath, info.VideoCandidate, nil
+}
+
+func (cache *Cache) readCandidate(episode catalog.Episode) (metadata, []byte, bool, error) {
+	mediaPath, metaPath := cache.entryPaths(episode)
+	mediaInfo, mediaErr := os.Lstat(mediaPath)
+	metaInfo, metaErr := os.Lstat(metaPath)
+	if errors.Is(mediaErr, os.ErrNotExist) && errors.Is(metaErr, os.ErrNotExist) {
+		return metadata{}, nil, false, nil
+	}
+	if mediaErr != nil && !errors.Is(mediaErr, os.ErrNotExist) {
+		return metadata{}, nil, false, fmt.Errorf("inspect cached media: %w", mediaErr)
+	}
+	if metaErr != nil && !errors.Is(metaErr, os.ErrNotExist) {
+		return metadata{}, nil, false, fmt.Errorf("inspect cache metadata: %w", metaErr)
+	}
+	if mediaErr != nil || metaErr != nil || !mediaInfo.Mode().IsRegular() || !metaInfo.Mode().IsRegular() || metaInfo.Size() > maxMetaSize {
+		return metadata{}, nil, false, cache.invalidate(episode, "incomplete or invalid cache entry")
+	}
+	contents, err := os.ReadFile(metaPath)
+	if err != nil {
+		return metadata{}, nil, false, fmt.Errorf("read cache metadata: %w", err)
+	}
+	var info metadata
+	if err := json.Unmarshal(contents, &info); err != nil {
+		return metadata{}, nil, false, cache.invalidate(episode, fmt.Sprintf("decode cache metadata: %v", err))
+	}
+	if err := cache.validateMetadata(episode, info, mediaInfo.Size()); err != nil {
+		return metadata{}, nil, false, err
+	}
+	return info, contents, true, nil
+}
+
+func (cache *Cache) candidateMetadata(episode catalog.Episode, candidate deviceport.CachedMediaCandidate) (metadata, error) {
+	var info metadata
+	if candidate.Size <= 0 || candidate.Size > cache.maxBytes || len(candidate.Token) == 0 || len(candidate.Token) > maxMetaSize {
+		return metadata{}, fmt.Errorf("%w: invalid candidate metadata", ErrCandidateUnavailable)
+	}
+	if err := json.Unmarshal([]byte(candidate.Token), &info); err != nil {
+		return metadata{}, fmt.Errorf("%w: decode candidate metadata: %v", ErrCandidateUnavailable, err)
+	}
+	if err := cache.validateMetadata(episode, info, candidate.Size); err != nil {
+		return metadata{}, err
+	}
+	if info.VideoCandidate != candidate.VideoCandidate {
+		return metadata{}, fmt.Errorf("%w: candidate video classification changed", ErrCandidateUnavailable)
+	}
+	return info, nil
+}
+
+func (cache *Cache) validateMetadata(episode catalog.Episode, info metadata, mediaSize int64) error {
+	if info.Version != cacheVersion || info.Key != cache.key(episode) || info.Size <= 0 || info.Size > cache.maxBytes || len(info.SHA256) != sha256.Size*2 || mediaSize != info.Size {
+		return cache.invalidate(episode, "cache metadata does not match media")
+	}
+	if _, err := hex.DecodeString(info.SHA256); err != nil {
+		return cache.invalidate(episode, "cache metadata has an invalid checksum")
+	}
+	return nil
+}

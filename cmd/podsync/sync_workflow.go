@@ -236,6 +236,7 @@ func syncDeviceContext(ctx context.Context, options syncOptions) error {
 	sort.Slice(episodes, func(i, j int) bool {
 		return resolver.RelativePathFor(episodes[i]) < resolver.RelativePathFor(episodes[j])
 	})
+	logger.Info(fmt.Sprintf("Selected episodes: %d", len(episodes)))
 	newManaged := make([]string, 0, len(episodes)+len(playlistFiles)+len(trash.preserve))
 	for _, currentEpisode := range episodes {
 		newManaged = append(newManaged, resolver.RelativePathFor(currentEpisode))
@@ -269,8 +270,10 @@ func syncDeviceContext(ctx context.Context, options syncOptions) error {
 		}
 		return nil
 	}
+	preparationReport := newSyncPreparationReport(logger, len(episodes), options.cacheMaxBytes > 0)
 	episodeOptions := applicationdevice.EpisodeSyncOptions{
 		VerifyMedia:         options.verifyMedia,
+		ReportPreparation:   preparationReport.Handle,
 		MediaOps:            mediaops.NewWithHostCache(maxDownloadSize, options.extractVideoAudio, options.cacheDirectory, options.cacheMaxBytes, logger.Warn),
 		Files:               files,
 		EpisodePaths:        resolver.Paths,
@@ -301,11 +304,7 @@ func syncDeviceContext(ctx context.Context, options syncOptions) error {
 	if cfg.Integrations.Rockbox.TagCacheUpdateMarker {
 		episodeOptions.BeforeMediaMutation = layout.SavePendingTagCacheUpdate
 	}
-	result, err := applicationdevice.EpisodesWithResolverAndProgressAndWarningsWithOptionsResult(ctx, mediaDownloadHTTPClient(httpClientFromContext(ctx)), stagingDir, layout.Root, episodes, playlistFiles, managed, feedNames, resolver, episodeOptions, func(completed, total int, current catalog.Episode, reused bool) {
-		if logProgress(completed, total) {
-			logger.Info(fmt.Sprintf("Prepared episodes: %d/%d", completed, total))
-		}
-	}, func(progress applicationdevice.FileProgress) {
+	result, err := applicationdevice.EpisodesWithResolverAndProgressAndWarningsWithOptionsResult(ctx, mediaDownloadHTTPClient(httpClientFromContext(ctx)), stagingDir, layout.Root, episodes, playlistFiles, managed, feedNames, resolver, episodeOptions, nil, func(progress applicationdevice.FileProgress) {
 		switch progress.Phase {
 		case "copy":
 			if logProgress(progress.Completed, progress.Total) {
@@ -323,6 +322,7 @@ func syncDeviceContext(ctx context.Context, options syncOptions) error {
 	}, func(message string) {
 		logger.Warn(message)
 	})
+	preparationReport.Finish(err)
 	if err != nil {
 		return err
 	}

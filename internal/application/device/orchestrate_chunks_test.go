@@ -12,21 +12,41 @@ import (
 
 	"github.com/HansMontana/podsync/internal/adapters/devicefs"
 	"github.com/HansMontana/podsync/internal/adapters/media"
+	"github.com/HansMontana/podsync/internal/application/deviceport"
 	"github.com/HansMontana/podsync/internal/domain/catalog"
 )
 
-func TestMissingEpisodeChunksUsesEpisodeFallbackLimit(t *testing.T) {
-	episodes := make([]catalog.Episode, chunkEpisodeLimit+1)
+func TestEpisodePreparationChunksUsesEpisodeFallbackLimit(t *testing.T) {
+	episodes := make([]*episodePreparation, chunkEpisodeLimit+1)
 	for i := range episodes {
-		episodes[i] = catalog.Episode{FeedID: 1, GUID: fmt.Sprintf("episode-%d", i), Enclosure: catalog.Enclosure{URL: "https://example.com/episode.mp3"}}
+		episodes[i] = &episodePreparation{
+			episode: catalog.Episode{FeedID: 1, GUID: fmt.Sprintf("episode-%d", i), Enclosure: catalog.Enclosure{URL: "https://example.com/episode.mp3"}},
+			action:  PreparationDownload,
+		}
 	}
 
-	chunks, err := missingEpisodeChunks(t.TempDir(), episodes, media.Resolver{1: "podcast"}, map[string]string{}, realDeviceFiles())
-	if err != nil {
-		t.Fatal(err)
-	}
+	chunks := episodePreparationChunks(episodes)
 	if len(chunks) != 2 || len(chunks[0]) != chunkEpisodeLimit || len(chunks[1]) != 1 {
 		t.Fatalf("got chunk sizes %v", []int{len(chunks[0]), len(chunks[1])})
+	}
+}
+
+func TestEpisodePreparationChunksUsesExistingAndCachedMediaSizes(t *testing.T) {
+	episodes := []*episodePreparation{
+		{
+			episode:      catalog.Episode{FeedID: 1, GUID: "repair", Enclosure: catalog.Enclosure{Length: 1}},
+			action:       PreparationRepair,
+			existingSize: chunkTargetBytes,
+		},
+		{
+			episode:        catalog.Episode{FeedID: 1, GUID: "cached", Enclosure: catalog.Enclosure{Length: 1}},
+			action:         PreparationCache,
+			cacheCandidate: &deviceport.CachedMediaCandidate{Size: 2},
+		},
+	}
+	chunks := episodePreparationChunks(episodes)
+	if len(chunks) != 2 || len(chunks[0]) != 1 || len(chunks[1]) != 1 {
+		t.Fatalf("chunk sizes = %v, want one planned media item per chunk", []int{len(chunks[0]), len(chunks[1])})
 	}
 }
 

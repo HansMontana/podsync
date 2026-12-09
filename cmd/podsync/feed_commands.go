@@ -278,6 +278,7 @@ func reconcileDeviceWithLockContext(ctx context.Context, deviceRoot, configPath 
 	if err != nil {
 		return applicationcatalog.RefreshReport{}, err
 	}
+	logger.Info(fmt.Sprintf("Refreshing %d source feeds", len(requests)))
 	report, err := applicationcatalog.RefreshFeeds(ctx, repository, rss.NewReader(httpClientFromContext(ctx)), requests)
 	if err != nil {
 		return applicationcatalog.RefreshReport{}, fmt.Errorf("refresh feeds: %w", err)

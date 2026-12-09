@@ -286,6 +286,35 @@ func TestVideoThatCannotBeExtractedIsNotCached(t *testing.T) {
 	}
 }
 
+func TestCachedVideoDoesNotBypassExtractionOptIn(t *testing.T) {
+	var requests atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		w.Header().Set("Content-Type", "video/mp4")
+		_, _ = w.Write([]byte("video"))
+	}))
+	defer server.Close()
+
+	episode := catalog.Episode{Title: "Video", Enclosure: catalog.Enclosure{URL: server.URL, Type: "audio/mpeg", Length: 5}}
+	cacheDirectory := t.TempDir()
+	operations := NewWithHostCache(1024, false, cacheDirectory, 1024, nil)
+	original := filepath.Join(t.TempDir(), "video.mp4")
+	if err := os.WriteFile(original, []byte("video"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if stored, err := operations.cache.Store(context.Background(), episode, original, true); err != nil || !stored {
+		t.Fatalf("Store(video candidate) = %v, %v; want stored", stored, err)
+	}
+
+	result, unsupported, err := operations.DownloadEpisode(context.Background(), server.Client(), episode, t.TempDir())
+	if result.Path != "" || !unsupported || !errors.Is(err, download.ErrUnsupportedMedia) {
+		t.Fatalf("video without extraction = %+v, unsupported=%v, error=%v", result, unsupported, err)
+	}
+	if requests.Load() != 1 {
+		t.Fatalf("network requests = %d, want one fresh request when extraction is disabled", requests.Load())
+	}
+}
+
 func TestDownloadEpisodeTreatsMissingFFmpegAsSkippableWhenExtractionEnabled(t *testing.T) {
 	toolDirectory := t.TempDir()
 	writeFakeTool(t, filepath.Join(toolDirectory, "ffprobe"), "printf 'aac\\n'\n")

@@ -366,6 +366,14 @@ type fixedM4AMediaOperations struct {
 	downloads int
 }
 
+func (*fixedM4AMediaOperations) ProbeCache(context.Context, catalog.Episode) (deviceport.CachedMediaCandidate, bool, error) {
+	return deviceport.CachedMediaCandidate{}, false, nil
+}
+
+func (operations *fixedM4AMediaOperations) AcquireEpisode(ctx context.Context, client *http.Client, episode catalog.Episode, staging string, _ *deviceport.CachedMediaCandidate) (deviceport.DownloadedMedia, bool, error) {
+	return operations.DownloadEpisode(ctx, client, episode, staging)
+}
+
 func (operations *fixedM4AMediaOperations) DownloadEpisode(_ context.Context, _ *http.Client, _ catalog.Episode, staging string) (deviceport.DownloadedMedia, bool, error) {
 	operations.downloads++
 	if err := os.MkdirAll(staging, 0o755); err != nil {

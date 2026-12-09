@@ -50,19 +50,48 @@ func NewWithHostCache(maxDownloadSize int64, extractVideoAudio bool, cacheDirect
 	return operations
 }
 
+func (operations Operations) ProbeCache(ctx context.Context, episode catalog.Episode) (deviceport.CachedMediaCandidate, bool, error) {
+	if operations.cache == nil {
+		return deviceport.CachedMediaCandidate{}, false, nil
+	}
+	candidate, found, err := operations.cache.Probe(ctx, episode)
+	if err != nil {
+		if ctx.Err() != nil {
+			return deviceport.CachedMediaCandidate{}, false, ctx.Err()
+		}
+		operations.warnCache(fmt.Sprintf("episode cache unavailable for %q: %v; downloading fresh", episode.Title, err))
+		return deviceport.CachedMediaCandidate{}, false, nil
+	}
+	if found && candidate.VideoCandidate && !operations.extractVideoAudio {
+		return deviceport.CachedMediaCandidate{}, false, nil
+	}
+	return candidate, found, nil
+}
+
+// DownloadEpisode is the standalone path used by callers that do not perform
+// an episode-wide cache comparison first.
 func (operations Operations) DownloadEpisode(ctx context.Context, client *http.Client, episode catalog.Episode, stagingDir string) (deviceport.DownloadedMedia, bool, error) {
-	if operations.cache != nil {
-		path, videoCandidate, hit, err := operations.cache.Load(ctx, episode, stagingDir)
-		if err != nil {
-			if ctx.Err() != nil {
-				return deviceport.DownloadedMedia{}, false, ctx.Err()
-			}
-			operations.warnCache(fmt.Sprintf("episode cache unavailable for %q: %v; downloading fresh", episode.Title, err))
-		} else if hit {
+	candidate, found, err := operations.ProbeCache(ctx, episode)
+	if err != nil {
+		return deviceport.DownloadedMedia{}, false, err
+	}
+	if !found {
+		return operations.AcquireEpisode(ctx, client, episode, stagingDir, nil)
+	}
+	return operations.AcquireEpisode(ctx, client, episode, stagingDir, &candidate)
+}
+
+func (operations Operations) AcquireEpisode(ctx context.Context, client *http.Client, episode catalog.Episode, stagingDir string, candidate *deviceport.CachedMediaCandidate) (deviceport.DownloadedMedia, bool, error) {
+	if candidate != nil && operations.cache != nil {
+		path, videoCandidate, err := operations.cache.LoadCandidate(ctx, episode, *candidate, stagingDir)
+		if err == nil {
 			return operations.finishDownload(ctx, episode, path, videoCandidate, stagingDir, true)
 		}
+		if ctx.Err() != nil {
+			return deviceport.DownloadedMedia{}, false, ctx.Err()
+		}
+		operations.warnCache(fmt.Sprintf("episode cache candidate unavailable for %q: %v; downloading fresh", episode.Title, err))
 	}
-
 	maxDownloadSize := operations.maxDownloadSize
 	if maxDownloadSize <= 0 {
 		maxDownloadSize = download.DefaultMaxEpisodeDownloadSize
@@ -75,20 +104,28 @@ func (operations Operations) DownloadEpisode(ctx context.Context, client *http.C
 }
 
 func (operations Operations) finishDownload(ctx context.Context, episode catalog.Episode, path string, videoCandidate bool, stagingDir string, cacheHit bool) (deviceport.DownloadedMedia, bool, error) {
+	source := deviceport.MediaSourceNetwork
+	if cacheHit {
+		source = deviceport.MediaSourceCache
+	}
 	if !videoCandidate {
 		if !cacheHit {
 			if err := operations.storeOriginal(ctx, episode, path, false); err != nil {
-				return deviceport.DownloadedMedia{}, false, err
+				return deviceport.DownloadedMedia{Source: source}, false, err
 			}
 		}
-		return deviceport.DownloadedMedia{Path: path}, false, nil
+		return deviceport.DownloadedMedia{Path: path, Source: source}, false, nil
+	}
+	if !operations.extractVideoAudio {
+		_ = os.Remove(path)
+		return deviceport.DownloadedMedia{Source: source}, true, &download.UnsupportedMediaError{Detected: "video response; audio extraction is disabled"}
 	}
 
 	extractedPath, extension, extractErr := extractVideoAudio(ctx, path, stagingDir)
 	if extractErr == nil && !cacheHit {
 		if err := operations.storeOriginal(ctx, episode, path, true); err != nil {
 			_ = os.Remove(path)
-			return deviceport.DownloadedMedia{}, false, err
+			return deviceport.DownloadedMedia{Source: source}, false, err
 		}
 	}
 	if removeErr := os.Remove(path); removeErr != nil && extractErr == nil {
@@ -96,14 +133,14 @@ func (operations Operations) finishDownload(ctx context.Context, episode catalog
 	}
 	if extractErr != nil {
 		if err := ctx.Err(); err != nil {
-			return deviceport.DownloadedMedia{}, false, err
+			return deviceport.DownloadedMedia{Source: source}, false, err
 		}
 		if errors.Is(extractErr, context.Canceled) || errors.Is(extractErr, context.DeadlineExceeded) {
-			return deviceport.DownloadedMedia{}, false, extractErr
+			return deviceport.DownloadedMedia{Source: source}, false, extractErr
 		}
-		return deviceport.DownloadedMedia{}, true, fmt.Errorf("%w: extract audio from video: %v", download.ErrUnsupportedMedia, extractErr)
+		return deviceport.DownloadedMedia{Source: source}, true, fmt.Errorf("%w: extract audio from video: %v", download.ErrUnsupportedMedia, extractErr)
 	}
-	return deviceport.DownloadedMedia{Path: extractedPath, Extension: extension}, false, nil
+	return deviceport.DownloadedMedia{Path: extractedPath, Extension: extension, Source: source}, false, nil
 }
 
 func (operations Operations) storeOriginal(ctx context.Context, episode catalog.Episode, path string, videoCandidate bool) error {

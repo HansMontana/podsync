@@ -2,11 +2,27 @@ package deviceport
 
 import "context"
 
+// CachedMediaCandidate is a disposable snapshot from a host-cache probe. Token
+// is opaque to the application; retrieval still verifies the media checksum.
+type CachedMediaCandidate struct {
+	Size           int64
+	Token          string
+	VideoCandidate bool
+}
+
+type MediaSource string
+
+const (
+	MediaSourceCache   MediaSource = "cache"
+	MediaSourceNetwork MediaSource = "network"
+)
+
 // DownloadedMedia describes staged audio and its actual output extension.
 // Extension is empty when the media can use the source-derived device path.
 type DownloadedMedia struct {
 	Path      string
 	Extension string
+	Source    MediaSource
 }
 
 type FileCopy struct {

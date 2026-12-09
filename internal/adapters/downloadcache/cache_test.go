@@ -44,6 +44,57 @@ func TestCacheStoresOriginalMediaAndReturnsVerifiedCopy(t *testing.T) {
 	}
 }
 
+func TestProbeReturnsOnlyACandidateAndRetrievalStillVerifiesChecksum(t *testing.T) {
+	cache := New(t.TempDir(), 1024)
+	episode := testEpisode("https://example.com/candidate", "audio/ogg", 5)
+	storeTestMedia(t, cache, episode, "audio")
+
+	candidate, found, err := cache.Probe(context.Background(), episode)
+	if err != nil || !found || candidate.Size != 5 || candidate.Token == "" {
+		t.Fatalf("Probe() = %+v, found=%v, error=%v; want candidate", candidate, found, err)
+	}
+	mediaPath, _ := cache.entryPaths(episode)
+	if err := os.WriteFile(mediaPath, []byte("other"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	staging := t.TempDir()
+	if path, _, err := cache.LoadCandidate(context.Background(), episode, candidate, staging); err == nil || path != "" {
+		t.Fatalf("LoadCandidate() = %q, error=%v; want checksum failure", path, err)
+	}
+	entries, err := os.ReadDir(staging)
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("staging entries after corrupt candidate retrieval = %v, error=%v", entries, err)
+	}
+}
+
+func TestStaleCandidateDoesNotInvalidateReplacedEntry(t *testing.T) {
+	cache := New(t.TempDir(), 1024)
+	episode := testEpisode("https://example.com/replaced", "audio/ogg", 5)
+	storeTestMedia(t, cache, episode, "first")
+	stale, found, err := cache.Probe(context.Background(), episode)
+	if err != nil || !found {
+		t.Fatalf("initial Probe() = %+v, found=%v, error=%v", stale, found, err)
+	}
+	storeTestMedia(t, cache, episode, "other")
+	current, found, err := cache.Probe(context.Background(), episode)
+	if err != nil || !found {
+		t.Fatalf("replacement Probe() = %+v, found=%v, error=%v", current, found, err)
+	}
+
+	if _, _, err := cache.LoadCandidate(context.Background(), episode, stale, t.TempDir()); err == nil {
+		t.Fatal("LoadCandidate() accepted a stale candidate after entry replacement")
+	}
+	path, _, err := cache.LoadCandidate(context.Background(), episode, current, t.TempDir())
+	if err != nil {
+		t.Fatalf("replacement candidate was invalidated by stale retrieval: %v", err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || string(data) != "other" {
+		t.Fatalf("replacement media = %q, error=%v; want current entry", data, err)
+	}
+}
+
 func TestCacheKeyIncludesSourceDescriptor(t *testing.T) {
 	cache := New(t.TempDir(), 1024)
 	episode := testEpisode("https://example.com/episode.mp3", "audio/mpeg", 5)

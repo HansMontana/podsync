@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/HansMontana/podsync/internal/adapters/download"
+	"github.com/HansMontana/podsync/internal/application/deviceport"
 	"github.com/HansMontana/podsync/internal/domain/catalog"
 )
 
@@ -76,12 +77,18 @@ func TestDownloadEpisodeReusesVerifiedOriginalFromHostCache(t *testing.T) {
 	if err != nil || unsupported {
 		t.Fatalf("first DownloadEpisode() = %+v, unsupported=%v, error=%v", first, unsupported, err)
 	}
+	if first.Source != deviceport.MediaSourceNetwork {
+		t.Fatalf("first media source = %q, want network", first.Source)
+	}
 	if err := os.WriteFile(first.Path, []byte("normalized audio"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	second, unsupported, err := operations.DownloadEpisode(context.Background(), server.Client(), episode, t.TempDir())
 	if err != nil || unsupported {
 		t.Fatalf("cached DownloadEpisode() = %+v, unsupported=%v, error=%v", second, unsupported, err)
+	}
+	if second.Source != deviceport.MediaSourceCache {
+		t.Fatalf("cached media source = %q, want cache", second.Source)
 	}
 	if data, err := os.ReadFile(second.Path); err != nil || string(data) != "original audio" {
 		t.Fatalf("cached source = %q, error=%v; want unmodified original", data, err)
@@ -91,6 +98,57 @@ func TestDownloadEpisodeReusesVerifiedOriginalFromHostCache(t *testing.T) {
 	}
 	if len(warnings) != 0 {
 		t.Fatalf("cache warnings = %v, want none", warnings)
+	}
+}
+
+func TestPlannedCacheCandidateFallsBackToNetworkWhenEntryDisappears(t *testing.T) {
+	var requests atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		w.Header().Set("Content-Type", "audio/ogg")
+		_, _ = w.Write([]byte("fresh"))
+	}))
+	defer server.Close()
+
+	episode := catalog.Episode{Title: "Episode", Enclosure: catalog.Enclosure{URL: server.URL, Type: "audio/ogg", Length: 5}}
+	cacheDirectory := t.TempDir()
+	var warnings []string
+	operations := NewWithHostCache(1024, false, cacheDirectory, 1024, func(message string) {
+		warnings = append(warnings, message)
+	})
+	first, unsupported, err := operations.DownloadEpisode(context.Background(), server.Client(), episode, t.TempDir())
+	if err != nil || unsupported || first.Source != deviceport.MediaSourceNetwork {
+		t.Fatalf("initial download = %+v, unsupported=%v, error=%v", first, unsupported, err)
+	}
+	candidate, found, err := operations.ProbeCache(context.Background(), episode)
+	if err != nil || !found {
+		t.Fatalf("ProbeCache() = %+v, found=%v, error=%v; want candidate", candidate, found, err)
+	}
+	entries, err := os.ReadDir(cacheDirectory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if filepath.Ext(entry.Name()) == ".media" || filepath.Ext(entry.Name()) == ".json" {
+			if err := os.Remove(filepath.Join(cacheDirectory, entry.Name())); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
+	staging := t.TempDir()
+	result, unsupported, err := operations.AcquireEpisode(context.Background(), server.Client(), episode, staging, &candidate)
+	if err != nil || unsupported || result.Source != deviceport.MediaSourceNetwork {
+		t.Fatalf("candidate fallback = %+v, unsupported=%v, error=%v", result, unsupported, err)
+	}
+	if requests.Load() != 2 {
+		t.Fatalf("network requests = %d, want initial and fallback downloads", requests.Load())
+	}
+	if len(warnings) != 1 || !strings.Contains(warnings[0], "downloading fresh") {
+		t.Fatalf("cache warnings = %v, want one stale-candidate fallback warning", warnings)
+	}
+	if entries, err := os.ReadDir(staging); err != nil || len(entries) != 1 {
+		t.Fatalf("staging after fallback = %v, error=%v; want only fresh media", entries, err)
 	}
 }
 

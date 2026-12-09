@@ -1,15 +1,123 @@
 package device
 
 import (
+	"context"
 	"fmt"
+	"path/filepath"
+	"sort"
 
+	"github.com/HansMontana/podsync/internal/application/deviceport"
 	"github.com/HansMontana/podsync/internal/domain/catalog"
 )
 
-func missingEpisodeChunks(deviceRoot string, episodes []catalog.Episode, resolver PathResolver, signatures map[string]string, files DeviceFiles) ([][]catalog.Episode, error) {
-	var chunks [][]catalog.Episode
-	var chunk []catalog.Episode
+type episodePreparation struct {
+	episode           catalog.Episode
+	relative          string
+	action            PreparationAction
+	cacheCandidate    *deviceport.CachedMediaCandidate
+	existingSize      int64
+	existingReadError error
+	fallbackExisting  bool
+	state             episodePreparationState
+	actualRelative    string
+}
+
+type episodePreparationState uint8
+
+const (
+	episodePending episodePreparationState = iota
+	episodeReady
+	episodeSkipped
+)
+
+type episodePreparationPlan struct {
+	episodes []*episodePreparation
+	chunks   [][]*episodePreparation
+	summary  PreparationSummary
+}
+
+func planEpisodePreparation(ctx context.Context, deviceRoot string, episodes []catalog.Episode, resolver PathResolver, signatures map[string]string, options EpisodeSyncOptions, warning WarningFunc) (*episodePreparationPlan, error) {
+	plan := &episodePreparationPlan{episodes: make([]*episodePreparation, 0, len(episodes))}
+	for index, current := range episodes {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		relative := resolvedEpisodePath(current, resolver, options.EpisodePaths)
+		exists, size, err := inspectReusableFile(deviceRoot, relative, resolver.SourcePathFor(current), current, signatures, options.Files)
+		if err != nil {
+			return nil, fmt.Errorf("compare existing episode %q: %w", current.Title, err)
+		}
+		item := &episodePreparation{episode: current, relative: relative, existingSize: size}
+		switch {
+		case !exists:
+			item.action = PreparationDownload
+		case options.VerifyMedia && isMP3(current, relative):
+			var needsNormalization bool
+			err := retryExistingRead(ctx, func() error {
+				var checkErr error
+				needsNormalization, checkErr = options.MediaOps.NeedsNormalization(filepath.Join(deviceRoot, filepath.FromSlash(relative)), current)
+				return checkErr
+			})
+			if err != nil {
+				if ctx.Err() != nil {
+					return nil, ctx.Err()
+				}
+				item.action = PreparationDownload
+				item.existingReadError = err
+				item.fallbackExisting = true
+			} else if needsNormalization {
+				item.action = PreparationRepair
+			} else {
+				item.action = PreparationOnDevice
+			}
+		default:
+			item.action = PreparationOnDevice
+		}
+		if item.action == PreparationDownload {
+			candidate, found, probeErr := options.MediaOps.ProbeCache(ctx, current)
+			if probeErr != nil {
+				if ctx.Err() != nil {
+					return nil, ctx.Err()
+				}
+				warn(warning, fmt.Sprintf("episode cache comparison failed for %q: %v; will download", current.Title, probeErr))
+			} else if found {
+				item.action = PreparationCache
+				item.cacheCandidate = &candidate
+			}
+		}
+		switch item.action {
+		case PreparationOnDevice:
+			plan.summary.OnDevice++
+		case PreparationRepair:
+			plan.summary.RepairExisting++
+		case PreparationCache:
+			plan.summary.CacheCandidates++
+		case PreparationDownload:
+			plan.summary.DownloadsNeeded++
+		}
+		plan.episodes = append(plan.episodes, item)
+		reportPreparation(options.ReportPreparation, PreparationEvent{
+			Stage: PreparationComparing, Completed: index + 1, Total: len(episodes), Episode: current, Action: item.action,
+		})
+	}
+	plan.chunks = episodePreparationChunks(plan.episodes)
+	reportPreparation(options.ReportPreparation, PreparationEvent{Stage: PreparationCompared, Total: len(episodes), Summary: plan.summary})
+	return plan, nil
+}
+
+func episodePreparationChunks(episodes []*episodePreparation) [][]*episodePreparation {
+	var chunks [][]*episodePreparation
+	var chunk []*episodePreparation
 	var chunkBytes int64
+	preparing := make([]*episodePreparation, 0, len(episodes))
+	for _, item := range episodes {
+		if item.action != PreparationOnDevice {
+			preparing = append(preparing, item)
+		}
+	}
+	sort.SliceStable(preparing, func(i, j int) bool {
+		return preparationOrder(preparing[i].action) < preparationOrder(preparing[j].action)
+	})
 
 	flush := func() {
 		if len(chunk) > 0 {
@@ -18,25 +126,111 @@ func missingEpisodeChunks(deviceRoot string, episodes []catalog.Episode, resolve
 			chunkBytes = 0
 		}
 	}
-	for _, current := range episodes {
-		relative := resolver.RelativePathFor(current)
-		exists, err := reusableFile(deviceRoot, relative, resolver.SourcePathFor(current), current, signatures, files)
-		if err != nil {
-			return nil, fmt.Errorf("inspect existing episode %q: %w", current.Title, err)
+	for _, item := range preparing {
+		size := item.episode.Enclosure.Length
+		if item.action == PreparationRepair {
+			size = item.existingSize
+		} else if item.action == PreparationCache && item.cacheCandidate != nil {
+			if item.cacheCandidate.Size > size {
+				size = item.cacheCandidate.Size
+			}
 		}
-		if exists {
-			continue
-		}
-
-		size := current.Enclosure.Length
 		if len(chunk) >= chunkEpisodeLimit || (size > 0 && chunkBytes > 0 && chunkBytes+size > chunkTargetBytes) {
 			flush()
 		}
-		chunk = append(chunk, current)
+		chunk = append(chunk, item)
 		if size > 0 {
 			chunkBytes += size
 		}
 	}
 	flush()
-	return chunks, nil
+	return chunks
+}
+
+func preparationOrder(action PreparationAction) int {
+	switch action {
+	case PreparationCache:
+		return 0
+	case PreparationRepair:
+		return 1
+	default:
+		return 2
+	}
+}
+
+func revalidateDeviceReuse(ctx context.Context, deviceRoot string, episodes []*episodePreparation, resolver PathResolver, signatures map[string]string, options EpisodeSyncOptions, warning WarningFunc) ([]*episodePreparation, error) {
+	var unavailable []*episodePreparation
+	probeReplacement := func(item *episodePreparation) error {
+		item.action = PreparationDownload
+		item.cacheCandidate = nil
+		candidate, found, err := options.MediaOps.ProbeCache(ctx, item.episode)
+		if err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			warn(warning, fmt.Sprintf("episode cache comparison failed for %q: %v; will download", item.episode.Title, err))
+			return nil
+		}
+		if found {
+			item.action = PreparationCache
+			item.cacheCandidate = &candidate
+		}
+		reportPreparation(options.ReportPreparation, PreparationEvent{
+			Stage: PreparationReclassified, Episode: item.episode, Action: item.action,
+		})
+		return nil
+	}
+	for _, item := range episodes {
+		if item.action != PreparationOnDevice || item.state != episodePending {
+			continue
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		exists, size, err := inspectReusableFile(deviceRoot, item.relative, resolver.SourcePathFor(item.episode), item.episode, signatures, options.Files)
+		if err != nil {
+			return nil, fmt.Errorf("revalidate existing episode %q: %w", item.episode.Title, err)
+		}
+		if !exists {
+			warn(warning, fmt.Sprintf("existing episode %q became unavailable after comparison; replacing it", item.episode.Title))
+			item.existingSize = 0
+			if err := probeReplacement(item); err != nil {
+				return nil, err
+			}
+			unavailable = append(unavailable, item)
+			continue
+		}
+		item.existingSize = size
+		if !options.VerifyMedia || !isMP3(item.episode, item.relative) {
+			continue
+		}
+		needsNormalization := false
+		err = retryExistingRead(ctx, func() error {
+			var checkErr error
+			needsNormalization, checkErr = options.MediaOps.NeedsNormalization(filepath.Join(deviceRoot, filepath.FromSlash(item.relative)), item.episode)
+			return checkErr
+		})
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			warn(warning, fmt.Sprintf("existing episode %q became unreadable after comparison: %v; downloading fresh", item.episode.Title, err))
+			item.existingReadError = err
+			item.fallbackExisting = true
+			if err := probeReplacement(item); err != nil {
+				return nil, err
+			}
+			unavailable = append(unavailable, item)
+			continue
+		}
+		if needsNormalization {
+			warn(warning, fmt.Sprintf("existing episode %q needs repair after comparison", item.episode.Title))
+			item.action = PreparationRepair
+			reportPreparation(options.ReportPreparation, PreparationEvent{
+				Stage: PreparationReclassified, Episode: item.episode, Action: item.action,
+			})
+			unavailable = append(unavailable, item)
+		}
+	}
+	return unavailable, nil
 }
