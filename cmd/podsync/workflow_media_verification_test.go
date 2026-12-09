@@ -14,7 +14,7 @@ import (
 	"github.com/bogem/id3v2/v2"
 )
 
-func TestMediaVerificationIsOptInForSyncAndUpdate(t *testing.T) {
+func TestMetadataRepairIsOptInForSyncAndUpdate(t *testing.T) {
 	var server *httptest.Server
 	server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/episode.mp3" {
@@ -59,13 +59,13 @@ func TestMediaVerificationIsOptInForSyncAndUpdate(t *testing.T) {
 	}
 	assertEpisodeNeedsNormalization(t, episodePath, true)
 
-	if err := run([]string{"sync", "-device-root", root, "-verify-media"}); err != nil {
+	if err := run([]string{"sync", "-d", root, "-r"}); err != nil {
 		t.Fatalf("verified sync failed: %v", err)
 	}
 	assertEpisodeNeedsNormalization(t, episodePath, false)
 
 	removeEpisodeTitle(t, episodePath)
-	if err := run([]string{"update", "-device-root", root, "-verify-media"}); err != nil {
+	if err := run([]string{"update", "--device-root", root, "--repair-metadata"}); err != nil {
 		t.Fatalf("verified update failed: %v", err)
 	}
 	assertEpisodeNeedsNormalization(t, episodePath, false)

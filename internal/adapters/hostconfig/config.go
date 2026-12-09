@@ -18,7 +18,7 @@ const (
 
 type Config struct {
 	Device    DeviceConfig   `toml:"device"`
-	Staging   StagingConfig  `toml:"staging"`
+	Temp      TempConfig     `toml:"temp"`
 	Downloads DownloadConfig `toml:"downloads"`
 	Cache     CacheConfig    `toml:"cache"`
 }
@@ -27,7 +27,7 @@ type DeviceConfig struct {
 	Root string `toml:"root"`
 }
 
-type StagingConfig struct {
+type TempConfig struct {
 	Directory string `toml:"directory"`
 }
 
@@ -141,8 +141,8 @@ func (c Config) validateFileValues() error {
 	if c.Device.Root != "" && !filepath.IsAbs(c.Device.Root) {
 		return fmt.Errorf("device.root must be an absolute path")
 	}
-	if c.Staging.Directory != "" && !filepath.IsAbs(c.Staging.Directory) {
-		return fmt.Errorf("staging.directory must be an absolute path")
+	if c.Temp.Directory != "" && !filepath.IsAbs(c.Temp.Directory) {
+		return fmt.Errorf("temp.directory must be an absolute path")
 	}
 	_, err := c.DownloadLimitBytes()
 	if err != nil {

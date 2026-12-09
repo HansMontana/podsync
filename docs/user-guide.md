@@ -12,7 +12,7 @@ computer, set `device.root` in the host config (see
 [Host Configuration](#host-configuration)):
 
 ```bash
-podsync status -device-root /media/hansmontana/HANSPOD
+podsync status --device-root /media/hansmontana/HANSPOD
 ```
 
 Podsync does not mount or eject devices. Mount the iPod before running a
@@ -31,13 +31,13 @@ Before the first real sync:
 1. Mount the iPod normally.
 2. Check the mount path and device contents.
 3. Install a valid device configuration with `config install`.
-4. Run `sync --dry-run`.
+4. Run `sync --dry-run` (or `sync --no-action`).
 5. Review the episodes to add or keep, Trash entries, and files to remove.
 6. Run `sync` only after the plan is acceptable.
 
-Podsync reuses existing podcast audio. Use `-verify-media` if you want it to
-inspect existing MP3 tags; new MP3 downloads are tagged automatically. Each
-episode download is limited to 5 GiB by default; see
+Podsync reuses existing podcast audio. Use `--repair-metadata` if you want it to
+inspect existing MP3 tags and repair missing fields; new MP3 downloads are tagged
+automatically. Each episode download is limited to 5 GiB by default; see
 [Host Configuration](#host-configuration) to change that limit.
 
 Podsync only deletes files it manages. Your music and other files outside its
@@ -69,8 +69,8 @@ Example:
 [device]
 root = "/media/ipod"
 
-[staging]
-directory = "/mnt/large-disk/podsync-staging"
+[temp]
+directory = "/mnt/large-disk/podsync-temp"
 
 [downloads]
 max_size_mib = 5120
@@ -80,26 +80,50 @@ max_size_mib = 2048
 ```
 
 Command-line options override host-config values for settings with a matching
-flag. The staging directory must be outside the iPod. Downloads are limited to
+flag. The temporary directory must be outside the iPod. Downloads are limited to
 5 GiB each by default; host settings do not contain podcast or playback state.
 Original episode downloads are cached on the host, up to 2 GiB by default; cache
 contents are disposable.
 
 | Setting | Host TOML key | Command-line override | Built-in default |
 | --- | --- | --- | --- |
-| Device root | `device.root` | `-device-root PATH` | Detect one mounted device in a standard location |
-| Staging parent | `staging.directory` | `-staging PATH` | System temporary directory |
-| Episode download limit | `downloads.max_size_mib` | `-max-download-mib N` | 5120 MiB (5 GiB) |
+| Device root | `device.root` | `-d`, `--device-root PATH` | Detect one mounted device in a standard location |
+| Temporary directory parent | `temp.directory` | `-T`, `--temp-dir PATH` | System temporary directory |
+| Episode download limit | `downloads.max_size_mib` | `-m`, `--max-download-mib N` | 5120 MiB (5 GiB) |
 | Episode cache limit | `cache.max_size_mib` | — | 2048 MiB (2 GiB); `0` disables caching |
 
 Precedence is command line, host config, then built-in default. Configured host
-paths must be absolute, and the staging directory must remain outside the iPod.
+paths must be absolute, and the temporary directory must remain outside the iPod.
+The `[temp]` table replaces `[staging]`; the old config table and both
+`-staging`/`--staging` flags are rejected. Likewise, the old `-verify-media` and
+`--verify-media` options are not accepted; use `--repair-metadata` instead.
 The cache uses the platform's user cache directory at
 `podsync/episode-cache-v1`; its size limit applies only to cached originals.
 Episodes larger than the cache limit are downloaded normally and not retained.
 Delete that cache directory while podsync is not running to clear it. Cache
 entries are keyed by enclosure URL, type, and reported length, so a publisher
 changing media bytes without changing those fields is not detected automatically.
+
+## CLI Options
+
+Long options use two dashes. The short forms are:
+
+| Short | Long | Purpose |
+| --- | --- | --- |
+| `-h` | `--help` | Show help |
+| `-V` | `--version` | Show version |
+| `-d` | `--device-root` | Mounted device root |
+| `-T` | `--temp-dir` | Host temporary-directory parent |
+| `-m` | `--max-download-mib` | Per-episode download limit |
+| `-n` | `--dry-run`, `--no-action` | Preview a sync without applying changes |
+| `-r` | `--repair-metadata` | Check and repair existing MP3 tags |
+| `-e` | `--extract-video-audio` | Extract audio from video responses |
+| `-c` | `--config` | Configuration file path |
+| `-i` | `--id` | Feed or briefing ID |
+| `-u` | `--url` | Source feed URL |
+
+For unchanged long options, the previous single-dash spelling remains accepted
+for existing scripts. Renamed options listed above do not accept their old names.
 
 ## Automation
 
@@ -111,15 +135,15 @@ For example, a service can run `podsync update`.
 
 ## Video-audio fallback
 
-`-extract-video-audio` is an optional fallback for episodes declared as audio
+`-e`, `--extract-video-audio` is an optional fallback for episodes declared as audio
 whose download URL returns video. It does not enable video feeds or change which
 episodes are selected.
 
 Enable it for one sync or update:
 
 ```bash
-podsync sync -extract-video-audio
-podsync update -extract-video-audio
+podsync sync --extract-video-audio
+podsync update --extract-video-audio
 ```
 
 The host needs `ffprobe` and `ffmpeg` on `PATH`. Podsync extracts audio on the
@@ -132,8 +156,8 @@ episode. Other download failures stop the sync as usual.
 Validate a device configuration file, then explicitly install it:
 
 ```bash
-podsync validate-config -config ./configs/briefing.toml
-podsync config install -config ./configs/briefing.toml -device-root /media/ipod
+podsync validate-config --config ./configs/briefing.toml
+podsync config install --config ./configs/briefing.toml --device-root /media/ipod
 ```
 
 Installation writes the validated configuration to:
@@ -142,7 +166,7 @@ Installation writes the validated configuration to:
 Podsync/podsync.toml
 ```
 
-Device commands read this iPod-local file. `-config` is accepted only by
+Device commands read this iPod-local file. `--config` is accepted only by
 `validate-config` and the explicit `config install` command. Ordinary command
 overrides never replace persistent configuration. `feed add` and `feed remove`
 are explicit device-configuration editing operations and persist their changes.
@@ -244,7 +268,7 @@ podsync update
 Preview changes before applying them:
 
 ```bash
-podsync sync -dry-run
+podsync sync --dry-run
 podsync sync
 ```
 
@@ -253,16 +277,16 @@ without syncing, or `update` to do both. To initialize or replace the device
 configuration, explicitly install it:
 
 ```bash
-podsync config install -config ./my-podcasts.toml
+podsync config install --config ./my-podcasts.toml
 ```
 
 Check feed and playback counts with `podsync status`. Add a source with
 `podsync feed add`; then add a corresponding logical `[[feed]]` entry to the
 device configuration before refreshing and syncing. Remove a source with
-`podsync feed remove -id ID`; removal is rejected while a logical feed still
+`podsync feed remove --id ID`; removal is rejected while a logical feed still
 uses it. Previously managed audio is cleaned up by a later sync.
 
-Use `podsync playlist -id FEED` or `podsync briefing -id BRIEFING` to regenerate
+Use `podsync playlist --id FEED` or `podsync briefing --id BRIEFING` to regenerate
 one playlist. Run `podsync --help` or `podsync COMMAND --help` for all options.
 
 ## Playback
@@ -310,6 +334,6 @@ files are left alone.
 
 - Automatic mounting and ejection are not implemented.
 - Automatic detection requires a single mounted device in a standard location,
-  otherwise set `device.root` in host config or pass `-device-root PATH`.
+  otherwise set `device.root` in host config or pass `--device-root PATH`.
 - Computers sharing an iPod should use compatible podsync versions. Downgrading
   requires restoring a backup made with the older version.

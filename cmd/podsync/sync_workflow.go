@@ -22,26 +22,27 @@ import (
 
 type syncOptions struct {
 	deviceRoot        string
-	stagingDir        string
+	tempDir           string
 	maxDownloadSize   int64
 	cacheDirectory    string
 	cacheMaxBytes     int64
 	extractVideoAudio bool
 	dryRun            bool
-	verifyMedia       bool
+	repairMetadata    bool
 	lock              *devicefs.Lock
 	identity          fs.FileInfo
 }
 
 func sync(ctx context.Context, args []string) error {
 	settings := hostConfigFromContext(ctx)
-	flags := newFlagSet("sync", "Usage: podsync sync [-device-root PATH] [-staging PATH] [-max-download-mib N] [-dry-run] [-verify-media] [-extract-video-audio]")
-	deviceRoot := flags.String("device-root", settings.Device.Root, "mounted iPod root (auto-detected if omitted)")
-	stagingDir := flags.String("staging", settings.Staging.Directory, "host-side staging parent directory")
-	maxDownloadMiB := flags.Int64("max-download-mib", settings.Downloads.MaxSizeMiB, "maximum download size in MiB")
-	dryRun := flags.Bool("dry-run", false, "show the sync plan without downloading or changing the device")
-	verifyMedia := flags.Bool("verify-media", false, "inspect existing MP3 metadata and repair missing fields")
-	extractVideoAudio := flags.Bool("extract-video-audio", false, "extract audio from video responses for audio-declared feeds")
+	flags := newFlagSet("sync", "Usage: podsync sync [-d, --device-root PATH] [-T, --temp-dir PATH] [-m, --max-download-mib N] [-n, --dry-run, --no-action] [-r, --repair-metadata] [-e, --extract-video-audio]")
+	deviceRoot := flags.StringOption("device-root", "d", settings.Device.Root, "mounted iPod root (auto-detected if omitted)")
+	tempDir := flags.StringOption("temp-dir", "T", settings.Temp.Directory, "host-side temporary directory parent")
+	maxDownloadMiB := flags.Int64Option("max-download-mib", "m", settings.Downloads.MaxSizeMiB, "maximum download size in MiB")
+	dryRun := flags.BoolOption("dry-run", "n", false, "show the sync plan without downloading or changing the device")
+	flags.AddAlias("no-action", "dry-run")
+	repairMetadata := flags.BoolOption("repair-metadata", "r", false, "inspect existing MP3 tags and repair missing fields")
+	extractVideoAudio := flags.BoolOption("extract-video-audio", "e", false, "extract audio from video responses for audio-declared feeds")
 	if help, err := parseFlags(flags, args); err != nil {
 		return err
 	} else if help {
@@ -55,7 +56,7 @@ func sync(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	return syncDeviceContext(ctx, syncOptions{deviceRoot: *deviceRoot, stagingDir: *stagingDir, maxDownloadSize: maxDownloadSize, cacheDirectory: cacheDirectory, cacheMaxBytes: cacheMaxBytes, extractVideoAudio: *extractVideoAudio, dryRun: *dryRun, verifyMedia: *verifyMedia})
+	return syncDeviceContext(ctx, syncOptions{deviceRoot: *deviceRoot, tempDir: *tempDir, maxDownloadSize: maxDownloadSize, cacheDirectory: cacheDirectory, cacheMaxBytes: cacheMaxBytes, extractVideoAudio: *extractVideoAudio, dryRun: *dryRun, repairMetadata: *repairMetadata})
 }
 
 func syncDevice(options syncOptions) error {
@@ -76,7 +77,7 @@ func syncDeviceContext(ctx context.Context, options syncOptions) error {
 		identity = captured
 	}
 	deviceRoot := options.deviceRoot
-	stagingDir := options.stagingDir
+	tempDir := options.tempDir
 	maxDownloadSize := options.maxDownloadSize
 	dryRun := options.dryRun
 	logger := logging.New(os.Stderr).WithComponent("sync")
@@ -213,21 +214,21 @@ func syncDeviceContext(ctx context.Context, options syncOptions) error {
 	if err != nil {
 		return err
 	}
-	if stagingDir != "" {
-		if err := validateStagingDirectory(layout.Root, stagingDir); err != nil {
+	if tempDir != "" {
+		if err := validateTempDirectory(layout.Root, tempDir); err != nil {
 			return err
 		}
-		stagingDir, err = prepareStagingDirectory(stagingDir)
+		tempDir, err = prepareTempDirectory(tempDir)
 		if err != nil {
 			return err
 		}
-		defer os.RemoveAll(stagingDir)
+		defer os.RemoveAll(tempDir)
 	} else if !dryRun {
-		stagingDir, err = os.MkdirTemp("", "podsync-staging-")
+		tempDir, err = os.MkdirTemp("", "podsync-temp-")
 		if err != nil {
-			return fmt.Errorf("create staging directory: %w", err)
+			return fmt.Errorf("create temporary directory: %w", err)
 		}
-		defer os.RemoveAll(stagingDir)
+		defer os.RemoveAll(tempDir)
 	}
 	episodes := make([]catalog.Episode, 0, len(selected))
 	for _, currentEpisode := range selected {
@@ -272,7 +273,7 @@ func syncDeviceContext(ctx context.Context, options syncOptions) error {
 	}
 	preparationReport := newSyncPreparationReport(logger, len(episodes), options.cacheMaxBytes > 0)
 	episodeOptions := applicationdevice.EpisodeSyncOptions{
-		VerifyMedia:         options.verifyMedia,
+		VerifyMedia:         options.repairMetadata,
 		ReportPreparation:   preparationReport.Handle,
 		MediaOps:            mediaops.NewWithHostCache(maxDownloadSize, options.extractVideoAudio, options.cacheDirectory, options.cacheMaxBytes, logger.Warn),
 		Files:               files,
@@ -304,7 +305,7 @@ func syncDeviceContext(ctx context.Context, options syncOptions) error {
 	if cfg.Integrations.Rockbox.TagCacheUpdateMarker {
 		episodeOptions.BeforeMediaMutation = layout.SavePendingTagCacheUpdate
 	}
-	result, err := applicationdevice.EpisodesWithResolverAndProgressAndWarningsWithOptionsResult(ctx, mediaDownloadHTTPClient(httpClientFromContext(ctx)), stagingDir, layout.Root, episodes, playlistFiles, managed, feedNames, resolver, episodeOptions, nil, func(progress applicationdevice.FileProgress) {
+	result, err := applicationdevice.EpisodesWithResolverAndProgressAndWarningsWithOptionsResult(ctx, mediaDownloadHTTPClient(httpClientFromContext(ctx)), tempDir, layout.Root, episodes, playlistFiles, managed, feedNames, resolver, episodeOptions, nil, func(progress applicationdevice.FileProgress) {
 		switch progress.Phase {
 		case "copy":
 			if logProgress(progress.Completed, progress.Total) {
@@ -392,13 +393,13 @@ func maybeRequestRockboxTagCacheUpdate(layout devicefs.Layout, enabled, mediaCha
 	return nil
 }
 
-func prepareStagingDirectory(parent string) (string, error) {
+func prepareTempDirectory(parent string) (string, error) {
 	if err := os.MkdirAll(parent, 0o755); err != nil {
-		return "", fmt.Errorf("create staging parent: %w", err)
+		return "", fmt.Errorf("create temporary directory parent: %w", err)
 	}
 	runDir, err := os.MkdirTemp(parent, "podsync-run-")
 	if err != nil {
-		return "", fmt.Errorf("create run staging directory: %w", err)
+		return "", fmt.Errorf("create per-run temporary directory: %w", err)
 	}
 	return runDir, nil
 }

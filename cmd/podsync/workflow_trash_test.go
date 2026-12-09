@@ -41,7 +41,7 @@ func TestSyncTrashDryRunAndInterruptedRenameRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := run([]string{"sync", "-device-root", root, "-dry-run"}); err != nil {
+	if err := run([]string{"sync", "--device-root", root, "--no-action"}); err != nil {
 		t.Fatalf("dry-run failed: %v", err)
 	}
 	manifestAfter, err := os.ReadFile(layout.ManifestPath())

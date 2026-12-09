@@ -9,7 +9,7 @@ import (
 func TestLoadDefaultUsesDefaultsWhenConfigIsMissing(t *testing.T) {
 	configPath := testDefaultConfigPath(t)
 	t.Setenv("PODSYNC_DEVICE_ROOT", "/environment/ipod")
-	t.Setenv("PODSYNC_STAGING", "/environment/staging")
+	t.Setenv("PODSYNC_TEMP_DIR", "/environment/tmp")
 	t.Setenv("PODSYNC_MAX_DOWNLOAD_MIB", "invalid")
 	t.Setenv("PODSYNC_CACHE_MAX_MIB", "invalid")
 
@@ -20,8 +20,8 @@ func TestLoadDefaultUsesDefaultsWhenConfigIsMissing(t *testing.T) {
 	if _, err := os.Stat(configPath); !os.IsNotExist(err) {
 		t.Fatalf("LoadDefault() created a missing host config, stat error = %v", err)
 	}
-	if config.Device.Root != "" || config.Staging.Directory != "" {
-		t.Fatalf("default paths = device %q, staging %q", config.Device.Root, config.Staging.Directory)
+	if config.Device.Root != "" || config.Temp.Directory != "" {
+		t.Fatalf("default paths = device %q, temp %q", config.Device.Root, config.Temp.Directory)
 	}
 	if config.Downloads.MaxSizeMiB != 5120 {
 		t.Fatalf("default download limit = %d MiB, want 5120", config.Downloads.MaxSizeMiB)
@@ -81,14 +81,14 @@ func TestLoadDefaultIgnoresPodsyncEnvironmentVariables(t *testing.T) {
 	}
 	contents := "" +
 		"[device]\nroot = \"/config/ipod\"\n\n" +
-		"[staging]\ndirectory = \"/config/staging\"\n\n" +
+		"[temp]\ndirectory = \"/config/tmp\"\n\n" +
 		"[downloads]\nmax_size_mib = 4096\n\n" +
 		"[cache]\nmax_size_mib = 1024\n"
 	if err := os.WriteFile(configPath, []byte(contents), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PODSYNC_DEVICE_ROOT", "/environment/ipod")
-	t.Setenv("PODSYNC_STAGING", "/environment/staging")
+	t.Setenv("PODSYNC_TEMP_DIR", "/environment/tmp")
 	t.Setenv("PODSYNC_MAX_DOWNLOAD_MIB", "8192")
 	t.Setenv("PODSYNC_CACHE_MAX_MIB", "4096")
 
@@ -96,8 +96,8 @@ func TestLoadDefaultIgnoresPodsyncEnvironmentVariables(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if config.Device.Root != "/config/ipod" || config.Staging.Directory != "/config/staging" {
-		t.Fatalf("host config paths = device %q, staging %q", config.Device.Root, config.Staging.Directory)
+	if config.Device.Root != "/config/ipod" || config.Temp.Directory != "/config/tmp" {
+		t.Fatalf("host config paths = device %q, temp %q", config.Device.Root, config.Temp.Directory)
 	}
 	if config.Downloads.MaxSizeMiB != 4096 {
 		t.Fatalf("host config download limit = %d MiB, want 4096", config.Downloads.MaxSizeMiB)
@@ -114,7 +114,7 @@ func TestLoadRejectsUnknownKeysAndInvalidConfiguredValues(t *testing.T) {
 	}{
 		{name: "unknown key", content: "[device]\nroots = \"/ipod\"\n"},
 		{name: "relative device root", content: "[device]\nroot = \"ipod\"\n"},
-		{name: "relative staging path", content: "[staging]\ndirectory = \"staging\"\n"},
+		{name: "relative temp path", content: "[temp]\ndirectory = \"tmp\"\n"},
 		{name: "zero download limit", content: "[downloads]\nmax_size_mib = 0\n"},
 		{name: "negative download limit", content: "[downloads]\nmax_size_mib = -1\n"},
 		{name: "overflowing download limit", content: "[downloads]\nmax_size_mib = 8796093022208\n"},
@@ -128,6 +128,27 @@ func TestLoadRejectsUnknownKeysAndInvalidConfiguredValues(t *testing.T) {
 			}
 			if _, err := Load(path); err == nil {
 				t.Fatal("Load() accepted invalid host config")
+			}
+		})
+	}
+}
+
+func TestLoadUsesTempSectionAndRejectsStagingSection(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		content string
+		wantErr bool
+	}{
+		{name: "temp section", content: "[temp]\ndirectory = \"/config/tmp\"\n"},
+		{name: "old staging section", content: "[staging]\ndirectory = \"/config/staging\"\n", wantErr: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.toml")
+			if err := os.WriteFile(path, []byte(test.content), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := Load(path); (err != nil) != test.wantErr {
+				t.Fatalf("Load() error = %v, wantErr %v", err, test.wantErr)
 			}
 		})
 	}

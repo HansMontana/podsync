@@ -53,26 +53,26 @@ go build -o podsync ./cmd/podsync
 3. Validate the adapted configuration:
 
    ```bash
-   ./podsync validate-config -config ./my-podcasts.toml
+   ./podsync validate-config --config ./my-podcasts.toml
    ```
 
 4. Install the device configuration, then fetch feed data:
 
    ```bash
-   ./podsync config install -device-root /media/ipod -config ./my-podcasts.toml
-   ./podsync refresh -device-root /media/ipod
+   ./podsync config install --device-root /media/ipod --config ./my-podcasts.toml
+   ./podsync refresh --device-root /media/ipod
    ```
 
 5. Preview selected files, Trash retention, and managed deletions:
 
    ```bash
-   ./podsync sync -device-root /media/ipod -dry-run
+   ./podsync sync --device-root /media/ipod --dry-run
    ```
 
 6. If the plan is acceptable, apply it:
 
    ```bash
-   ./podsync sync -device-root /media/ipod
+   ./podsync sync --device-root /media/ipod
    ```
 
 Review the [sync safety and deletion behavior](docs/user-guide.md#safety-model)
@@ -83,9 +83,9 @@ authoritative location for podsync state.
 An opt-in video-audio fallback is available for audio-declared feeds whose
 enclosure URLs return video. It is not support for subscribing to video feeds.
 See [video-audio fallback](docs/user-guide.md#video-audio-fallback) for the
-FFmpeg requirement and `-extract-video-audio` flag.
+FFmpeg requirement and `--extract-video-audio` flag.
 
-Optional per-computer defaults for the device root, staging directory, download
+Optional per-computer defaults for the device root, temporary directory, download
 limit, and cache are described in the [user guide](docs/user-guide.md#host-configuration).
 See the [user guide](docs/user-guide.md) for configuration, commands, playback,
 and limitations. See [examples](examples/) for configuration patterns. Build

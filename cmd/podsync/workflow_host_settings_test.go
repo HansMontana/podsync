@@ -39,13 +39,13 @@ func TestUpdateUsesHostDownloadLimitAndCLIOverride(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	staging := filepath.Join(t.TempDir(), "host-staging")
+	tempDirectory := filepath.Join(t.TempDir(), "host-temp")
 	settings := hostconfig.Default()
 	settings.Device.Root = t.TempDir()
-	settings.Staging.Directory = staging
+	settings.Temp.Directory = tempDirectory
 	settings.Downloads.MaxSizeMiB = 1
 
-	if err := runWithSettings([]string{"config", "install", "-config", configPath}, server.Client(), settings); err != nil {
+	if err := runWithSettings([]string{"config", "install", "-c", configPath}, server.Client(), settings); err != nil {
 		t.Fatalf("install with host device-root default failed: %v", err)
 	}
 	err := runWithSettings([]string{"update"}, server.Client(), settings)
@@ -55,26 +55,26 @@ func TestUpdateUsesHostDownloadLimitAndCLIOverride(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(settings.Device.Root, "Podsync", "podsync.db")); err != nil {
 		t.Fatalf("host device-root default was not used: %v", err)
 	}
-	if entries, err := os.ReadDir(staging); err != nil || len(entries) != 0 {
-		t.Fatalf("staging directory after failed update has entries %v, error %v", entries, err)
+	if entries, err := os.ReadDir(tempDirectory); err != nil || len(entries) != 0 {
+		t.Fatalf("temporary directory after failed update has entries %v, error %v", entries, err)
 	}
 
 	cliDeviceRoot := t.TempDir()
-	cliStaging := filepath.Join(t.TempDir(), "cli-staging")
+	cliTempDirectory := filepath.Join(t.TempDir(), "cli-temp")
 	if err := runWithSettings([]string{"config", "install", "-device-root", cliDeviceRoot, "-config", configPath}, server.Client(), settings); err != nil {
 		t.Fatalf("install with CLI device-root override failed: %v", err)
 	}
-	if err := runWithSettings([]string{"update", "-device-root", cliDeviceRoot, "-staging", cliStaging, "-max-download-mib", "2"}, server.Client(), settings); err != nil {
-		t.Fatalf("CLI overrides for device root, staging, and download limit failed: %v", err)
+	if err := runWithSettings([]string{"update", "-d", cliDeviceRoot, "-T", cliTempDirectory, "-m", "2"}, server.Client(), settings); err != nil {
+		t.Fatalf("CLI overrides for device root, temporary directory, and download limit failed: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(cliDeviceRoot, "Podsync", "managed-files.txt")); err != nil {
 		t.Fatalf("CLI device-root override was not used: %v", err)
 	}
-	if entries, err := os.ReadDir(staging); err != nil || len(entries) != 0 {
-		t.Fatalf("staging directory after successful update has entries %v, error %v", entries, err)
+	if entries, err := os.ReadDir(tempDirectory); err != nil || len(entries) != 0 {
+		t.Fatalf("temporary directory after successful update has entries %v, error %v", entries, err)
 	}
-	if entries, err := os.ReadDir(cliStaging); err != nil || len(entries) != 0 {
-		t.Fatalf("CLI staging directory after successful update has entries %v, error %v", entries, err)
+	if entries, err := os.ReadDir(cliTempDirectory); err != nil || len(entries) != 0 {
+		t.Fatalf("CLI temporary directory after successful update has entries %v, error %v", entries, err)
 	}
 }
 

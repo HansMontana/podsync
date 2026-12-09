@@ -204,8 +204,8 @@ func recoverPendingSyncConfig(layout devicefs.Layout, repository applicationcata
 	return nil
 }
 
-func validateStagingDirectory(deviceRoot, stagingDir string) error {
-	return validateHostDirectory(deviceRoot, stagingDir, "staging")
+func validateTempDirectory(deviceRoot, tempDir string) error {
+	return validateHostDirectory(deviceRoot, tempDir, "temporary")
 }
 
 func validateCacheDirectory(deviceRoot, cacheDir string) error {

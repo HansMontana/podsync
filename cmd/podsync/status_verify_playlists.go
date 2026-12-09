@@ -12,8 +12,8 @@ import (
 )
 
 func status(ctx context.Context, args []string) error {
-	flags := newFlagSet("status", "Usage: podsync status -device-root PATH")
-	deviceRoot := flags.String("device-root", hostConfigFromContext(ctx).Device.Root, "mounted iPod root (auto-detected if omitted)")
+	flags := newFlagSet("status", "Usage: podsync status [-d, --device-root PATH]")
+	deviceRoot := flags.StringOption("device-root", "d", hostConfigFromContext(ctx).Device.Root, "mounted iPod root (auto-detected if omitted)")
 	if help, err := parseFlags(flags, args); err != nil {
 		return err
 	} else if help {
@@ -68,8 +68,8 @@ func status(ctx context.Context, args []string) error {
 }
 
 func verify(ctx context.Context, args []string) error {
-	flags := newFlagSet("verify", "Usage: podsync verify [-device-root PATH]")
-	deviceRoot := flags.String("device-root", hostConfigFromContext(ctx).Device.Root, "mounted iPod root (auto-detected if omitted)")
+	flags := newFlagSet("verify", "Usage: podsync verify [-d, --device-root PATH]")
+	deviceRoot := flags.StringOption("device-root", "d", hostConfigFromContext(ctx).Device.Root, "mounted iPod root (auto-detected if omitted)")
 	if help, err := parseFlags(flags, args); err != nil {
 		return err
 	} else if help {
@@ -104,16 +104,16 @@ func generatePlaylist(ctx context.Context, args []string, briefingMode bool) err
 	if briefingMode {
 		name = "briefing"
 	}
-	flags := newFlagSet(name, fmt.Sprintf("Usage: podsync %s [-device-root PATH] -id ID", name))
-	deviceRoot := flags.String("device-root", hostConfigFromContext(ctx).Device.Root, "mounted iPod root (auto-detected if omitted)")
-	id := flags.String("id", "", "logical feed or briefing ID")
+	flags := newFlagSet(name, fmt.Sprintf("Usage: podsync %s [-d, --device-root PATH] -i, --id ID", name))
+	deviceRoot := flags.StringOption("device-root", "d", hostConfigFromContext(ctx).Device.Root, "mounted iPod root (auto-detected if omitted)")
+	id := flags.StringOption("id", "i", "", "logical feed or briefing ID")
 	if help, err := parseFlags(flags, args); err != nil {
 		return err
 	} else if help {
 		return nil
 	}
 	if *id == "" {
-		return fmt.Errorf("-id is required")
+		return fmt.Errorf("--id is required")
 	}
 	if err := ctx.Err(); err != nil {
 		return err

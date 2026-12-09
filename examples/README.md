@@ -13,15 +13,15 @@ of the listed podcasts and news sources.
 Validate either file without changing a device:
 
 ```bash
-podsync validate-config -config examples/podcasts.toml
-podsync validate-config -config examples/daily-briefing.toml
+podsync validate-config --config examples/podcasts.toml
+podsync validate-config --config examples/daily-briefing.toml
 ```
 
 After customizing and reviewing an example, install it explicitly onto a mounted
 device:
 
 ```bash
-podsync config install -device-root /media/ipod -config examples/podcasts.toml
+podsync config install --device-root /media/ipod --config examples/podcasts.toml
 ```
 
 The DLF Presseschau source combines multiple editions. The example uses the

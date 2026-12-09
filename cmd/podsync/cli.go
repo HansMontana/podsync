@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"sort"
+	"strings"
 
 	"github.com/HansMontana/podsync/internal/version"
 )
@@ -20,7 +22,7 @@ func runContext(ctx context.Context, args []string) error {
 		printUsage(os.Stdout)
 		return nil
 	}
-	if args[0] == "version" || args[0] == "--version" {
+	if args[0] == "version" || args[0] == "--version" || args[0] == "-V" {
 		if len(args) > 1 {
 			return fmt.Errorf("unexpected argument %q", args[1])
 		}
@@ -82,6 +84,10 @@ Commands:
   sync             Download selected audio and apply device files.
   version          Show the podsync version.
 
+Options:
+  -h, --help       Show help.
+  -V, --version    Show the podsync version.
+
 Use "podsync help <command>" or "podsync <command> --help" for details.`
 }
 
@@ -93,33 +99,33 @@ func printCommandHelp(command string) error {
 	var text string
 	switch command {
 	case "config":
-		text = "Usage: podsync config install -config PATH [-device-root PATH]\n\nInstall a device configuration and reconcile its source feeds."
+		text = "Usage: podsync config install -c, --config PATH [-d, --device-root PATH]\n\nInstall a device configuration and reconcile its source feeds."
 	case "validate-config":
-		text = "Usage: podsync validate-config -config PATH\n\nValidate configuration without changing a device."
+		text = "Usage: podsync validate-config -c, --config PATH\n\nValidate configuration without changing a device."
 	case "reconcile":
-		text = "Usage: podsync reconcile [-device-root PATH]\n\nReconcile the installed device configuration's source feeds into the device database."
+		text = "Usage: podsync reconcile [-d, --device-root PATH]\n\nReconcile the installed device configuration's source feeds into the device database."
 	case "refresh":
-		text = "Usage: podsync refresh [-device-root PATH]\n\nReconcile and refresh all source feeds in the installed device configuration."
+		text = "Usage: podsync refresh [-d, --device-root PATH]\n\nReconcile and refresh all source feeds in the installed device configuration."
 	case "update":
-		text = "Usage: podsync update [-device-root PATH] [-staging PATH] [-max-download-mib N] [-verify-media] [-extract-video-audio]\n\nRefresh feeds, sync selected media, and verify the device."
+		text = "Usage: podsync update [-d, --device-root PATH] [-T, --temp-dir PATH] [-m, --max-download-mib N] [-r, --repair-metadata] [-e, --extract-video-audio]\n\nRefresh feeds, sync selected media, and verify the device."
 	case "status":
-		text = "Usage: podsync status [-device-root PATH]\n\nShow feed, episode, and playback counts."
+		text = "Usage: podsync status [-d, --device-root PATH]\n\nShow feed, episode, and playback counts."
 	case "verify":
-		text = "Usage: podsync verify [-device-root PATH]\n\nVerify manifest-managed device files without changing them."
+		text = "Usage: podsync verify [-d, --device-root PATH]\n\nVerify manifest-managed device files without changing them."
 	case "feed":
 		text = "Usage: podsync feed <list|add|remove> [options]\n\n" +
-			"  list    Usage: podsync feed list [-device-root PATH]\n" +
-			"  add     Usage: podsync feed add -device-root PATH -id ID -url URL\n" +
-			"  remove  Usage: podsync feed remove -device-root PATH -id ID\n\n" +
+			"  list    Usage: podsync feed list [-d, --device-root PATH]\n" +
+			"  add     Usage: podsync feed add [-d, --device-root PATH] -i, --id ID -u, --url URL\n" +
+			"  remove  Usage: podsync feed remove [-d, --device-root PATH] -i, --id ID\n\n" +
 			"Manage source feeds in device-local configuration."
 	case "playlist":
-		text = "Usage: podsync playlist [-device-root PATH] -id FEED\n\nGenerate one logical-feed playlist from the installed device configuration."
+		text = "Usage: podsync playlist [-d, --device-root PATH] -i, --id FEED\n\nGenerate one logical-feed playlist from the installed device configuration."
 	case "briefing":
-		text = "Usage: podsync briefing [-device-root PATH] -id BRIEFING\n\nGenerate one briefing playlist from the installed device configuration."
+		text = "Usage: podsync briefing [-d, --device-root PATH] -i, --id BRIEFING\n\nGenerate one briefing playlist from the installed device configuration."
 	case "sync":
-		text = "Usage: podsync sync [-device-root PATH] [-staging PATH] [-max-download-mib N] [-dry-run] [-verify-media] [-extract-video-audio]\n\nApply the installed device configuration's selected audio, playlists, and managed-file cleanup."
+		text = "Usage: podsync sync [-d, --device-root PATH] [-T, --temp-dir PATH] [-m, --max-download-mib N] [-n, --dry-run, --no-action] [-r, --repair-metadata] [-e, --extract-video-audio]\n\nApply the installed device configuration's selected audio, playlists, and managed-file cleanup."
 	case "version":
-		text = "Usage: podsync version\n\nShow the podsync version."
+		text = "Usage: podsync version or podsync -V, --version\n\nShow the podsync version."
 	default:
 		return fmt.Errorf("unknown help topic %q\n\n%s", command, usageText())
 	}
@@ -131,17 +137,96 @@ func versionText() string {
 	return "podsync " + version.Version
 }
 
-func newFlagSet(name, usage string) *flag.FlagSet {
-	flags := flag.NewFlagSet(name, flag.ContinueOnError)
+type commandFlags struct {
+	*flag.FlagSet
+	aliases   map[string]string
+	shortName map[string]string
+}
+
+func newFlagSet(name, usage string) *commandFlags {
+	flags := &commandFlags{
+		FlagSet:   flag.NewFlagSet(name, flag.ContinueOnError),
+		aliases:   make(map[string]string),
+		shortName: make(map[string]string),
+	}
 	flags.SetOutput(os.Stderr)
 	flags.Usage = func() {
 		fmt.Fprintf(flags.Output(), "%s\n\nOptions:\n", usage)
-		flags.PrintDefaults()
+		flags.printDefaults()
+		fmt.Fprintf(flags.Output(), "  %-48s %s\n", "-h, --help", "show this help")
 	}
 	return flags
 }
 
-func parseFlags(flags *flag.FlagSet, args []string) (bool, error) {
+func (flags *commandFlags) StringOption(name, shorthand, value, usage string) *string {
+	result := flags.FlagSet.String(name, value, usage)
+	flags.addAlias(name, shorthand)
+	return result
+}
+
+func (flags *commandFlags) BoolOption(name, shorthand string, value bool, usage string) *bool {
+	result := flags.FlagSet.Bool(name, value, usage)
+	flags.addAlias(name, shorthand)
+	return result
+}
+
+func (flags *commandFlags) Int64Option(name, shorthand string, value int64, usage string) *int64 {
+	result := flags.FlagSet.Int64(name, value, usage)
+	flags.addAlias(name, shorthand)
+	return result
+}
+
+func (flags *commandFlags) AddAlias(name, target string) {
+	flags.addAlias(target, name)
+}
+
+func (flags *commandFlags) addAlias(target, alias string) {
+	primary := flags.Lookup(target)
+	if primary == nil {
+		panic(fmt.Sprintf("cannot alias unregistered flag %q", target))
+	}
+	flags.Var(primary.Value, alias, "")
+	flags.aliases[alias] = target
+	if len(alias) == 1 {
+		flags.shortName[target] = alias
+	}
+}
+
+func (flags *commandFlags) printDefaults() {
+	var primary []*flag.Flag
+	flags.VisitAll(func(item *flag.Flag) {
+		if _, alias := flags.aliases[item.Name]; !alias {
+			primary = append(primary, item)
+		}
+	})
+	sort.Slice(primary, func(i, j int) bool { return primary[i].Name < primary[j].Name })
+	for _, item := range primary {
+		var names []string
+		if shorthand := flags.shortName[item.Name]; shorthand != "" {
+			names = append(names, "-"+shorthand)
+		}
+		names = append(names, "--"+item.Name)
+		var longAliases []string
+		for alias, target := range flags.aliases {
+			if target == item.Name && len(alias) > 1 {
+				longAliases = append(longAliases, "--"+alias)
+			}
+		}
+		sort.Strings(longAliases)
+		names = append(names, longAliases...)
+		name, usage := flag.UnquoteUsage(item)
+		option := strings.Join(names, ", ")
+		if name != "" {
+			option += " " + name
+		}
+		if item.DefValue != "" && item.DefValue != "false" && item.DefValue != "0" && item.DefValue != "0s" {
+			usage += " (default " + item.DefValue + ")"
+		}
+		fmt.Fprintf(flags.Output(), "  %-48s %s\n", option, usage)
+	}
+}
+
+func parseFlags(flags *commandFlags, args []string) (bool, error) {
 	for _, arg := range args {
 		if arg == "-h" || arg == "--help" {
 			flags.SetOutput(os.Stdout)

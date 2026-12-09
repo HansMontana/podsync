@@ -20,16 +20,16 @@ func configCommand(ctx context.Context, args []string) error {
 }
 
 func installDeviceConfig(ctx context.Context, args []string) error {
-	flags := newFlagSet("config install", "Usage: podsync config install -config PATH [-device-root PATH]")
-	deviceRoot := flags.String("device-root", hostConfigFromContext(ctx).Device.Root, "mounted iPod root (auto-detected if omitted)")
-	configPath := flags.String("config", "", "path to device TOML configuration to install")
+	flags := newFlagSet("config install", "Usage: podsync config install -c, --config PATH [-d, --device-root PATH]")
+	deviceRoot := flags.StringOption("device-root", "d", hostConfigFromContext(ctx).Device.Root, "mounted iPod root (auto-detected if omitted)")
+	configPath := flags.StringOption("config", "c", "", "path to device TOML configuration to install")
 	if help, err := parseFlags(flags, args); err != nil {
 		return err
 	} else if help {
 		return nil
 	}
 	if *configPath == "" {
-		return fmt.Errorf("-config is required")
+		return fmt.Errorf("--config is required")
 	}
 	if err := ctx.Err(); err != nil {
 		return err

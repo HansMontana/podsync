@@ -1,28 +1,30 @@
 package main
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	devicefs "github.com/HansMontana/podsync/internal/adapters/devicefs"
+	"github.com/HansMontana/podsync/internal/adapters/hostconfig"
 )
 
-func TestValidateStagingDirectoryRejectsDevicePaths(t *testing.T) {
+func TestValidateTempDirectoryRejectsDevicePaths(t *testing.T) {
 	root := t.TempDir()
-	if err := validateStagingDirectory(root, filepath.Join(root, "staging")); err == nil {
-		t.Fatal("validateStagingDirectory() accepted a device path")
+	if err := validateTempDirectory(root, filepath.Join(root, "temp")); err == nil {
+		t.Fatal("validateTempDirectory() accepted a device path")
 	}
-	if err := validateStagingDirectory(root, t.TempDir()); err != nil {
-		t.Fatalf("validateStagingDirectory() rejected a host path: %v", err)
+	if err := validateTempDirectory(root, t.TempDir()); err != nil {
+		t.Fatalf("validateTempDirectory() rejected a host path: %v", err)
 	}
-	link := filepath.Join(t.TempDir(), "staging-link")
+	link := filepath.Join(t.TempDir(), "temp-link")
 	if err := os.Symlink(root, link); err != nil {
 		t.Fatal(err)
 	}
-	if err := validateStagingDirectory(root, link); err == nil {
-		t.Fatal("validateStagingDirectory() accepted a symlink into the device")
+	if err := validateTempDirectory(root, link); err == nil {
+		t.Fatal("validateTempDirectory() accepted a symlink into the device")
 	}
 }
 
@@ -36,13 +38,13 @@ func TestValidateCacheDirectoryKeepsCacheOffDevice(t *testing.T) {
 	}
 }
 
-func TestPrepareStagingDirectoryPreservesParentFilesAndUsesRunDirectory(t *testing.T) {
+func TestPrepareTempDirectoryPreservesParentFilesAndUsesRunDirectory(t *testing.T) {
 	parent := t.TempDir()
 	stale := filepath.Join(parent, "podsync-download-stale")
 	if err := os.WriteFile(stale, []byte("partial"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	runDir, err := prepareStagingDirectory(parent)
+	runDir, err := prepareTempDirectory(parent)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +52,7 @@ func TestPrepareStagingDirectoryPreservesParentFilesAndUsesRunDirectory(t *testi
 		t.Fatalf("run directory %q is not under %q", runDir, parent)
 	}
 	if _, err := os.Stat(stale); err != nil {
-		t.Fatalf("stale staging file was removed, error: %v", err)
+		t.Fatalf("stale temporary file was removed, error: %v", err)
 	}
 	if err := os.RemoveAll(runDir); err != nil {
 		t.Fatal(err)
@@ -117,6 +119,11 @@ func TestVersionText(t *testing.T) {
 	if got, want := versionText(), "podsync dev"; got != want {
 		t.Fatalf("versionText() = %q, want %q", got, want)
 	}
+	for _, option := range []string{"-V", "--version"} {
+		if err := runContext(context.Background(), []string{option}); err != nil {
+			t.Errorf("runContext(%q) returned error: %v", option, err)
+		}
+	}
 }
 
 func TestCLIRejectsUnexpectedArguments(t *testing.T) {
@@ -125,6 +132,15 @@ func TestCLIRejectsUnexpectedArguments(t *testing.T) {
 	}
 	if err := run([]string{"help", "sync", "unexpected"}); err == nil {
 		t.Fatal("help accepted an unexpected argument")
+	}
+}
+
+func TestCLIRenamedFlagsDoNotAcceptOldNames(t *testing.T) {
+	for _, option := range []string{"-staging", "--staging", "-verify-media", "--verify-media"} {
+		err := runWithSettings([]string{"sync", option, t.TempDir()}, nil, hostconfig.Default())
+		if err == nil || !strings.Contains(err.Error(), "flag provided but not defined") {
+			t.Errorf("sync %s was accepted or returned an unexpected error: %v", option, err)
+		}
 	}
 }
 

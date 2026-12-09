@@ -124,7 +124,7 @@ func TestRefreshAndSyncCommandsUseDeviceStateAndStaging(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := run([]string{"sync", "-device-root", root, "-dry-run"}); err != nil {
+	if err := run([]string{"sync", "-d", root, "-n"}); err != nil {
 		t.Fatalf("dry-run command failed: %v", err)
 	}
 	databaseAfter, err := os.ReadFile(filepath.Join(root, "Podsync", "podsync.db"))
@@ -239,14 +239,14 @@ func TestFeedCommandsManageDeviceConfiguration(t *testing.T) {
 		t.Fatal(err)
 	}
 	installDeviceConfigForTest(t, root, hostConfig)
-	if err := run([]string{"feed", "add", "-device-root", root, "-id", "sports", "-url", "https://example.com/sports.xml"}); err != nil {
+	if err := run([]string{"feed", "add", "-d", root, "-i", "sports", "-u", "https://example.com/sports.xml"}); err != nil {
 		t.Fatalf("feed add command failed: %v", err)
 	}
 	updated, err := tomlconfig.Load(filepath.Join(root, "Podsync", "podsync.toml"))
 	if err != nil || len(updated.Sources) != 2 {
 		t.Fatalf("got updated config %+v, error %v", updated, err)
 	}
-	if err := run([]string{"feed", "remove", "-device-root", root, "-id", "sports"}); err != nil {
+	if err := run([]string{"feed", "remove", "-d", root, "-i", "sports"}); err != nil {
 		t.Fatalf("feed remove command failed: %v", err)
 	}
 	updated, err = tomlconfig.Load(filepath.Join(root, "Podsync", "podsync.toml"))

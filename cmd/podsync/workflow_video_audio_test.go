@@ -63,7 +63,7 @@ func TestUpdateExtractVideoAudioFlagAndReuseWithoutFlag(t *testing.T) {
 	writeHostTestTool(t, filepath.Join(tools, "ffprobe"), "printf 'aac\\n'\n")
 	writeHostTestTool(t, filepath.Join(tools, "ffmpeg"), "for output do :; done\nprintf extracted-audio > \"$output\"\n")
 	t.Setenv("PATH", tools)
-	if err := update("-extract-video-audio"); err != nil {
+	if err := update("-e"); err != nil {
 		t.Fatalf("video-audio extraction update failed: %v", err)
 	}
 	if mediaRequests.Load() != 2 {
@@ -96,7 +96,7 @@ func TestUpdateExtractVideoAudioFlagAndReuseWithoutFlag(t *testing.T) {
 	if err := os.Remove(filepath.Join(root, filepath.FromSlash(m4aPath))); err != nil {
 		t.Fatal(err)
 	}
-	if err := runWithSettings([]string{"sync", "-device-root", root, "-extract-video-audio"}, server.Client(), hostconfig.Default()); err != nil {
+	if err := runWithSettings([]string{"sync", "-d", root, "--extract-video-audio"}, server.Client(), hostconfig.Default()); err != nil {
 		t.Fatalf("sync extraction flag failed: %v", err)
 	}
 	if mediaRequests.Load() != 2 {
