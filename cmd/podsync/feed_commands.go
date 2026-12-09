@@ -266,13 +266,24 @@ func reconcileDeviceWithLockContext(ctx context.Context, deviceRoot, configPath 
 	logger.Info(fmt.Sprintf("Device state opened in %s", time.Since(openStarted).Round(time.Millisecond)))
 	reconcileStarted := time.Now()
 	logger.Info("Reconciling configured source feeds")
+	deviceCheckStarted := time.Now()
 	if err := verify(); err != nil {
+		logger.Info(fmt.Sprintf("Device verification failed in %s", time.Since(deviceCheckStarted).Round(time.Millisecond)))
 		return applicationcatalog.RefreshReport{}, err
 	}
-	if err := reconcileState(repository, cfg); err != nil {
-		return applicationcatalog.RefreshReport{}, err
+	deviceCheckDuration := time.Since(deviceCheckStarted)
+	timings, reconcileErr := reconcileStateWithTimings(repository, cfg)
+	saveTiming := "catalog save skipped"
+	if timings.SaveAttempted {
+		saveTiming = fmt.Sprintf("catalog save %s", timings.CatalogSave.Round(time.Millisecond))
+		if !timings.Saved {
+			saveTiming = fmt.Sprintf("catalog save failed after %s", timings.CatalogSave.Round(time.Millisecond))
+		}
 	}
-	logger.Info(fmt.Sprintf("Configured feeds reconciled in %s", time.Since(reconcileStarted).Round(time.Millisecond)))
+	logger.Info(fmt.Sprintf("Configured feeds reconciled in %s (device verification %s, catalog load %s, source validation %s, %s)", time.Since(reconcileStarted).Round(time.Millisecond), deviceCheckDuration.Round(time.Millisecond), timings.CatalogLoad.Round(time.Millisecond), timings.SourceValidation.Round(time.Millisecond), saveTiming))
+	if reconcileErr != nil {
+		return applicationcatalog.RefreshReport{}, reconcileErr
+	}
 	if !refresh {
 		logger.Info(fmt.Sprintf("Reconciled %d source feeds", len(cfg.Sources)))
 		return applicationcatalog.RefreshReport{}, nil

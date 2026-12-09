@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	devicefs "github.com/HansMontana/podsync/internal/adapters/devicefs"
 	"github.com/HansMontana/podsync/internal/adapters/sqlitecatalog"
@@ -325,21 +326,44 @@ func openRepositoryModeWithLock(root string, readOnly bool, heldLock *devicefs.L
 }
 
 func reconcileState(repository applicationcatalog.Repository, cfg curation.Config) error {
+	_, err := reconcileStateWithTimings(repository, cfg)
+	return err
+}
+
+type reconciliationTimings struct {
+	CatalogLoad      time.Duration
+	SourceValidation time.Duration
+	CatalogSave      time.Duration
+	SaveAttempted    bool
+	Saved            bool
+}
+
+func reconcileStateWithTimings(repository applicationcatalog.Repository, cfg curation.Config) (reconciliationTimings, error) {
+	var timings reconciliationTimings
+	started := time.Now()
 	current, err := repository.Load()
+	timings.CatalogLoad = time.Since(started)
 	if err != nil {
-		return err
+		return timings, err
 	}
+	started = time.Now()
 	reconciled, err := cfg.EnsureSources(current)
+	timings.SourceValidation = time.Since(started)
 	if err != nil {
-		return err
+		return timings, err
 	}
 	if len(reconciled.Feeds) == len(current.Feeds) {
-		return nil
+		return timings, nil
 	}
-	if err := repository.Save(reconciled); err != nil {
-		return fmt.Errorf("save configured sources: %w", err)
+	timings.SaveAttempted = true
+	started = time.Now()
+	err = repository.Save(reconciled)
+	timings.CatalogSave = time.Since(started)
+	if err != nil {
+		return timings, fmt.Errorf("save configured sources: %w", err)
 	}
-	return nil
+	timings.Saved = true
+	return timings, nil
 }
 
 func refreshRequests(current catalog.Catalog, cfg curation.Config) ([]applicationcatalog.RefreshRequest, error) {

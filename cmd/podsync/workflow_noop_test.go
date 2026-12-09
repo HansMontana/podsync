@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/HansMontana/podsync/internal/adapters/devicefs"
 	"github.com/HansMontana/podsync/internal/adapters/sqlitecatalog"
@@ -110,6 +111,75 @@ func TestReconcileStateSavesWhenItAddsSources(t *testing.T) {
 		t.Fatalf("reconcile saves=%d feeds=%d, want one save and two feeds", repository.saves, len(repository.state.Feeds))
 	}
 }
+
+func TestReconcileStateTimingsSeparateLoadValidationAndOptionalSave(t *testing.T) {
+	cases := []struct {
+		name     string
+		config   curation.Config
+		wantSave bool
+	}{
+		{
+			name:   "unchanged sources",
+			config: curation.Config{Sources: []curation.SourceFeed{{ID: "news", URL: "https://example.com/news.xml"}}},
+		},
+		{
+			name: "new source",
+			config: curation.Config{Sources: []curation.SourceFeed{
+				{ID: "news", URL: "https://example.com/news.xml"},
+				{ID: "sports", URL: "https://example.com/sports.xml"},
+			}},
+			wantSave: true,
+		},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			repository := &delayedCatalogRepository{
+				state: catalog.Catalog{Feeds: []catalog.Feed{{ID: 1, Name: "news", URL: "https://example.com/news.xml"}}},
+				delay: 2 * time.Millisecond,
+			}
+			timings, err := reconcileStateWithTimings(repository, test.config)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if timings.CatalogLoad < time.Millisecond {
+				t.Fatalf("catalog load timing = %s, want a measured delay", timings.CatalogLoad)
+			}
+			if timings.SaveAttempted != test.wantSave {
+				t.Fatalf("save attempted=%v saves=%d, want save=%v", timings.SaveAttempted, repository.saves, test.wantSave)
+			}
+			if test.wantSave && timings.CatalogSave < time.Millisecond {
+				t.Fatalf("save duration = %s, want measured save", timings.CatalogSave)
+			}
+			wantSaveCalls := 0
+			if test.wantSave {
+				wantSaveCalls = 1
+			}
+			if repository.saves != wantSaveCalls {
+				t.Fatalf("save calls = %d, want save=%v", repository.saves, test.wantSave)
+			}
+		})
+	}
+}
+
+type delayedCatalogRepository struct {
+	state catalog.Catalog
+	delay time.Duration
+	saves int
+}
+
+func (repository *delayedCatalogRepository) Load() (catalog.Catalog, error) {
+	time.Sleep(repository.delay)
+	return repository.state, nil
+}
+
+func (repository *delayedCatalogRepository) Save(state catalog.Catalog) error {
+	time.Sleep(repository.delay)
+	repository.saves++
+	repository.state = state
+	return nil
+}
+
+func (*delayedCatalogRepository) Close() error { return nil }
 
 func TestRecoverPendingSyncConfigSkipsUnchangedCatalogSave(t *testing.T) {
 	layout := devicefs.Layout{Root: t.TempDir()}

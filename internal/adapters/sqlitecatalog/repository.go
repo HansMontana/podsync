@@ -365,23 +365,35 @@ func (r *SQLiteRepository) Save(state catalog.Catalog) error {
 		return fmt.Errorf("clear feeds: %w", err)
 	}
 
+	feedInsert, err := tx.Prepare(`
+		INSERT INTO feeds (id, name, url, etag, last_modified)
+		VALUES (?, ?, ?, ?, ?)
+	`)
+	if err != nil {
+		return fmt.Errorf("prepare feed save: %w", err)
+	}
 	for _, f := range state.Feeds {
-		_, err := tx.Exec(`
-			INSERT INTO feeds (id, name, url, etag, last_modified)
-			VALUES (?, ?, ?, ?, ?)
-		`, f.ID, f.Name, f.URL, f.ETag, f.LastModified)
+		_, err := feedInsert.Exec(f.ID, f.Name, f.URL, f.ETag, f.LastModified)
 		if err != nil {
+			_ = feedInsert.Close()
 			return fmt.Errorf("save feed %d: %w", f.ID, err)
 		}
 	}
+	if err := feedInsert.Close(); err != nil {
+		return fmt.Errorf("close feed save statement: %w", err)
+	}
 
+	episodeInsert, err := tx.Prepare(`
+		INSERT INTO episodes (
+			feed_id, guid, title, description, audio_url, audio_type, audio_length, published_at, duration, author
+		)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`)
+	if err != nil {
+		return fmt.Errorf("prepare episode save: %w", err)
+	}
 	for _, e := range state.Episodes {
-		_, err := tx.Exec(`
-			INSERT INTO episodes (
-				feed_id, guid, title, description, audio_url, audio_type, audio_length, published_at, duration, author
-			)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		`,
+		_, err := episodeInsert.Exec(
 			e.FeedID,
 			e.GUID,
 			e.Title,
@@ -394,8 +406,12 @@ func (r *SQLiteRepository) Save(state catalog.Catalog) error {
 			e.Author,
 		)
 		if err != nil {
+			_ = episodeInsert.Close()
 			return fmt.Errorf("save episode for feed %d: %w", e.FeedID, err)
 		}
+	}
+	if err := episodeInsert.Close(); err != nil {
+		return fmt.Errorf("close episode save statement: %w", err)
 	}
 
 	if err := tx.Commit(); err != nil {
