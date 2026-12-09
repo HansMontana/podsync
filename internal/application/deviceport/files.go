@@ -37,6 +37,7 @@ type PlaylistFile struct {
 
 type FileProgress struct {
 	Phase     string
+	Batch     int
 	Completed int
 	Total     int
 	Relative  string

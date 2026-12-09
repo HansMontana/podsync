@@ -49,7 +49,7 @@ func (progress *progressMilestones) Advance(completed int) (int, bool) {
 
 func progressCount(completed, total, percent int) string {
 	if percent <= 0 {
-		return fmt.Sprintf("%d/%d", completed, total)
+		return fmt.Sprintf("%d/%d (<1%%)", completed, total)
 	}
 	return fmt.Sprintf("%d/%d (%d%%)", completed, total, percent)
 }

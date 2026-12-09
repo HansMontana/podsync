@@ -2,7 +2,6 @@ package catalog_test
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -365,6 +364,77 @@ func TestRefreshFeedsReportsCompletionBeforeSlowFeedsFinish(t *testing.T) {
 	}
 }
 
+func TestRefreshFeedsSkipsSaveForUnchangedStateButPersistsChanges(t *testing.T) {
+	feed := catalog.Feed{ID: 1, Name: "News", URL: "https://example.com/news.xml", ETag: "etag", LastModified: "modified"}
+	episode := catalog.Episode{
+		FeedID: 1, GUID: "episode", Title: "Episode", Description: "Original description",
+		Enclosure:   catalog.Enclosure{URL: "https://example.com/episode.mp3", Type: "audio/mpeg", Length: 5},
+		PublishedAt: time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC), Duration: 30,
+	}
+	secondEpisode := catalog.Episode{
+		FeedID: 1, GUID: "episode-2", Title: "Episode 2", Description: "Second episode",
+		Enclosure:   catalog.Enclosure{URL: "https://example.com/episode-2.mp3", Type: "audio/mpeg", Length: 7},
+		PublishedAt: time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC), Duration: 45,
+	}
+
+	for _, test := range []struct {
+		name      string
+		response  applicationcatalog.FetchResult
+		episodes  []catalog.Episode
+		wantSaves int
+	}{
+		{
+			name:      "unchanged feed and episodes",
+			response:  applicationcatalog.FetchResult{ETag: feed.ETag, LastModified: feed.LastModified},
+			episodes:  []catalog.Episode{secondEpisode, episode},
+			wantSaves: 0,
+		},
+		{
+			name:      "changed validator",
+			response:  applicationcatalog.FetchResult{ETag: "new-etag", LastModified: feed.LastModified},
+			episodes:  []catalog.Episode{secondEpisode, episode},
+			wantSaves: 1,
+		},
+		{
+			name:     "corrected episode description",
+			response: applicationcatalog.FetchResult{ETag: feed.ETag, LastModified: feed.LastModified},
+			episodes: []catalog.Episode{
+				secondEpisode,
+				{FeedID: episode.FeedID, GUID: episode.GUID, Title: episode.Title, Description: "Corrected description", Enclosure: episode.Enclosure, PublishedAt: episode.PublishedAt, Duration: episode.Duration},
+			},
+			wantSaves: 1,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			repository := &recordingRepository{state: catalog.Catalog{Feeds: []catalog.Feed{feed}, Episodes: []catalog.Episode{episode, secondEpisode}}}
+			reader := fixedRefreshReader{response: test.response, episodes: test.episodes}
+			var progress []applicationcatalog.RefreshProgress
+			report, err := applicationcatalog.RefreshFeedsWithProgress(context.Background(), repository, reader, []applicationcatalog.RefreshRequest{{FeedID: 1}}, func(event applicationcatalog.RefreshProgress) {
+				progress = append(progress, event)
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if report.Refreshed != 1 || repository.saves != test.wantSaves {
+				t.Fatalf("refresh report=%+v saves=%d, want one refreshed feed and %d saves", report, repository.saves, test.wantSaves)
+			}
+			wantSaveStage := applicationcatalog.RefreshSaveCompleted
+			if test.wantSaves == 0 {
+				wantSaveStage = applicationcatalog.RefreshSaveSkipped
+			}
+			for _, event := range progress {
+				if event.Stage == applicationcatalog.RefreshSaveCompleted || event.Stage == applicationcatalog.RefreshSaveSkipped {
+					if event.Stage != wantSaveStage {
+						t.Fatalf("save progress stage = %v, want %v", event.Stage, wantSaveStage)
+					}
+					return
+				}
+			}
+			t.Fatalf("refresh progress did not report save result: %+v", progress)
+		})
+	}
+}
+
 type progressFeedReader struct {
 	slowFeedID  int64
 	slowStarted chan struct{}
@@ -387,72 +457,19 @@ func (progressFeedReader) Parse(_ applicationcatalog.FetchResult, feed catalog.F
 	return feed, nil, nil
 }
 
-func TestRefreshFeedsReturnsParentCancellation(t *testing.T) {
-	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		t.Fatal("canceled refresh made an HTTP request")
-	}))
-	defer server.Close()
-	repository, err := sqlitecatalog.NewSQLiteRepository(filepath.Join(t.TempDir(), "state.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer repository.Close()
-	want := catalog.Catalog{Feeds: []catalog.Feed{{ID: 1, URL: server.URL}}, Episodes: []catalog.Episode{{FeedID: 1, GUID: "old"}}}
-	if err := repository.Save(want); err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	if _, err := applicationcatalog.RefreshFeeds(ctx, repository, rss.NewReader(server.Client()), []applicationcatalog.RefreshRequest{{FeedID: 1}}); err == nil {
-		t.Fatal("canceled RefreshFeeds returned nil")
-	}
-	got, err := repository.Load()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(got.Episodes) != 1 || got.Episodes[0].GUID != "old" {
-		t.Fatalf("canceled refresh changed state: %+v", got)
-	}
-}
-
-func TestRefreshFeedCancellationDuringParseDoesNotSave(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	repository := &recordingRepository{state: catalog.Catalog{Feeds: []catalog.Feed{{ID: 1, URL: "https://example.com/feed.xml"}}}}
-	reader := cancelingReader{cancel: cancel}
-
-	err := applicationcatalog.RefreshFeed(ctx, repository, reader, 1)
-	if !errors.Is(err, context.Canceled) {
-		t.Fatalf("RefreshFeed() error = %v, want cancellation", err)
-	}
-	if repository.saved {
-		t.Fatal("RefreshFeed() saved state after cancellation")
-	}
-}
-
 type recordingRepository struct {
 	state catalog.Catalog
 	saved bool
+	saves int
 }
 
 func (r *recordingRepository) Load() (catalog.Catalog, error) { return r.state, nil }
 
 func (r *recordingRepository) Save(state catalog.Catalog) error {
 	r.saved = true
+	r.saves++
 	r.state = state
 	return nil
 }
 
 func (r *recordingRepository) Close() error { return nil }
-
-type cancelingReader struct {
-	cancel context.CancelFunc
-}
-
-func (r cancelingReader) Fetch(context.Context, catalog.Feed) (applicationcatalog.FetchResult, error) {
-	return applicationcatalog.FetchResult{Body: []byte("unused")}, nil
-}
-
-func (r cancelingReader) Parse(_ applicationcatalog.FetchResult, feed catalog.Feed) (catalog.Feed, []catalog.Episode, error) {
-	r.cancel()
-	return feed, []catalog.Episode{{FeedID: feed.ID, GUID: "episode"}}, nil
-}

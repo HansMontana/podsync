@@ -56,3 +56,12 @@ func TestFeedRefreshProgressUsesMilestonesAndReportsEveryFailure(t *testing.T) {
 		t.Fatalf("feed refresh progress started at zero:\n%s", output.String())
 	}
 }
+
+func TestFeedRefreshProgressReportsSkippedCatalogSave(t *testing.T) {
+	var output bytes.Buffer
+	progress := newFeedRefreshProgress(logging.New(&output).WithComponent("feed"), 1, nil)
+	progress.Handle(applicationcatalog.RefreshProgress{Stage: applicationcatalog.RefreshSaveSkipped})
+	if !strings.Contains(output.String(), "Refreshed catalog unchanged; save skipped") {
+		t.Fatalf("unchanged refresh save was not reported:\n%s", output.String())
+	}
+}

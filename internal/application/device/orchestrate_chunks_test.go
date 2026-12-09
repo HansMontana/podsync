@@ -251,6 +251,8 @@ func TestChunkedSyncRecoversAfterFinalizationInterruption(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			filePlanCalls := 0
 			finalFilePlanCalls := 0
+			copyBatches := make(map[int]struct{})
+			finalBatch := 0
 			options := EpisodeSyncOptions{
 				MediaOps: realMediaOperations(),
 				Files:    realDeviceFiles(),
@@ -264,7 +266,11 @@ func TestChunkedSyncRecoversAfterFinalizationInterruption(t *testing.T) {
 				},
 			}
 			err := EpisodesWithResolverAndProgressAndWarningsWithOptions(ctx, server.Client(), staging, root, episodes, playlists, initialManaged, nil, resolver, options, nil, func(progress FileProgress) {
+				if progress.Phase == "copy" {
+					copyBatches[progress.Batch] = struct{}{}
+				}
 				if progress.Phase == test.phase {
+					finalBatch = progress.Batch
 					cancel()
 				}
 			}, nil)
@@ -273,6 +279,18 @@ func TestChunkedSyncRecoversAfterFinalizationInterruption(t *testing.T) {
 			}
 			if filePlanCalls != 3 || finalFilePlanCalls != 1 {
 				t.Fatalf("file plan hooks called %d/%d times, want 3 chunk/final and 1 final-only", filePlanCalls, finalFilePlanCalls)
+			}
+			if len(copyBatches) != 2 {
+				t.Fatalf("copy progress batches = %v, want preparation batches 1 and 2", copyBatches)
+			}
+			if _, exists := copyBatches[1]; !exists {
+				t.Fatalf("copy progress did not identify batch 1: %v", copyBatches)
+			}
+			if _, exists := copyBatches[2]; !exists {
+				t.Fatalf("copy progress did not identify batch 2: %v", copyBatches)
+			}
+			if finalBatch != 3 {
+				t.Fatalf("finalization progress batch = %d, want 3", finalBatch)
 			}
 			pending, err := (devicefs.Layout{Root: root}).LoadPendingManagedPaths()
 			if err != nil {

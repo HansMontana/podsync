@@ -310,22 +310,8 @@ func syncDeviceContext(ctx context.Context, options syncOptions) error {
 	if cfg.Integrations.Rockbox.TagCacheUpdateMarker {
 		episodeOptions.BeforeMediaMutation = layout.SavePendingTagCacheUpdate
 	}
-	result, err := applicationdevice.EpisodesWithResolverAndProgressAndWarningsWithOptionsResult(ctx, mediaDownloadHTTPClient(httpClientFromContext(ctx)), tempDir, layout.Root, episodes, playlistFiles, managed, feedNames, resolver, episodeOptions, nil, func(progress applicationdevice.FileProgress) {
-		switch progress.Phase {
-		case "copy":
-			if logProgress(progress.Completed, progress.Total) {
-				logger.Info(fmt.Sprintf("Copied files: %d/%d", progress.Completed, progress.Total))
-			}
-		case "playlist":
-			if logProgress(progress.Completed, progress.Total) {
-				logger.Info(fmt.Sprintf("Wrote playlists: %d/%d", progress.Completed, progress.Total))
-			}
-		case "delete":
-			if logProgress(progress.Completed, progress.Total) {
-				logger.Info(fmt.Sprintf("Removed managed files: %d/%d", progress.Completed, progress.Total))
-			}
-		}
-	}, func(message string) {
+	fileProgress := newSyncFileProgressLogger(logger)
+	result, err := applicationdevice.EpisodesWithResolverAndProgressAndWarningsWithOptionsResult(ctx, mediaDownloadHTTPClient(httpClientFromContext(ctx)), tempDir, layout.Root, episodes, playlistFiles, managed, feedNames, resolver, episodeOptions, nil, fileProgress.Handle, func(message string) {
 		logger.Warn(message)
 	})
 	preparationReport.Finish(err)
@@ -407,8 +393,4 @@ func prepareTempDirectory(parent string) (string, error) {
 		return "", fmt.Errorf("create per-run temporary directory: %w", err)
 	}
 	return runDir, nil
-}
-
-func logProgress(completed, total int) bool {
-	return completed == 1 || completed == total || completed%50 == 0
 }

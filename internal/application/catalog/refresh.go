@@ -97,6 +97,7 @@ func RefreshFeedsWithProgress(ctx context.Context, repository Repository, reader
 	if err != nil {
 		return RefreshReport{}, fmt.Errorf("load state for feed refresh: %w", err)
 	}
+	original := snapshotCatalog(current)
 	if progress != nil {
 		progress(RefreshProgress{Stage: RefreshStateLoadCompleted, Elapsed: time.Since(stateLoadStarted)})
 		if len(requests) > 0 {
@@ -129,18 +130,70 @@ func RefreshFeedsWithProgress(ctx context.Context, repository Repository, reader
 		if err := ctx.Err(); err != nil {
 			return RefreshReport{}, err
 		}
-		if progress != nil {
-			progress(RefreshProgress{Stage: RefreshSaveStarted})
+		if sameCatalog(original, current) {
+			if progress != nil {
+				progress(RefreshProgress{Stage: RefreshSaveSkipped})
+			}
+		} else {
+			if progress != nil {
+				progress(RefreshProgress{Stage: RefreshSaveStarted})
+			}
+			saveStarted := time.Now()
+			if err := repository.Save(current); err != nil {
+				return RefreshReport{}, fmt.Errorf("save refreshed feeds: %w", err)
+			}
+			if progress != nil {
+				progress(RefreshProgress{Stage: RefreshSaveCompleted, Elapsed: time.Since(saveStarted)})
+			}
 		}
-		saveStarted := time.Now()
-		if err := repository.Save(current); err != nil {
-			return RefreshReport{}, fmt.Errorf("save refreshed feeds: %w", err)
-		}
-		if progress != nil {
-			progress(RefreshProgress{Stage: RefreshSaveCompleted, Elapsed: time.Since(saveStarted)})
-		}
+	} else if len(requests) > 0 && progress != nil {
+		progress(RefreshProgress{Stage: RefreshSaveSkipped})
 	}
 	return RefreshReport{Refreshed: len(requests) - len(failures), Failures: failures}, nil
+}
+
+// snapshotCatalog retains feeds while ApplyRefresh replaces feed entries and episode slices.
+func snapshotCatalog(current domaincatalog.Catalog) domaincatalog.Catalog {
+	return domaincatalog.Catalog{
+		Feeds:    append([]domaincatalog.Feed(nil), current.Feeds...),
+		Episodes: current.Episodes,
+	}
+}
+
+// sameCatalog compares persisted episode content by identity, independent of RSS ordering.
+func sameCatalog(first, second domaincatalog.Catalog) bool {
+	if len(first.Feeds) != len(second.Feeds) || len(first.Episodes) != len(second.Episodes) {
+		return false
+	}
+	for index, feed := range first.Feeds {
+		if second.Feeds[index] != feed {
+			return false
+		}
+	}
+	episodes := make(map[string]*domaincatalog.Episode, len(first.Episodes))
+	for index := range first.Episodes {
+		episode := &first.Episodes[index]
+		episodes[episode.IdentityKey()] = episode
+	}
+	for index := range second.Episodes {
+		episode := &second.Episodes[index]
+		previous, exists := episodes[episode.IdentityKey()]
+		if !exists || !sameEpisode(*previous, *episode) {
+			return false
+		}
+	}
+	return true
+}
+
+func sameEpisode(first, second domaincatalog.Episode) bool {
+	return first.FeedID == second.FeedID &&
+		first.GUID == second.GUID &&
+		first.Title == second.Title &&
+		first.Author == second.Author &&
+		first.Description == second.Description &&
+		first.Enclosure == second.Enclosure &&
+		first.PublishedAt.Equal(second.PublishedAt) &&
+		first.Duration == second.Duration
 }
 
 const refreshWorkers = 4
@@ -263,6 +316,7 @@ const (
 	RefreshApplyCompleted
 	RefreshSaveStarted
 	RefreshSaveCompleted
+	RefreshSaveSkipped
 )
 
 func (r RefreshReport) FailureError() error {

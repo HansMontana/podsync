@@ -111,8 +111,10 @@ func EpisodesWithResolverAndProgressAndWarningsWithOptionsResult(ctx context.Con
 	reportPreparation(options.ReportPreparation, PreparationEvent{Stage: PreparationStarted, Total: len(episodes)})
 	mediaChanged := false
 	skipped := make(map[string]struct{})
+	batchNumber := 0
 	for _, chunk := range plan.chunks {
-		changed, err := syncEpisodeBatch(ctx, client, stagingDir, deviceRoot, chunk, nil, nil, feedNames, resolver, options, skipped, preparationProgress, fileProgress, warning, false)
+		batchNumber++
+		changed, err := syncEpisodeBatch(ctx, client, stagingDir, deviceRoot, chunk, nil, nil, feedNames, resolver, options, skipped, preparationProgress, fileProgress, warning, false, batchNumber)
 		if err != nil {
 			return EpisodeSyncResult{MediaChanged: mediaChanged || changed}, fmt.Errorf("apply episode chunk: %w", err)
 		}
@@ -133,13 +135,15 @@ func EpisodesWithResolverAndProgressAndWarningsWithOptionsResult(ctx context.Con
 		})
 	}
 	for _, chunk := range episodePreparationChunks(late) {
-		changed, err := syncEpisodeBatch(ctx, client, stagingDir, deviceRoot, chunk, nil, nil, feedNames, resolver, options, skipped, preparationProgress, fileProgress, warning, false)
+		batchNumber++
+		changed, err := syncEpisodeBatch(ctx, client, stagingDir, deviceRoot, chunk, nil, nil, feedNames, resolver, options, skipped, preparationProgress, fileProgress, warning, false, batchNumber)
 		if err != nil {
 			return EpisodeSyncResult{MediaChanged: mediaChanged || changed}, fmt.Errorf("apply revalidated episode chunk: %w", err)
 		}
 		mediaChanged = mediaChanged || changed
 	}
-	changed, err := syncEpisodeBatch(ctx, client, stagingDir, deviceRoot, plan.episodes, playlists, managed, feedNames, resolver, options, skipped, preparationProgress, fileProgress, warning, true)
+	batchNumber++
+	changed, err := syncEpisodeBatch(ctx, client, stagingDir, deviceRoot, plan.episodes, playlists, managed, feedNames, resolver, options, skipped, preparationProgress, fileProgress, warning, true, batchNumber)
 	if err != nil {
 		return EpisodeSyncResult{MediaChanged: mediaChanged || changed}, err
 	}
@@ -155,7 +159,7 @@ func EpisodesWithResolverAndProgressAndWarningsWithOptionsResult(ctx context.Con
 	return EpisodeSyncResult{MediaChanged: mediaChanged}, nil
 }
 
-func syncEpisodeBatch(ctx context.Context, client *http.Client, stagingDir, deviceRoot string, items []*episodePreparation, playlists []PlaylistFile, managed []string, feedNames map[int64]string, resolver PathResolver, options EpisodeSyncOptions, skipped map[string]struct{}, progress *preparationProgress, fileProgress FileProgressFunc, warning WarningFunc, final bool) (bool, error) {
+func syncEpisodeBatch(ctx context.Context, client *http.Client, stagingDir, deviceRoot string, items []*episodePreparation, playlists []PlaylistFile, managed []string, feedNames map[int64]string, resolver PathResolver, options EpisodeSyncOptions, skipped map[string]struct{}, progress *preparationProgress, fileProgress FileProgressFunc, warning WarningFunc, final bool, batchNumber int) (bool, error) {
 	var copies []FileCopy
 	var keep []string
 	var staged []string
@@ -388,7 +392,15 @@ func syncEpisodeBatch(ctx context.Context, client *http.Client, stagingDir, devi
 	if err := prepareMediaMutation(plan, options); err != nil {
 		return false, err
 	}
-	if err := options.Files.ApplyFilePlan(ctx, deviceRoot, plan, fileProgress); err != nil {
+	batchProgress := fileProgress
+	if fileProgress != nil {
+		reportProgress := fileProgress
+		batchProgress = func(current FileProgress) {
+			current.Batch = batchNumber
+			reportProgress(current)
+		}
+	}
+	if err := options.Files.ApplyFilePlan(ctx, deviceRoot, plan, batchProgress); err != nil {
 		return false, fmt.Errorf("apply episode sync plan: %w", err)
 	}
 	return mediaChanged(plan), nil

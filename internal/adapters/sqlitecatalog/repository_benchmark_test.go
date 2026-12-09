@@ -10,6 +10,59 @@ import (
 )
 
 func BenchmarkSQLiteRepositorySaveWith23398Episodes(b *testing.B) {
+	state := catalogWith23398Episodes()
+
+	repository, err := NewSQLiteRepository(filepath.Join(b.TempDir(), "state.db"))
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer repository.Close()
+	if err := repository.Save(state); err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	b.ReportMetric(float64(len(state.Episodes)), "episodes/op")
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if err := repository.Save(state); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func BenchmarkSQLiteRepositoryLoadWith23398Episodes(b *testing.B) {
+	state := catalogWith23398Episodes()
+	repository, err := NewSQLiteRepository(filepath.Join(b.TempDir(), "state.db"))
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer repository.Close()
+	if err := repository.Save(state); err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	b.ReportMetric(float64(len(state.Episodes)), "episodes/op")
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if _, err := repository.Load(); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func BenchmarkCatalogValidateWith23398Episodes(b *testing.B) {
+	state := catalogWith23398Episodes()
+	b.ReportAllocs()
+	b.ReportMetric(float64(len(state.Episodes)), "episodes/op")
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if err := state.Validate(); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func catalogWith23398Episodes() catalog.Catalog {
 	const feedCount = 49
 	const episodeCount = 23_398
 	state := catalog.Catalog{
@@ -30,21 +83,5 @@ func BenchmarkSQLiteRepositorySaveWith23398Episodes(b *testing.B) {
 			PublishedAt: time.Unix(int64(i), 0).UTC(),
 		}
 	}
-
-	repository, err := NewSQLiteRepository(filepath.Join(b.TempDir(), "state.db"))
-	if err != nil {
-		b.Fatal(err)
-	}
-	defer repository.Close()
-	if err := repository.Save(state); err != nil {
-		b.Fatal(err)
-	}
-	b.ReportAllocs()
-	b.ReportMetric(float64(len(state.Episodes)), "episodes/op")
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		if err := repository.Save(state); err != nil {
-			b.Fatal(err)
-		}
-	}
+	return state
 }
