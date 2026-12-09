@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/HansMontana/podsync/internal/adapters/logging"
 	applicationdevice "github.com/HansMontana/podsync/internal/application/device"
@@ -19,6 +20,7 @@ type syncPreparationReport struct {
 	compared             int
 	planned              applicationdevice.PreparationSummary
 	comparisonOK         bool
+	repairMetadata       bool
 	lateCacheCandidates  int
 	lateDownloads        int
 	acquisitionTotal     int
@@ -38,9 +40,9 @@ type syncPreparationReport struct {
 	failed               int
 }
 
-func newSyncPreparationReport(logger *logging.Logger, total int, feedNames map[int64]string) *syncPreparationReport {
+func newSyncPreparationReport(logger *logging.Logger, total int, feedNames map[int64]string, repairMetadata bool) *syncPreparationReport {
 	return &syncPreparationReport{
-		logger: logger, total: total, feedNames: feedNames,
+		logger: logger, total: total, feedNames: feedNames, repairMetadata: repairMetadata,
 		terminal: make(map[string]struct{}, total), comparisonProgress: newProgressMilestones(total),
 	}
 }
@@ -51,6 +53,9 @@ func (report *syncPreparationReport) Handle(event applicationdevice.PreparationE
 		report.compared = event.Completed
 		if event.Completed == 0 {
 			report.comparisonProgress.Start()
+			if report.repairMetadata && event.Total > 0 {
+				report.logger.Info("Checking existing MP3 tags for repair during comparison")
+			}
 		} else if percent, ok := report.comparisonProgress.Advance(event.Completed); ok {
 			report.logger.Info(fmt.Sprintf("Comparing episodes: %s", progressCount(event.Completed, event.Total, percent)))
 		}
@@ -58,7 +63,7 @@ func (report *syncPreparationReport) Handle(event applicationdevice.PreparationE
 		report.planned = event.Summary
 		report.comparisonOK = true
 		report.acquisitionTotal = event.Summary.CacheCandidates + event.Summary.DownloadsNeeded
-		report.logger.Info(fmt.Sprintf("Episode comparison complete (planned): on-device %d, repair existing %d, cache candidates %d, require download %d", event.Summary.OnDevice, event.Summary.RepairExisting, event.Summary.CacheCandidates, event.Summary.DownloadsNeeded))
+		report.logger.Info(fmt.Sprintf("Episode comparison complete in %s (planned): on-device %d, repair existing %d, cache candidates %d, require download %d", event.Duration.Round(time.Millisecond), event.Summary.OnDevice, event.Summary.RepairExisting, event.Summary.CacheCandidates, event.Summary.DownloadsNeeded))
 	case applicationdevice.PreparationReclassified:
 		switch event.Action {
 		case applicationdevice.PreparationCache:
@@ -70,6 +75,10 @@ func (report *syncPreparationReport) Handle(event applicationdevice.PreparationE
 		}
 	case applicationdevice.PreparationStarted:
 		report.logger.Info("Preparing episode media")
+	case applicationdevice.PreparationRevalidationStarted:
+		report.logger.Info("Revalidating existing device media")
+	case applicationdevice.PreparationRevalidationCompleted:
+		report.logger.Info(fmt.Sprintf("Existing device media revalidated in %s", event.Duration.Round(time.Millisecond)))
 	case applicationdevice.PreparationAcquired:
 		if event.Source == "" {
 			return

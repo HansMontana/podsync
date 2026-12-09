@@ -60,6 +60,8 @@ func runUpdate(ctx context.Context, options updateOptions) error {
 	logger := logging.New(os.Stderr).WithComponent("update")
 	started := time.Now()
 	logger.Info("Starting update")
+	deviceSetupStarted := time.Now()
+	logger.Info("Preparing device access")
 	resolvedRoot, identity, err := devicefs.ResolveRootIdentity(options.deviceRoot)
 	if err != nil {
 		return err
@@ -80,6 +82,7 @@ func runUpdate(ctx context.Context, options updateOptions) error {
 	if options.lock == nil {
 		defer lock.Close()
 	}
+	logger.Info(fmt.Sprintf("Device access ready in %s", time.Since(deviceSetupStarted).Round(time.Millisecond)))
 	refreshReport, err := reconcileDeviceWithLockContext(ctx, resolvedRoot, "", true, lock)
 	if err != nil {
 		return fmt.Errorf("update refresh: %w", err)

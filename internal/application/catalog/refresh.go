@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"time"
 
 	domaincatalog "github.com/HansMontana/podsync/internal/domain/catalog"
 )
@@ -85,32 +86,58 @@ func RefreshFeeds(ctx context.Context, repository Repository, reader FeedReader,
 	return RefreshFeedsWithProgress(ctx, repository, reader, requests, nil)
 }
 
-// RefreshFeedsWithProgress reports each feed as its fetch and parse finishes.
+// RefreshFeedsWithProgress reports loading, feed, apply, and save phases.
 // Progress callbacks are serialized and may run before refreshed state is saved.
 func RefreshFeedsWithProgress(ctx context.Context, repository Repository, reader FeedReader, requests []RefreshRequest, progress RefreshProgressFunc) (RefreshReport, error) {
+	if progress != nil {
+		progress(RefreshProgress{Stage: RefreshStateLoadStarted})
+	}
+	stateLoadStarted := time.Now()
 	current, err := repository.Load()
 	if err != nil {
 		return RefreshReport{}, fmt.Errorf("load state for feed refresh: %w", err)
+	}
+	if progress != nil {
+		progress(RefreshProgress{Stage: RefreshStateLoadCompleted, Elapsed: time.Since(stateLoadStarted)})
+		if len(requests) > 0 {
+			progress(RefreshProgress{Stage: RefreshFetchStarted, Total: len(requests)})
+		}
 	}
 	results, failures, err := fetchRefreshResults(ctx, reader, current, requests, progress)
 	if err != nil {
 		return RefreshReport{}, err
 	}
-	for _, result := range results {
-		if err := ctx.Err(); err != nil {
-			return RefreshReport{}, err
+	if len(results) > 0 {
+		if progress != nil {
+			progress(RefreshProgress{Stage: RefreshApplyStarted})
 		}
-		current, err = domaincatalog.ApplyRefresh(current, result)
-		if err != nil {
-			return RefreshReport{}, err
+		applyStarted := time.Now()
+		for _, result := range results {
+			if err := ctx.Err(); err != nil {
+				return RefreshReport{}, err
+			}
+			current, err = domaincatalog.ApplyRefresh(current, result)
+			if err != nil {
+				return RefreshReport{}, err
+			}
+		}
+		if progress != nil {
+			progress(RefreshProgress{Stage: RefreshApplyCompleted, Elapsed: time.Since(applyStarted)})
 		}
 	}
 	if len(results) > 0 {
 		if err := ctx.Err(); err != nil {
 			return RefreshReport{}, err
 		}
+		if progress != nil {
+			progress(RefreshProgress{Stage: RefreshSaveStarted})
+		}
+		saveStarted := time.Now()
 		if err := repository.Save(current); err != nil {
 			return RefreshReport{}, fmt.Errorf("save refreshed feeds: %w", err)
+		}
+		if progress != nil {
+			progress(RefreshProgress{Stage: RefreshSaveCompleted, Elapsed: time.Since(saveStarted)})
 		}
 	}
 	return RefreshReport{Refreshed: len(requests) - len(failures), Failures: failures}, nil
@@ -175,7 +202,7 @@ func fetchRefreshResults(ctx context.Context, reader FeedReader, current domainc
 				if progress != nil && parentCtx.Err() == nil {
 					progressMu.Lock()
 					progressCompleted++
-					progress(RefreshProgress{Completed: progressCompleted, Total: len(requests), FeedID: request.FeedID, Err: err})
+					progress(RefreshProgress{Stage: RefreshFeedCompleted, Completed: progressCompleted, Total: len(requests), FeedID: request.FeedID, Err: err})
 					progressMu.Unlock()
 				}
 			}
@@ -215,13 +242,28 @@ type RefreshReport struct {
 }
 
 type RefreshProgress struct {
+	Stage     RefreshProgressStage
 	Completed int
 	Total     int
 	FeedID    int64
 	Err       error
+	Elapsed   time.Duration
 }
 
 type RefreshProgressFunc func(RefreshProgress)
+
+type RefreshProgressStage uint8
+
+const (
+	RefreshStateLoadStarted RefreshProgressStage = iota + 1
+	RefreshStateLoadCompleted
+	RefreshFetchStarted
+	RefreshFeedCompleted
+	RefreshApplyStarted
+	RefreshApplyCompleted
+	RefreshSaveStarted
+	RefreshSaveCompleted
+)
 
 func (r RefreshReport) FailureError() error {
 	if len(r.Failures) == 0 {

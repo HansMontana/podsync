@@ -1,6 +1,8 @@
 package device
 
 import (
+	"time"
+
 	"github.com/HansMontana/podsync/internal/application/deviceport"
 	"github.com/HansMontana/podsync/internal/domain/catalog"
 )
@@ -27,6 +29,8 @@ const (
 	PreparationEpisodeReady
 	PreparationEpisodeSkipped
 	PreparationEpisodeFailed
+	PreparationRevalidationStarted
+	PreparationRevalidationCompleted
 )
 
 type PreparationSummary struct {
@@ -45,6 +49,7 @@ type PreparationEvent struct {
 	Source    deviceport.MediaSource
 	Summary   PreparationSummary
 	Err       error
+	Duration  time.Duration
 }
 
 type PreparationReporter func(PreparationEvent)

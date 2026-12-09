@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"time"
 
 	"github.com/HansMontana/podsync/internal/application/deviceport"
 	"github.com/HansMontana/podsync/internal/domain/catalog"
@@ -117,9 +118,19 @@ func EpisodesWithResolverAndProgressAndWarningsWithOptionsResult(ctx context.Con
 		}
 		mediaChanged = mediaChanged || changed
 	}
+	revalidationStarted := time.Now()
+	if plan.summary.OnDevice > 0 {
+		reportPreparation(options.ReportPreparation, PreparationEvent{Stage: PreparationRevalidationStarted, Total: plan.summary.OnDevice})
+	}
 	late, err := revalidateDeviceReuse(ctx, deviceRoot, plan.episodes, resolver, signatures, options, warning)
 	if err != nil {
 		return EpisodeSyncResult{MediaChanged: mediaChanged}, err
+	}
+	if plan.summary.OnDevice > 0 {
+		reportPreparation(options.ReportPreparation, PreparationEvent{
+			Stage: PreparationRevalidationCompleted, Total: plan.summary.OnDevice,
+			Duration: time.Since(revalidationStarted),
+		})
 	}
 	for _, chunk := range episodePreparationChunks(late) {
 		changed, err := syncEpisodeBatch(ctx, client, stagingDir, deviceRoot, chunk, nil, nil, feedNames, resolver, options, skipped, preparationProgress, fileProgress, warning, false)

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"sort"
+	"time"
 
 	"github.com/HansMontana/podsync/internal/application/deviceport"
 	"github.com/HansMontana/podsync/internal/domain/catalog"
@@ -38,6 +39,7 @@ type episodePreparationPlan struct {
 
 func planEpisodePreparation(ctx context.Context, deviceRoot string, episodes []catalog.Episode, resolver PathResolver, signatures map[string]string, options EpisodeSyncOptions, warning WarningFunc) (*episodePreparationPlan, error) {
 	plan := &episodePreparationPlan{episodes: make([]*episodePreparation, 0, len(episodes))}
+	comparisonStarted := time.Now()
 	reportPreparation(options.ReportPreparation, PreparationEvent{Stage: PreparationComparing, Total: len(episodes)})
 	for index, current := range episodes {
 		if err := ctx.Err(); err != nil {
@@ -102,7 +104,10 @@ func planEpisodePreparation(ctx context.Context, deviceRoot string, episodes []c
 		})
 	}
 	plan.chunks = episodePreparationChunks(plan.episodes)
-	reportPreparation(options.ReportPreparation, PreparationEvent{Stage: PreparationCompared, Total: len(episodes), Summary: plan.summary})
+	reportPreparation(options.ReportPreparation, PreparationEvent{
+		Stage: PreparationCompared, Total: len(episodes), Summary: plan.summary,
+		Duration: time.Since(comparisonStarted),
+	})
 	return plan, nil
 }
 

@@ -88,15 +88,20 @@ func syncDeviceContext(ctx context.Context, options syncOptions) error {
 			options.cacheMaxBytes = 0
 		}
 	}
+	logger.Info("Opening sync device state")
+	openStarted := time.Now()
 	layout, repository, cfg, err := openDeviceWithLock(deviceRoot, "", dryRun, false, options.lock)
 	if err != nil {
 		return err
 	}
 	defer repository.Close()
+	logger.Info(fmt.Sprintf("Sync device state opened in %s", time.Since(openStarted).Round(time.Millisecond)))
+	stateLoadStarted := time.Now()
 	current, err := repository.Load()
 	if err != nil {
 		return err
 	}
+	logger.Info(fmt.Sprintf("Loaded device catalog in %s", time.Since(stateLoadStarted).Round(time.Millisecond)))
 	feedCount := len(current.Feeds)
 	current, err = cfg.EnsureSources(current)
 	if err != nil {
@@ -271,7 +276,7 @@ func syncDeviceContext(ctx context.Context, options syncOptions) error {
 		}
 		return nil
 	}
-	preparationReport := newSyncPreparationReport(logger, len(episodes), feedNames)
+	preparationReport := newSyncPreparationReport(logger, len(episodes), feedNames, options.repairMetadata)
 	episodeOptions := applicationdevice.EpisodeSyncOptions{
 		VerifyMedia:         options.repairMetadata,
 		ReportPreparation:   preparationReport.Handle,

@@ -199,12 +199,46 @@ func TestRefreshFeedsPersistsMultipleFeedsOnce(t *testing.T) {
 	if err := repository.Save(catalog.Catalog{Feeds: []catalog.Feed{{ID: 1, URL: servers.URL + "/one"}, {ID: 2, URL: servers.URL + "/two"}}}); err != nil {
 		t.Fatal(err)
 	}
-	report, err := applicationcatalog.RefreshFeeds(context.Background(), repository, rss.NewReader(servers.Client()), []applicationcatalog.RefreshRequest{{FeedID: 1}, {FeedID: 2}})
+	var progress []applicationcatalog.RefreshProgress
+	report, err := applicationcatalog.RefreshFeedsWithProgress(
+		context.Background(), repository, rss.NewReader(servers.Client()),
+		[]applicationcatalog.RefreshRequest{{FeedID: 1}, {FeedID: 2}},
+		func(event applicationcatalog.RefreshProgress) { progress = append(progress, event) },
+	)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if report.Refreshed != 2 || len(report.Failures) != 0 {
 		t.Fatalf("got refresh report %+v", report)
+	}
+	if len(progress) != 9 {
+		t.Fatalf("refresh progress events = %+v, want state, feed, apply, and save phase boundaries", progress)
+	}
+	wantInitialStages := []applicationcatalog.RefreshProgressStage{
+		applicationcatalog.RefreshStateLoadStarted,
+		applicationcatalog.RefreshStateLoadCompleted,
+		applicationcatalog.RefreshFetchStarted,
+		applicationcatalog.RefreshFeedCompleted,
+		applicationcatalog.RefreshFeedCompleted,
+	}
+	for i, want := range wantInitialStages {
+		if progress[i].Stage != want {
+			t.Fatalf("refresh progress event %d = %+v, want stage %v", i, progress[i], want)
+		}
+	}
+	wantPhases := []applicationcatalog.RefreshProgressStage{
+		applicationcatalog.RefreshApplyStarted,
+		applicationcatalog.RefreshApplyCompleted,
+		applicationcatalog.RefreshSaveStarted,
+		applicationcatalog.RefreshSaveCompleted,
+	}
+	for i, want := range wantPhases {
+		if progress[i+5].Stage != want {
+			t.Fatalf("refresh phase event %d = %+v, want stage %v", i+5, progress[i+5], want)
+		}
+	}
+	if progress[1].Elapsed < 0 || progress[6].Elapsed < 0 || progress[8].Elapsed < 0 {
+		t.Fatalf("refresh phase durations must be non-negative: %+v", progress)
 	}
 	got, err := repository.Load()
 	if err != nil {
@@ -245,11 +279,17 @@ func TestRefreshFeedsPersistsSuccessfulResultsAndReportsFailures(t *testing.T) {
 	if report.Refreshed != 1 || len(report.Failures) != 1 || report.Failures[0].FeedID != 2 {
 		t.Fatalf("got refresh report %+v", report)
 	}
-	if len(progress) != 2 {
-		t.Fatalf("refresh progress events = %+v, want one event per feed", progress)
+	var feedProgress []applicationcatalog.RefreshProgress
+	for _, event := range progress {
+		if event.Stage == applicationcatalog.RefreshFeedCompleted {
+			feedProgress = append(feedProgress, event)
+		}
+	}
+	if len(feedProgress) != 2 {
+		t.Fatalf("feed refresh progress events = %+v, want one event per feed", feedProgress)
 	}
 	var reportedFailure bool
-	for _, event := range progress {
+	for _, event := range feedProgress {
 		if event.FeedID == 2 && event.Err != nil {
 			reportedFailure = true
 		}
@@ -283,7 +323,11 @@ func TestRefreshFeedsReportsCompletionBeforeSlowFeedsFinish(t *testing.T) {
 		_, err := applicationcatalog.RefreshFeedsWithProgress(
 			context.Background(), repository, reader,
 			[]applicationcatalog.RefreshRequest{{FeedID: 1}, {FeedID: 2}},
-			func(event applicationcatalog.RefreshProgress) { events <- event },
+			func(event applicationcatalog.RefreshProgress) {
+				if event.Stage == applicationcatalog.RefreshFeedCompleted {
+					events <- event
+				}
+			},
 		)
 		result <- err
 	}()

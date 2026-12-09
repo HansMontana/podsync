@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"time"
 
 	devicefs "github.com/HansMontana/podsync/internal/adapters/devicefs"
 	"github.com/HansMontana/podsync/internal/adapters/rss"
@@ -255,21 +256,29 @@ func reconcile(ctx context.Context, args []string, refresh bool) error {
 
 func reconcileDeviceWithLockContext(ctx context.Context, deviceRoot, configPath string, refresh bool, lock *devicefs.Lock) (applicationcatalog.RefreshReport, error) {
 	logger := commandLogger("feed")
+	logger.Info("Opening device state and configuration")
+	openStarted := time.Now()
 	_, repository, cfg, verify, err := openMutatingDevice(deviceRoot, configPath, true, lock)
 	if err != nil {
 		return applicationcatalog.RefreshReport{}, err
 	}
 	defer repository.Close()
+	logger.Info(fmt.Sprintf("Device state opened in %s", time.Since(openStarted).Round(time.Millisecond)))
+	reconcileStarted := time.Now()
+	logger.Info("Reconciling configured source feeds")
 	if err := verify(); err != nil {
 		return applicationcatalog.RefreshReport{}, err
 	}
 	if err := reconcileState(repository, cfg); err != nil {
 		return applicationcatalog.RefreshReport{}, err
 	}
+	logger.Info(fmt.Sprintf("Configured feeds reconciled in %s", time.Since(reconcileStarted).Round(time.Millisecond)))
 	if !refresh {
 		logger.Info(fmt.Sprintf("Reconciled %d source feeds", len(cfg.Sources)))
 		return applicationcatalog.RefreshReport{}, nil
 	}
+	logger.Info("Preparing feed refresh requests")
+	requestSetupStarted := time.Now()
 	current, err := repository.Load()
 	if err != nil {
 		return applicationcatalog.RefreshReport{}, err
@@ -278,6 +287,7 @@ func reconcileDeviceWithLockContext(ctx context.Context, deviceRoot, configPath 
 	if err != nil {
 		return applicationcatalog.RefreshReport{}, err
 	}
+	logger.Info(fmt.Sprintf("Prepared %d feed refresh requests in %s", len(requests), time.Since(requestSetupStarted).Round(time.Millisecond)))
 	sourceIDs := make(map[int64]string, len(requests))
 	for index, request := range requests {
 		if index < len(cfg.Sources) {

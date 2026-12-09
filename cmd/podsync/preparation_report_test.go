@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/HansMontana/podsync/internal/adapters/logging"
 	applicationdevice "github.com/HansMontana/podsync/internal/application/device"
@@ -15,7 +16,7 @@ import (
 
 func TestPreparationReportSeparatesCacheCandidatesFromCompletedSources(t *testing.T) {
 	var output bytes.Buffer
-	report := newSyncPreparationReport(logging.New(&output), 2, map[int64]string{1: "News"})
+	report := newSyncPreparationReport(logging.New(&output), 2, map[int64]string{1: "News"}, false)
 	deviceEpisode := catalog.Episode{FeedID: 1, GUID: "device"}
 	cacheEpisode := catalog.Episode{FeedID: 1, GUID: "cache"}
 	report.Handle(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationComparing, Total: 2})
@@ -49,7 +50,7 @@ func TestPreparationReportSeparatesCacheCandidatesFromCompletedSources(t *testin
 
 func TestPreparationReportExplainsSyncWithoutMediaRetrieval(t *testing.T) {
 	var output bytes.Buffer
-	report := newSyncPreparationReport(logging.New(&output), 1, nil)
+	report := newSyncPreparationReport(logging.New(&output), 1, nil, false)
 	episode := catalog.Episode{FeedID: 1, GUID: "already-on-device"}
 	report.Handle(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationComparing, Completed: 1, Total: 1, Episode: episode})
 	report.Handle(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationCompared, Total: 1, Summary: applicationdevice.PreparationSummary{OnDevice: 1}})
@@ -64,7 +65,7 @@ func TestPreparationReportExplainsSyncWithoutMediaRetrieval(t *testing.T) {
 
 func TestPreparationReportCountsFailedAndUnattemptedEpisodes(t *testing.T) {
 	var output bytes.Buffer
-	report := newSyncPreparationReport(logging.New(&output), 3, nil)
+	report := newSyncPreparationReport(logging.New(&output), 3, nil, false)
 	first := catalog.Episode{FeedID: 1, GUID: "first"}
 	second := catalog.Episode{FeedID: 1, GUID: "second"}
 	report.Handle(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationCompared, Total: 3, Summary: applicationdevice.PreparationSummary{DownloadsNeeded: 3}})
@@ -81,7 +82,7 @@ func TestPreparationReportCountsFailedAndUnattemptedEpisodes(t *testing.T) {
 
 func TestPreparationAcquisitionMessagesCountOnlyCacheAndDownloads(t *testing.T) {
 	var output bytes.Buffer
-	report := newSyncPreparationReport(logging.New(&output), 1203, map[int64]string{1: "News"})
+	report := newSyncPreparationReport(logging.New(&output), 1203, map[int64]string{1: "News"}, false)
 	report.Handle(applicationdevice.PreparationEvent{
 		Stage: applicationdevice.PreparationCompared,
 		Total: 1203,
@@ -147,7 +148,7 @@ func TestPreparationAcquisitionMessagesCountOnlyCacheAndDownloads(t *testing.T) 
 
 func TestLateReclassificationExtendsAcquisitionDenominator(t *testing.T) {
 	var output bytes.Buffer
-	report := newSyncPreparationReport(logging.New(&output), 4, map[int64]string{1: "News"})
+	report := newSyncPreparationReport(logging.New(&output), 4, map[int64]string{1: "News"}, false)
 	report.Handle(applicationdevice.PreparationEvent{
 		Stage:   applicationdevice.PreparationCompared,
 		Total:   4,
@@ -199,7 +200,7 @@ func TestEpisodeLabelUsesFeedAndTitleAndLimitsLength(t *testing.T) {
 func TestComparisonProgressStartsAtFirstEpisodeThenTwentyPercentMilestones(t *testing.T) {
 	const total = 1202
 	var output bytes.Buffer
-	report := newSyncPreparationReport(logging.New(&output), total, nil)
+	report := newSyncPreparationReport(logging.New(&output), total, nil, false)
 	report.Handle(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationComparing, Total: total})
 	for completed := 1; completed <= total; completed++ {
 		report.Handle(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationComparing, Completed: completed, Total: total})
@@ -241,5 +242,32 @@ func TestComparisonProgressStartsAtFirstEpisodeThenTwentyPercentMilestones(t *te
 	}
 	if strings.Contains(output.String(), "Episode preparation outcomes:") {
 		t.Errorf("already-on-device episodes were included in acquisition progress:\n%s", output.String())
+	}
+}
+
+func TestPreparationReportTimesComparisonAndRevalidationWithMetadataRepair(t *testing.T) {
+	var output bytes.Buffer
+	report := newSyncPreparationReport(logging.New(&output), 1, nil, true)
+	report.Handle(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationComparing, Total: 1})
+	report.Handle(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationComparing, Completed: 1, Total: 1})
+	report.Handle(applicationdevice.PreparationEvent{
+		Stage: applicationdevice.PreparationCompared, Total: 1,
+		Summary: applicationdevice.PreparationSummary{OnDevice: 1}, Duration: 250 * time.Millisecond,
+	})
+	report.Handle(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationRevalidationStarted})
+	report.Handle(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationRevalidationCompleted, Duration: 750 * time.Millisecond})
+
+	for _, want := range []string{
+		"Checking existing MP3 tags for repair during comparison",
+		"Episode comparison complete in 250ms (planned)",
+		"Revalidating existing device media",
+		"Existing device media revalidated in 750ms",
+	} {
+		if !strings.Contains(output.String(), want) {
+			t.Errorf("timed preparation report does not include %q:\n%s", want, output.String())
+		}
+	}
+	if comparison := strings.Index(output.String(), "Episode comparison complete"); comparison < 0 || strings.Index(output.String(), "Revalidating existing device media") < comparison {
+		t.Fatalf("comparison/revalidation phases are out of order:\n%s", output.String())
 	}
 }
