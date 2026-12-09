@@ -18,6 +18,8 @@ type syncPreparationReport struct {
 	lateCacheCandidates int
 	lateDownloads       int
 	terminal            map[string]struct{}
+	comparisonProgress  progressMilestones
+	outcomeProgress     progressMilestones
 	cache               int
 	download            int
 	cacheFallbacks      int
@@ -32,19 +34,27 @@ type syncPreparationReport struct {
 }
 
 func newSyncPreparationReport(logger *logging.Logger, total int, cacheEnabled bool) *syncPreparationReport {
-	return &syncPreparationReport{logger: logger, total: total, cacheEnabled: cacheEnabled, terminal: make(map[string]struct{}, total)}
+	return &syncPreparationReport{
+		logger: logger, total: total, cacheEnabled: cacheEnabled,
+		terminal:           make(map[string]struct{}, total),
+		comparisonProgress: newProgressMilestones(total), outcomeProgress: newProgressMilestones(total),
+	}
 }
 
 func (report *syncPreparationReport) Handle(event applicationdevice.PreparationEvent) {
 	switch event.Stage {
 	case applicationdevice.PreparationComparing:
 		report.compared = event.Completed
-		if logProgress(event.Completed, event.Total) {
+		if event.Completed == 0 {
+			if percent, ok := report.comparisonProgress.Start(); ok {
+				report.logger.Info(fmt.Sprintf("Comparing selected episodes against existing device media%s: %d/%d (%d%%)", cacheComparisonLabel(report.cacheEnabled), event.Completed, event.Total, percent))
+			}
+		} else if percent, ok := report.comparisonProgress.Advance(event.Completed); ok {
 			comparison := "Comparing selected episodes against existing device media"
 			if report.cacheEnabled {
 				comparison += " and cache candidates"
 			}
-			report.logger.Info(fmt.Sprintf("%s: %d/%d", comparison, event.Completed, event.Total))
+			report.logger.Info(fmt.Sprintf("%s: %d/%d (%d%%)", comparison, event.Completed, event.Total, percent))
 		}
 	case applicationdevice.PreparationCompared:
 		report.planned = event.Summary
@@ -59,20 +69,23 @@ func (report *syncPreparationReport) Handle(event applicationdevice.PreparationE
 		}
 	case applicationdevice.PreparationStarted:
 		report.logger.Info("Preparing episode media")
+		if percent, ok := report.outcomeProgress.Start(); ok {
+			report.logOutcomeProgress(len(report.terminal), percent)
+		}
 	case applicationdevice.PreparationAcquired:
 		switch event.Source {
 		case deviceport.MediaSourceCache:
 			report.cache++
-			if logOperationProgress(report.cache) {
-				report.logger.Info(fmt.Sprintf("Retrieved from cache: %d", report.cache))
+			if report.cache == 1 {
+				report.logger.Info("Retrieved first episode from cache")
 			}
 		case deviceport.MediaSourceNetwork:
 			report.download++
 			if event.Action == applicationdevice.PreparationCache {
 				report.cacheFallbacks++
 			}
-			if logOperationProgress(report.download) {
-				report.logger.Info(fmt.Sprintf("Downloaded from source: %d", report.download))
+			if report.download == 1 {
+				report.logger.Info("Downloaded first episode from source")
 			}
 		}
 	case applicationdevice.PreparationEpisodeReady:
@@ -89,9 +102,7 @@ func (report *syncPreparationReport) Handle(event applicationdevice.PreparationE
 		case applicationdevice.PreparationDownload:
 			report.downloadReady++
 		}
-		if logProgress(len(report.terminal), report.total) {
-			report.logger.Info(fmt.Sprintf("Episode preparation outcomes: %d/%d", len(report.terminal), report.total))
-		}
+		report.advanceOutcomeProgress()
 	case applicationdevice.PreparationEpisodeSkipped:
 		if report.markTerminal(event) {
 			report.skipped++
@@ -101,12 +112,31 @@ func (report *syncPreparationReport) Handle(event applicationdevice.PreparationE
 			case deviceport.MediaSourceNetwork:
 				report.skippedNetwork++
 			}
+			report.advanceOutcomeProgress()
 		}
 	case applicationdevice.PreparationEpisodeFailed:
 		if report.markTerminal(event) {
 			report.failed++
+			report.advanceOutcomeProgress()
 		}
 	}
+}
+
+func cacheComparisonLabel(enabled bool) string {
+	if enabled {
+		return " and cache candidates"
+	}
+	return ""
+}
+
+func (report *syncPreparationReport) advanceOutcomeProgress() {
+	if percent, ok := report.outcomeProgress.Advance(len(report.terminal)); ok {
+		report.logOutcomeProgress(len(report.terminal), percent)
+	}
+}
+
+func (report *syncPreparationReport) logOutcomeProgress(completed, percent int) {
+	report.logger.Info(fmt.Sprintf("Episode preparation outcomes: %d/%d (%d%%)", completed, report.total, percent))
 }
 
 func (report *syncPreparationReport) markTerminal(event applicationdevice.PreparationEvent) bool {
@@ -147,8 +177,4 @@ func (report *syncPreparationReport) Finish(err error) {
 		return
 	}
 	report.logger.Info(message)
-}
-
-func logOperationProgress(completed int) bool {
-	return completed == 1 || completed%50 == 0
 }

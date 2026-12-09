@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -72,5 +73,56 @@ func TestPreparationReportCountsFailedAndUnattemptedEpisodes(t *testing.T) {
 
 	if !strings.Contains(output.String(), "prepared 1/3, skipped 0 (cache 0, network 0), failed 1, not attempted 1") {
 		t.Fatalf("preparation failure report is inaccurate:\n%s", output.String())
+	}
+}
+
+func TestPreparationProgressLogsTwentyPercentMilestones(t *testing.T) {
+	const total = 1202
+	var output bytes.Buffer
+	report := newSyncPreparationReport(logging.New(&output), total, false)
+	report.Handle(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationComparing, Total: total})
+	for completed := 1; completed <= total; completed++ {
+		report.Handle(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationComparing, Completed: completed, Total: total})
+	}
+	report.Handle(applicationdevice.PreparationEvent{
+		Stage:   applicationdevice.PreparationCompared,
+		Total:   total,
+		Summary: applicationdevice.PreparationSummary{OnDevice: total},
+	})
+	report.Handle(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationStarted, Total: total})
+	for completed := 1; completed <= total; completed++ {
+		report.Handle(applicationdevice.PreparationEvent{
+			Stage:     applicationdevice.PreparationEpisodeReady,
+			Episode:   catalog.Episode{FeedID: 1, GUID: strconv.Itoa(completed)},
+			Action:    applicationdevice.PreparationOnDevice,
+			Completed: completed,
+			Total:     total,
+		})
+	}
+	report.Finish(nil)
+
+	for _, want := range []string{
+		"Comparing selected episodes against existing device media: 0/1202 (0%)",
+		"Comparing selected episodes against existing device media: 241/1202 (20%)",
+		"Comparing selected episodes against existing device media: 481/1202 (40%)",
+		"Comparing selected episodes against existing device media: 722/1202 (60%)",
+		"Comparing selected episodes against existing device media: 962/1202 (80%)",
+		"Comparing selected episodes against existing device media: 1202/1202 (100%)",
+		"Episode preparation outcomes: 0/1202 (0%)",
+		"Episode preparation outcomes: 241/1202 (20%)",
+		"Episode preparation outcomes: 481/1202 (40%)",
+		"Episode preparation outcomes: 722/1202 (60%)",
+		"Episode preparation outcomes: 962/1202 (80%)",
+		"Episode preparation outcomes: 1202/1202 (100%)",
+	} {
+		if !strings.Contains(output.String(), want) {
+			t.Errorf("preparation progress does not include %q", want)
+		}
+	}
+	if got := strings.Count(output.String(), "Comparing selected episodes against existing device media:"); got != 6 {
+		t.Errorf("comparison progress messages = %d, want 6 milestones", got)
+	}
+	if got := strings.Count(output.String(), "Episode preparation outcomes:"); got != 6 {
+		t.Errorf("preparation outcome messages = %d, want 6 milestones", got)
 	}
 }

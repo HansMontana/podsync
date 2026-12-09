@@ -38,6 +38,7 @@ type episodePreparationPlan struct {
 
 func planEpisodePreparation(ctx context.Context, deviceRoot string, episodes []catalog.Episode, resolver PathResolver, signatures map[string]string, options EpisodeSyncOptions, warning WarningFunc) (*episodePreparationPlan, error) {
 	plan := &episodePreparationPlan{episodes: make([]*episodePreparation, 0, len(episodes))}
+	reportPreparation(options.ReportPreparation, PreparationEvent{Stage: PreparationComparing, Total: len(episodes)})
 	for index, current := range episodes {
 		if err := ctx.Err(); err != nil {
 			return nil, err

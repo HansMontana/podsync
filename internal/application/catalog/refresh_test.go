@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/HansMontana/podsync/internal/adapters/rss"
 	"github.com/HansMontana/podsync/internal/adapters/sqlitecatalog"
@@ -232,12 +233,29 @@ func TestRefreshFeedsPersistsSuccessfulResultsAndReportsFailures(t *testing.T) {
 	if err := repository.Save(want); err != nil {
 		t.Fatal(err)
 	}
-	report, err := applicationcatalog.RefreshFeeds(context.Background(), repository, rss.NewReader(server.Client()), []applicationcatalog.RefreshRequest{{FeedID: 1}, {FeedID: 2}})
+	var progress []applicationcatalog.RefreshProgress
+	report, err := applicationcatalog.RefreshFeedsWithProgress(
+		context.Background(), repository, rss.NewReader(server.Client()),
+		[]applicationcatalog.RefreshRequest{{FeedID: 1}, {FeedID: 2}},
+		func(event applicationcatalog.RefreshProgress) { progress = append(progress, event) },
+	)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if report.Refreshed != 1 || len(report.Failures) != 1 || report.Failures[0].FeedID != 2 {
 		t.Fatalf("got refresh report %+v", report)
+	}
+	if len(progress) != 2 {
+		t.Fatalf("refresh progress events = %+v, want one event per feed", progress)
+	}
+	var reportedFailure bool
+	for _, event := range progress {
+		if event.FeedID == 2 && event.Err != nil {
+			reportedFailure = true
+		}
+	}
+	if !reportedFailure {
+		t.Fatalf("refresh progress did not report feed failure: %+v", progress)
 	}
 	if failureErr := report.FailureError(); failureErr == nil || !strings.Contains(failureErr.Error(), "refresh feed 2") {
 		t.Fatalf("got failure error %v", failureErr)
@@ -249,6 +267,80 @@ func TestRefreshFeedsPersistsSuccessfulResultsAndReportsFailures(t *testing.T) {
 	if len(got.Episodes) != 1 || got.Episodes[0].GUID != "new" {
 		t.Fatalf("successful partial refresh was not persisted: %+v", got)
 	}
+}
+
+func TestRefreshFeedsReportsCompletionBeforeSlowFeedsFinish(t *testing.T) {
+	slowStarted := make(chan struct{})
+	releaseSlow := make(chan struct{})
+	reader := progressFeedReader{slowFeedID: 2, slowStarted: slowStarted, releaseSlow: releaseSlow}
+	repository := &recordingRepository{state: catalog.Catalog{Feeds: []catalog.Feed{
+		{ID: 1, Name: "one", URL: "https://example.com/one.xml"},
+		{ID: 2, Name: "two", URL: "https://example.com/two.xml"},
+	}}}
+	events := make(chan applicationcatalog.RefreshProgress, 2)
+	result := make(chan error, 1)
+	go func() {
+		_, err := applicationcatalog.RefreshFeedsWithProgress(
+			context.Background(), repository, reader,
+			[]applicationcatalog.RefreshRequest{{FeedID: 1}, {FeedID: 2}},
+			func(event applicationcatalog.RefreshProgress) { events <- event },
+		)
+		result <- err
+	}()
+
+	select {
+	case <-slowStarted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("slow feed did not start")
+	}
+	select {
+	case event := <-events:
+		if event.FeedID != 1 || event.Completed != 1 || event.Total != 2 || event.Err != nil {
+			t.Fatalf("first refresh progress = %+v, want completed fast feed 1 of 2", event)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("fast feed completion was not reported while the slow feed was blocked")
+	}
+
+	close(releaseSlow)
+	select {
+	case event := <-events:
+		if event.FeedID != 2 || event.Completed != 2 || event.Total != 2 || event.Err != nil {
+			t.Fatalf("second refresh progress = %+v, want completed feed 2 of 2", event)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("slow feed completion was not reported")
+	}
+	select {
+	case err := <-result:
+		if err != nil {
+			t.Fatalf("RefreshFeedsWithProgress() returned error: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("RefreshFeedsWithProgress() did not return")
+	}
+}
+
+type progressFeedReader struct {
+	slowFeedID  int64
+	slowStarted chan struct{}
+	releaseSlow <-chan struct{}
+}
+
+func (reader progressFeedReader) Fetch(ctx context.Context, feed catalog.Feed) (applicationcatalog.FetchResult, error) {
+	if feed.ID == reader.slowFeedID {
+		close(reader.slowStarted)
+		select {
+		case <-reader.releaseSlow:
+		case <-ctx.Done():
+			return applicationcatalog.FetchResult{}, ctx.Err()
+		}
+	}
+	return applicationcatalog.FetchResult{Body: []byte("refresh")}, nil
+}
+
+func (progressFeedReader) Parse(_ applicationcatalog.FetchResult, feed catalog.Feed) (catalog.Feed, []catalog.Episode, error) {
+	return feed, nil, nil
 }
 
 func TestRefreshFeedsReturnsParentCancellation(t *testing.T) {

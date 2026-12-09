@@ -255,7 +255,7 @@ func reconcile(ctx context.Context, args []string, refresh bool) error {
 
 func reconcileDeviceWithLockContext(ctx context.Context, deviceRoot, configPath string, refresh bool, lock *devicefs.Lock) (applicationcatalog.RefreshReport, error) {
 	logger := commandLogger("feed")
-	layout, repository, cfg, verify, err := openMutatingDevice(deviceRoot, configPath, true, lock)
+	_, repository, cfg, verify, err := openMutatingDevice(deviceRoot, configPath, true, lock)
 	if err != nil {
 		return applicationcatalog.RefreshReport{}, err
 	}
@@ -278,26 +278,17 @@ func reconcileDeviceWithLockContext(ctx context.Context, deviceRoot, configPath 
 	if err != nil {
 		return applicationcatalog.RefreshReport{}, err
 	}
-	logger.Info(fmt.Sprintf("Refreshing %d source feeds", len(requests)))
-	report, err := applicationcatalog.RefreshFeeds(ctx, repository, rss.NewReader(httpClientFromContext(ctx)), requests)
+	sourceIDs := make(map[int64]string, len(requests))
+	for index, request := range requests {
+		if index < len(cfg.Sources) {
+			sourceIDs[request.FeedID] = cfg.Sources[index].ID
+		}
+	}
+	progress := newFeedRefreshProgress(logger, len(requests), sourceIDs)
+	progress.Start()
+	report, err := applicationcatalog.RefreshFeedsWithProgress(ctx, repository, rss.NewReader(httpClientFromContext(ctx)), requests, progress.Handle)
 	if err != nil {
 		return applicationcatalog.RefreshReport{}, fmt.Errorf("refresh feeds: %w", err)
 	}
-	for _, failure := range report.Failures {
-		logger.Warn(failure.Error())
-	}
-	failedFeedIDs := make(map[int64]struct{}, len(report.Failures))
-	for _, failure := range report.Failures {
-		failedFeedIDs[failure.FeedID] = struct{}{}
-	}
-	for index, source := range cfg.Sources {
-		if index < len(requests) {
-			if _, failed := failedFeedIDs[requests[index].FeedID]; failed {
-				continue
-			}
-		}
-		logger.Info(fmt.Sprintf("Refreshed source %s", source.ID))
-	}
-	_ = layout
 	return report, nil
 }

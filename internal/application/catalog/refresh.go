@@ -82,11 +82,17 @@ func RefreshFeedWithArchive(ctx context.Context, repository Repository, reader F
 // Feed-level failures are returned in the report after successful results are
 // persisted. Fatal application errors are returned separately.
 func RefreshFeeds(ctx context.Context, repository Repository, reader FeedReader, requests []RefreshRequest) (RefreshReport, error) {
+	return RefreshFeedsWithProgress(ctx, repository, reader, requests, nil)
+}
+
+// RefreshFeedsWithProgress reports each feed as its fetch and parse finishes.
+// Progress callbacks are serialized and may run before refreshed state is saved.
+func RefreshFeedsWithProgress(ctx context.Context, repository Repository, reader FeedReader, requests []RefreshRequest, progress RefreshProgressFunc) (RefreshReport, error) {
 	current, err := repository.Load()
 	if err != nil {
 		return RefreshReport{}, fmt.Errorf("load state for feed refresh: %w", err)
 	}
-	results, failures, err := fetchRefreshResults(ctx, reader, current, requests)
+	results, failures, err := fetchRefreshResults(ctx, reader, current, requests, progress)
 	if err != nil {
 		return RefreshReport{}, err
 	}
@@ -112,7 +118,7 @@ func RefreshFeeds(ctx context.Context, repository Repository, reader FeedReader,
 
 const refreshWorkers = 4
 
-func fetchRefreshResults(ctx context.Context, reader FeedReader, current domaincatalog.Catalog, requests []RefreshRequest) ([]domaincatalog.RefreshResult, []RefreshFailure, error) {
+func fetchRefreshResults(ctx context.Context, reader FeedReader, current domaincatalog.Catalog, requests []RefreshRequest, progress RefreshProgressFunc) ([]domaincatalog.RefreshResult, []RefreshFailure, error) {
 	if len(requests) == 0 {
 		return nil, nil, nil
 	}
@@ -125,6 +131,8 @@ func fetchRefreshResults(ctx context.Context, reader FeedReader, current domainc
 	failures := make([]RefreshFailure, len(requests))
 	jobs := make(chan int)
 	var workers sync.WaitGroup
+	var progressMu sync.Mutex
+	progressCompleted := 0
 	workerCount := refreshWorkers
 	if len(requests) < workerCount {
 		workerCount = len(requests)
@@ -164,6 +172,12 @@ func fetchRefreshResults(ctx context.Context, reader FeedReader, current domainc
 						completed[index] = true
 					}
 				}
+				if progress != nil && parentCtx.Err() == nil {
+					progressMu.Lock()
+					progressCompleted++
+					progress(RefreshProgress{Completed: progressCompleted, Total: len(requests), FeedID: request.FeedID, Err: err})
+					progressMu.Unlock()
+				}
 			}
 		}()
 	}
@@ -199,6 +213,15 @@ type RefreshReport struct {
 	Refreshed int
 	Failures  []RefreshFailure
 }
+
+type RefreshProgress struct {
+	Completed int
+	Total     int
+	FeedID    int64
+	Err       error
+}
+
+type RefreshProgressFunc func(RefreshProgress)
 
 func (r RefreshReport) FailureError() error {
 	if len(r.Failures) == 0 {
