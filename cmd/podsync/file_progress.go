@@ -42,5 +42,8 @@ func (report *syncFileProgressLogger) Handle(event applicationdevice.FileProgres
 	case "delete":
 		label = "Removed managed files"
 	}
-	report.logger.Info(fmt.Sprintf("%s (batch %d): %s", label, event.Batch, progressCount(event.Completed, event.Total, percent)))
+	if event.Batch > 0 {
+		label += fmt.Sprintf(" (batch %d)", event.Batch)
+	}
+	report.logger.Info(fmt.Sprintf("%s: %s", label, progressCount(event.Completed, event.Total, percent)))
 }

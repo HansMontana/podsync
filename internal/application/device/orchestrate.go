@@ -111,9 +111,11 @@ func EpisodesWithResolverAndProgressAndWarningsWithOptionsResult(ctx context.Con
 	reportPreparation(options.ReportPreparation, PreparationEvent{Stage: PreparationStarted, Total: len(episodes)})
 	mediaChanged := false
 	skipped := make(map[string]struct{})
-	batchNumber := 0
-	for _, chunk := range plan.chunks {
-		batchNumber++
+	for index, chunk := range plan.chunks {
+		batchNumber := 0
+		if len(plan.chunks) > 1 {
+			batchNumber = index + 1
+		}
 		changed, err := syncEpisodeBatch(ctx, client, stagingDir, deviceRoot, chunk, nil, nil, feedNames, resolver, options, skipped, preparationProgress, fileProgress, warning, false, batchNumber)
 		if err != nil {
 			return EpisodeSyncResult{MediaChanged: mediaChanged || changed}, fmt.Errorf("apply episode chunk: %w", err)
@@ -134,16 +136,19 @@ func EpisodesWithResolverAndProgressAndWarningsWithOptionsResult(ctx context.Con
 			Duration: time.Since(revalidationStarted),
 		})
 	}
-	for _, chunk := range episodePreparationChunks(late) {
-		batchNumber++
+	lateChunks := episodePreparationChunks(late)
+	for index, chunk := range lateChunks {
+		batchNumber := 0
+		if len(plan.chunks)+len(lateChunks) > 1 {
+			batchNumber = len(plan.chunks) + index + 1
+		}
 		changed, err := syncEpisodeBatch(ctx, client, stagingDir, deviceRoot, chunk, nil, nil, feedNames, resolver, options, skipped, preparationProgress, fileProgress, warning, false, batchNumber)
 		if err != nil {
 			return EpisodeSyncResult{MediaChanged: mediaChanged || changed}, fmt.Errorf("apply revalidated episode chunk: %w", err)
 		}
 		mediaChanged = mediaChanged || changed
 	}
-	batchNumber++
-	changed, err := syncEpisodeBatch(ctx, client, stagingDir, deviceRoot, plan.episodes, playlists, managed, feedNames, resolver, options, skipped, preparationProgress, fileProgress, warning, true, batchNumber)
+	changed, err := syncEpisodeBatch(ctx, client, stagingDir, deviceRoot, plan.episodes, playlists, managed, feedNames, resolver, options, skipped, preparationProgress, fileProgress, warning, true, 0)
 	if err != nil {
 		return EpisodeSyncResult{MediaChanged: mediaChanged || changed}, err
 	}

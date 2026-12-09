@@ -289,8 +289,8 @@ func TestChunkedSyncRecoversAfterFinalizationInterruption(t *testing.T) {
 			if _, exists := copyBatches[2]; !exists {
 				t.Fatalf("copy progress did not identify batch 2: %v", copyBatches)
 			}
-			if finalBatch != 3 {
-				t.Fatalf("finalization progress batch = %d, want 3", finalBatch)
+			if finalBatch != 0 {
+				t.Fatalf("finalization progress batch = %d, want no media-preparation batch", finalBatch)
 			}
 			pending, err := (devicefs.Layout{Root: root}).LoadPendingManagedPaths()
 			if err != nil {

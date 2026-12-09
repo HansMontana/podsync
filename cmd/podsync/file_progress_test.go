@@ -22,6 +22,7 @@ func TestSyncFileProgressShowsBatchLocalCountsAndMilestones(t *testing.T) {
 		{Phase: "copy", Batch: 2, Completed: 1, Total: 2},
 		{Phase: "copy", Batch: 2, Completed: 2, Total: 2},
 		{Phase: "playlist", Batch: 3, Completed: 1, Total: 3},
+		{Phase: "playlist", Completed: 1, Total: 1},
 	} {
 		report.Handle(event)
 	}
@@ -36,6 +37,7 @@ func TestSyncFileProgressShowsBatchLocalCountsAndMilestones(t *testing.T) {
 		"Copied files (batch 2): 1/2 (50%)",
 		"Copied files (batch 2): 2/2 (100%)",
 		"Wrote playlists (batch 3): 1/3 (33%)",
+		"Wrote playlists: 1/1 (100%)",
 	} {
 		if !strings.Contains(output.String(), want) {
 			t.Errorf("file progress does not include %q:\n%s", want, output.String())
