@@ -17,10 +17,10 @@ func TestSaveAndLoadRoundTrip(t *testing.T) {
 		Feeds:   []curation.LogicalFeed{{ID: "world", Title: "World", Source: "news", Order: curation.NewestFirst}},
 		Briefings: []curation.Briefing{{
 			ID:       "morning",
-			Title:    "Morning",
+			Title:    "# DAILY BRIEFING",
 			Sections: []curation.BriefingSection{{Feed: "world", Order: curation.OldestFirst, Limit: 3, UnplayedOnly: true}},
 		}},
-		Trash: &curation.TrashConfig{Title: "Papierkorb", Limit: 100},
+		Trash: &curation.TrashConfig{Title: "× TRASH", Limit: 100},
 	}
 	if err := Save(path, want); err != nil {
 		t.Fatalf("Save() returned error: %v", err)

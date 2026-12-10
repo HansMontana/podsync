@@ -56,8 +56,85 @@ func TestBuildAndApplyFilePlan(t *testing.T) {
 }
 
 func TestBuildFilePlanAcceptsReadablePlaylistPath(t *testing.T) {
-	if _, err := BuildFilePlan(nil, nil, []PlaylistFile{{Relative: "Playlists/Süddeutsche Zeitung.m3u8"}}, nil); err != nil {
-		t.Fatalf("BuildFilePlan() rejected readable playlist path: %v", err)
+	for _, relative := range []string{
+		"Playlists/Süddeutsche Zeitung.m3u8",
+		"Playlists/# DAILY BRIEFING.m3u8",
+		"Playlists/× TRASH.m3u8",
+		"Playlists/Ask a Spaceman!.m3u8",
+		"Playlists/The World, the Universe + Us.m3u8",
+		"Playlists/e\u0301.m3u8",
+	} {
+		if _, err := BuildFilePlan(nil, nil, []PlaylistFile{{Relative: relative}}, nil); err != nil {
+			t.Errorf("BuildFilePlan() rejected readable playlist path %q: %v", relative, err)
+		}
+	}
+}
+
+func TestBuildFilePlanRejectsUnsafePlaylistPaths(t *testing.T) {
+	for _, relative := range []string{
+		"Playlists/.hidden.m3u8",
+		"Playlists/../outside.m3u8",
+		"Playlists/nested/name.m3u8",
+		"Playlists/a:b.m3u8",
+		"Playlists/a\\b.m3u8",
+		"Playlists/name\x01.m3u8",
+	} {
+		if _, err := BuildFilePlan(nil, nil, []PlaylistFile{{Relative: relative}}, nil); err == nil {
+			t.Errorf("BuildFilePlan() accepted unsafe playlist path %q", relative)
+		}
+	}
+}
+
+func TestApplyFilePlanReconcilesPrefixedPlaylistNamesWithoutDeletingUnmanagedFiles(t *testing.T) {
+	root := t.TempDir()
+	oldBriefing := "Playlists/DAILY BRIEFING.m3u8"
+	oldTrash := "Playlists/TRASH.m3u8"
+	briefing := "Playlists/# DAILY BRIEFING.m3u8"
+	trash := "Playlists/× TRASH.m3u8"
+	userPlaylist := "Playlists/User Playlist.m3u8"
+	for relative, content := range map[string]string{
+		oldBriefing:  "stale briefing",
+		oldTrash:     "stale Trash",
+		userPlaylist: "user playlist",
+	} {
+		fullPath := filepath.Join(root, filepath.FromSlash(relative))
+		if err := os.MkdirAll(filepath.Dir(fullPath), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(fullPath, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	manifest := "Podsync/managed-files.txt"
+	managed := []string{oldBriefing, oldTrash}
+	plan, err := BuildFilePlan(managed, nil, []PlaylistFile{
+		{Relative: briefing, Content: []byte("current briefing")},
+		{Relative: trash, Content: []byte("current Trash")},
+		{Relative: manifest, Content: []byte(briefing + "\n" + trash + "\n")},
+	}, nil)
+	if err != nil {
+		t.Fatalf("BuildFilePlan() returned error: %v", err)
+	}
+	if err := ApplyFilePlan(context.Background(), root, plan); err != nil {
+		t.Fatalf("ApplyFilePlan() returned error: %v", err)
+	}
+
+	for relative, want := range map[string]string{
+		briefing:     "current briefing",
+		trash:        "current Trash",
+		manifest:     briefing + "\n" + trash + "\n",
+		userPlaylist: "user playlist",
+	} {
+		got, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(relative)))
+		if err != nil || string(got) != want {
+			t.Errorf("file %q = %q, error %v; want %q", relative, got, err, want)
+		}
+	}
+	for _, relative := range []string{oldBriefing, oldTrash} {
+		if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(relative))); !os.IsNotExist(err) {
+			t.Errorf("obsolete managed playlist %q remains, error: %v", relative, err)
+		}
 	}
 }
 

@@ -169,21 +169,23 @@ func (c Config) Validate() error {
 	return nil
 }
 
+// PlaylistFilename preserves VFAT-safe title characters, replaces forbidden
+// characters, and trims leading dots to avoid hidden files on Unix hosts.
 func PlaylistFilename(title, fallback string) string {
 	if strings.TrimSpace(title) == "" {
 		title = fallback
 	}
 
 	var result strings.Builder
-	for _, character := range strings.TrimSpace(title) {
-		if unicode.IsLetter(character) || unicode.IsNumber(character) || character == ' ' || strings.ContainsRune("._-'()&", character) {
+	for _, character := range title {
+		if unicode.IsControl(character) || strings.ContainsRune(`<>:"/\|?*`, character) {
+			result.WriteByte(' ')
+		} else {
 			result.WriteRune(character)
-			continue
 		}
-		result.WriteByte(' ')
 	}
 
-	name := strings.Trim(strings.Join(strings.Fields(result.String()), " "), " .-_'")
+	name := strings.TrimSpace(strings.TrimLeft(strings.Join(strings.Fields(result.String()), " "), "."))
 	if name == "" {
 		return fallback
 	}

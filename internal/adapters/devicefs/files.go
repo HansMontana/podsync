@@ -358,19 +358,20 @@ func isLegacyFeedDirectory(value string) bool {
 	return true
 }
 
+// validPlaylistPath keeps playlist paths within one portable VFAT filename.
 func validPlaylistPath(path string) bool {
 	if !playlistPathPattern.MatchString(path) {
 		return false
 	}
 	name := strings.TrimSuffix(strings.TrimPrefix(path, "Playlists/"), ".m3u8")
-	if name == "" || name == "." || name == ".." {
+	// Avoid hidden playlist files on Unix hosts.
+	if name == "" || name == "." || name == ".." || strings.HasPrefix(name, ".") {
 		return false
 	}
 	for _, character := range name {
-		if unicode.IsLetter(character) || unicode.IsNumber(character) || character == ' ' || strings.ContainsRune("._-'()&", character) {
-			continue
+		if unicode.IsControl(character) || strings.ContainsRune(`<>:"/\|?*`, character) {
+			return false
 		}
-		return false
 	}
 	return true
 }

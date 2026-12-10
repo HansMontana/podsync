@@ -189,6 +189,74 @@ func TestSyncTrashDryRunAndInterruptedRenameRecovery(t *testing.T) {
 	}
 }
 
+func TestSyncPreservesConfiguredBriefingAndTrashPlaylistNames(t *testing.T) {
+	root, layout, config, _, _ := prepareTrashSyncFixture(t)
+	config.Briefings[0].Title = "# Morning"
+	config.Trash.Title = "× Old Trash"
+	if err := tomlconfig.Save(layout.ConfigPath(), config); err != nil {
+		t.Fatal(err)
+	}
+
+	staleManaged := []string{"Playlists/Morning.m3u8", "Playlists/TRASH.m3u8"}
+	managed, err := layout.LoadManagedPaths()
+	if err != nil {
+		t.Fatal(err)
+	}
+	managed = append(managed, staleManaged...)
+	for _, relative := range append(append([]string(nil), staleManaged...), "Playlists/User Playlist.m3u8") {
+		fullPath := filepath.Join(root, filepath.FromSlash(relative))
+		if err := os.MkdirAll(filepath.Dir(fullPath), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(fullPath, []byte("old content"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(layout.ManifestPath(), []byte(manifestContent(managed)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := run([]string{"sync", "--device-root", root}); err != nil {
+		t.Fatalf("sync failed: %v", err)
+	}
+
+	newPaths := []string{"Playlists/# Morning.m3u8", "Playlists/× Old Trash.m3u8"}
+	for _, relative := range newPaths {
+		if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(relative))); err != nil {
+			t.Errorf("configured playlist %q was not written: %v", relative, err)
+		}
+	}
+	for _, relative := range append(append([]string(nil), staleManaged...), "Playlists/Old Trash.m3u8") {
+		if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(relative))); !os.IsNotExist(err) {
+			t.Errorf("stale managed playlist %q remains, error: %v", relative, err)
+		}
+	}
+	userPlaylist := filepath.Join(root, "Playlists", "User Playlist.m3u8")
+	if got, err := os.ReadFile(userPlaylist); err != nil || string(got) != "old content" {
+		t.Errorf("unmanaged user playlist = %q, error %v", got, err)
+	}
+
+	gotManaged, err := layout.LoadManagedPaths()
+	if err != nil {
+		t.Fatal(err)
+	}
+	managedSet := pathSet(gotManaged)
+	for _, relative := range newPaths {
+		if _, exists := managedSet[relative]; !exists {
+			t.Errorf("managed paths do not include %q: %v", relative, gotManaged)
+		}
+	}
+	for _, relative := range staleManaged {
+		if _, exists := managedSet[relative]; exists {
+			t.Errorf("managed paths still include stale path %q", relative)
+		}
+	}
+	trashState, err := layout.LoadTrashState()
+	if err != nil || trashState.Playlist != newPaths[1] {
+		t.Errorf("Trash state playlist = %q, error %v; want %q", trashState.Playlist, err, newPaths[1])
+	}
+}
+
 func prepareTrashSyncFixture(t *testing.T) (string, devicefs.Layout, curation.Config, []catalog.Episode, media.Resolver) {
 	t.Helper()
 	root := t.TempDir()

@@ -32,6 +32,14 @@ func TestFilenameUsesReadableSafeTitle(t *testing.T) {
 	if got := Filename("Süddeutsche Zeitung: Auf den Punkt", "sz"); got != "Süddeutsche Zeitung Auf den Punkt" {
 		t.Fatalf("Filename() = %q", got)
 	}
+	for title, want := range map[string]string{
+		"# DAILY BRIEFING": "# DAILY BRIEFING",
+		"× TRASH":          "× TRASH",
+	} {
+		if got := Filename(title, "fallback"); got != want {
+			t.Fatalf("Filename(%q) = %q, want %q", title, got, want)
+		}
+	}
 	if got := Filename("", "fallback"); got != "fallback" {
 		t.Fatalf("Filename() with empty title = %q", got)
 	}
