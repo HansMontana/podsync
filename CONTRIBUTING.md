@@ -32,6 +32,21 @@ pure-Go SQLite driver. This keeps cross-compilation independent of target C
 toolchains and native SQLite installations. The optional video-audio fallback
 is separate and requires host-installed FFmpeg and ffprobe; see the user guide.
 
+## Versioning
+
+Release tags use stable `vMAJOR.MINOR.PATCH` versions with no leading zeroes,
+prerelease suffixes, or build metadata. The release workflow checks this format.
+
+Podsync is currently pre-1.0. While the major version is `0`, use patch releases
+for compatible fixes and increment the minor version for new features or
+breaking changes. Treat the CLI, TOML configuration, supported platforms, and
+persisted iPod state as compatibility concerns. Explain breaking changes and
+required migrations in the release notes. Reaching `1.0.0` is an explicit
+stability commitment; after that, use major versions for breaking changes,
+minor versions for backward-compatible features, and patch versions for
+backward-compatible fixes. Changes that do not affect a released product do
+not need a release.
+
 ## Release checklist
 
 When preparing a release:
@@ -42,3 +57,5 @@ When preparing a release:
 - Call out migration, compatibility, or platform changes that affect users.
 - Confirm release artifacts include the executable and license and pass the
   release smoke checks.
+- The release workflow creates a draft release. Wait for the smoke checks to
+  pass, review the draft notes and assets, then publish it manually on GitHub.
