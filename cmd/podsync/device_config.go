@@ -41,6 +41,8 @@ func installDeviceConfig(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	commandLogger("config").Info("Installed device configuration and reconciled its source feeds")
+	logger := commandLogger("config")
+	logger.Info("Installed device configuration")
+	logger.Info("Reconciled source feeds")
 	return nil
 }

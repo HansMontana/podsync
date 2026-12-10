@@ -11,8 +11,6 @@ import (
 	"github.com/HansMontana/podsync/internal/domain/catalog"
 )
 
-const maxEpisodeLabelRunes = 100
-
 type syncPreparationReport struct {
 	logger               *logging.Logger
 	total                int
@@ -54,7 +52,7 @@ func (report *syncPreparationReport) Handle(event applicationdevice.PreparationE
 		if event.Completed == 0 {
 			report.comparisonProgress.Start()
 			if report.repairMetadata && event.Total > 0 {
-				report.logger.Info("Checking existing MP3 tags for repair during comparison")
+				report.logger.Info("Checking MP3 tags for repair")
 			}
 		} else if percent, ok := report.comparisonProgress.Advance(event.Completed); ok {
 			report.logger.Info(fmt.Sprintf("Comparing episodes: %s", progressCount(event.Completed, event.Total, percent)))
@@ -63,7 +61,11 @@ func (report *syncPreparationReport) Handle(event applicationdevice.PreparationE
 		report.planned = event.Summary
 		report.comparisonOK = true
 		report.acquisitionTotal = event.Summary.CacheCandidates + event.Summary.DownloadsNeeded
-		report.logger.Info(fmt.Sprintf("Episode comparison complete in %s (planned): on-device %d, repair existing %d, cache candidates %d, require download %d", event.Duration.Round(time.Millisecond), event.Summary.OnDevice, event.Summary.RepairExisting, event.Summary.CacheCandidates, event.Summary.DownloadsNeeded))
+		report.logger.Info(fmt.Sprintf("Episode comparison: %s", event.Duration.Round(time.Millisecond)))
+		report.logger.Info(fmt.Sprintf("Episodes on device: %d", event.Summary.OnDevice))
+		report.logger.Info(fmt.Sprintf("Repairs needed: %d", event.Summary.RepairExisting))
+		report.logger.Info(fmt.Sprintf("Cache candidates: %d", event.Summary.CacheCandidates))
+		report.logger.Info(fmt.Sprintf("Downloads needed: %d", event.Summary.DownloadsNeeded))
 	case applicationdevice.PreparationReclassified:
 		switch event.Action {
 		case applicationdevice.PreparationCache:
@@ -76,9 +78,9 @@ func (report *syncPreparationReport) Handle(event applicationdevice.PreparationE
 	case applicationdevice.PreparationStarted:
 		report.logger.Info("Preparing episode media")
 	case applicationdevice.PreparationRevalidationStarted:
-		report.logger.Info("Revalidating existing device media")
+		report.logger.Info("Rechecking device media")
 	case applicationdevice.PreparationRevalidationCompleted:
-		report.logger.Info(fmt.Sprintf("Existing device media revalidated in %s", event.Duration.Round(time.Millisecond)))
+		report.logger.Info(fmt.Sprintf("Media revalidation: %s", event.Duration.Round(time.Millisecond)))
 	case applicationdevice.PreparationAcquired:
 		if event.Source == "" {
 			return
@@ -91,15 +93,15 @@ func (report *syncPreparationReport) Handle(event applicationdevice.PreparationE
 		switch event.Source {
 		case deviceport.MediaSourceCache:
 			report.cache++
-			report.logger.Info(fmt.Sprintf("Cache hit: %d/%d — %s", report.acquisitionCompleted, report.acquisitionTotal, label))
+			report.logger.Info(fmt.Sprintf("Cache %d/%d: %s", report.acquisitionCompleted, report.acquisitionTotal, label))
 		case deviceport.MediaSourceNetwork:
 			report.download++
-			outcome := "Downloaded"
+			outcome := "Download"
 			if event.Action == applicationdevice.PreparationCache {
 				report.cacheFallbacks++
-				outcome += " (cache miss)"
+				outcome += " (miss)"
 			}
-			report.logger.Info(fmt.Sprintf("%s: %d/%d — %s", outcome, report.acquisitionCompleted, report.acquisitionTotal, label))
+			report.logger.Info(fmt.Sprintf("%s %d/%d: %s", outcome, report.acquisitionCompleted, report.acquisitionTotal, label))
 		}
 	case applicationdevice.PreparationEpisodeReady:
 		if !report.markTerminal(event) {
@@ -146,10 +148,6 @@ func episodeLabel(episode catalog.Episode, feedNames map[int64]string) string {
 	if feedName := strings.Join(strings.Fields(feedNames[episode.FeedID]), " "); feedName != "" {
 		title = feedName + ": " + title
 	}
-	runes := []rune(title)
-	if len(runes) > maxEpisodeLabelRunes {
-		return string(runes[:maxEpisodeLabelRunes-3]) + "..."
-	}
 	return title
 }
 
@@ -165,30 +163,50 @@ func (report *syncPreparationReport) markTerminal(event applicationdevice.Prepar
 func (report *syncPreparationReport) Finish(err error) {
 	if !report.comparisonOK {
 		if err != nil {
-			report.logger.Warn(fmt.Sprintf("Episode comparison stopped: %d/%d episodes compared", report.compared, report.total))
+			report.logger.Warn("Episode comparison stopped")
+			report.logger.Warn(fmt.Sprintf("Episodes compared: %d/%d", report.compared, report.total))
 		}
 		return
 	}
 	notAttempted := report.total - len(report.terminal)
 	if err != nil && (report.failed > 0 || notAttempted > 0) {
-		report.logger.Warn(fmt.Sprintf("Episode preparation stopped: cache %d, downloaded %d, prepared %d/%d, skipped %d (cache %d, network %d), failed %d, not attempted %d", report.cache, report.download, report.onDevice+report.repaired+report.cacheReady+report.downloadReady, report.total, report.skipped, report.skippedCache, report.skippedNetwork, report.failed, notAttempted))
+		report.logger.Warn("Episode preparation stopped")
+		report.logAcquisitionSummary(report.logger.Warn)
+		report.logOutcomeSummary(report.logger.Warn)
+		report.logger.Warn(fmt.Sprintf("Failed episodes: %d", report.failed))
+		report.logger.Warn(fmt.Sprintf("Not attempted: %d", notAttempted))
 		return
 	}
+	report.logger.Info("Episode preparation complete")
+	report.logAcquisitionSummary(report.logger.Info)
+	report.logOutcomeSummary(report.logger.Info)
+	if err != nil {
+		report.logger.Info("A later sync phase failed")
+	}
+}
+
+func (report *syncPreparationReport) logAcquisitionSummary(log func(string)) {
 	candidateTotal := report.planned.CacheCandidates + report.lateCacheCandidates
 	plannedDownloads := report.planned.DownloadsNeeded + report.lateDownloads
-	if candidateTotal > 0 || report.cache > 0 {
-		report.logger.Info(fmt.Sprintf("Retrieved from cache: %d of %d candidates", report.cache, candidateTotal))
-	}
-	if plannedDownloads > 0 || report.download > 0 {
-		report.logger.Info(fmt.Sprintf("Downloads completed: %d (planned %d, cache fallbacks %d)", report.download, plannedDownloads, report.cacheFallbacks))
-	}
 	if candidateTotal == 0 && plannedDownloads == 0 && report.cache == 0 && report.download == 0 {
-		report.logger.Info("No cache or network acquisition required")
-	}
-	message := fmt.Sprintf("Episode preparation complete: on-device %d, repaired %d, cache %d, downloaded %d, skipped %d (cache %d, network %d)", report.onDevice, report.repaired, report.cacheReady, report.downloadReady, report.skipped, report.skippedCache, report.skippedNetwork)
-	if err != nil {
-		report.logger.Info(message + "; subsequent sync work failed")
+		log("No media retrieval required")
 		return
 	}
-	report.logger.Info(message)
+	log(fmt.Sprintf("Cache candidates: %d", candidateTotal))
+	log(fmt.Sprintf("Cache hits: %d", report.cache))
+	log(fmt.Sprintf("Downloads planned: %d", plannedDownloads))
+	log(fmt.Sprintf("Network downloads: %d", report.download))
+	log(fmt.Sprintf("Cache fallbacks: %d", report.cacheFallbacks))
+}
+
+func (report *syncPreparationReport) logOutcomeSummary(log func(string)) {
+	prepared := report.onDevice + report.repaired + report.cacheReady + report.downloadReady
+	log(fmt.Sprintf("Prepared episodes: %d/%d", prepared, report.total))
+	log(fmt.Sprintf("On-device episodes: %d", report.onDevice))
+	log(fmt.Sprintf("Repaired episodes: %d", report.repaired))
+	log(fmt.Sprintf("Prepared from cache: %d", report.cacheReady))
+	log(fmt.Sprintf("Prepared from downloads: %d", report.downloadReady))
+	log(fmt.Sprintf("Skipped episodes: %d", report.skipped))
+	log(fmt.Sprintf("Skipped from cache: %d", report.skippedCache))
+	log(fmt.Sprintf("Skipped from network: %d", report.skippedNetwork))
 }

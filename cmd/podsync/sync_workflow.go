@@ -264,7 +264,11 @@ func syncDeviceContext(ctx context.Context, options syncOptions) error {
 		if err != nil {
 			return err
 		}
-		logger.Info(fmt.Sprintf("Dry run selected %d episodes, writes %d playlists, retains %d Trash episodes, and deletes %d managed files", len(episodes), len(playlistFiles)-1, len(trash.audioPaths), len(plan.Deletes)))
+		logger.Info("Dry run summary")
+		logger.Info(fmt.Sprintf("Episodes selected: %d", len(episodes)))
+		logger.Info(fmt.Sprintf("Playlists to write: %d", len(playlistFiles)-1))
+		logger.Info(fmt.Sprintf("Trash episodes retained: %d", len(trash.audioPaths)))
+		logger.Info(fmt.Sprintf("Managed files to delete: %d", len(plan.Deletes)))
 		for _, relative := range trash.added {
 			logger.Info("Dry run Trash add: " + relative)
 		}
@@ -362,9 +366,12 @@ func syncDeviceContext(ctx context.Context, options syncOptions) error {
 	} else if tagCacheUpdateRequested {
 		logger.Info("Requested Rockbox TagCache update")
 	} else if cfg.Integrations.Rockbox.TagCacheUpdateMarker {
-		logger.Info("Rockbox TagCache update skipped: no media changes")
+		logger.Info("TagCache update skipped")
+		logger.Info("No media changes")
 	}
-	logger.Info(fmt.Sprintf("Sync complete: %d episodes, %d playlists", len(episodes), len(playlistFiles)-1))
+	logger.Info("Sync complete")
+	logger.Info(fmt.Sprintf("Episodes synced: %d", len(episodes)))
+	logger.Info(fmt.Sprintf("Playlists written: %d", len(playlistFiles)-1))
 	return nil
 }
 

@@ -91,9 +91,12 @@ func runUpdate(ctx context.Context, options updateOptions) error {
 	if refreshErr != nil && refreshReport.Refreshed == 0 {
 		return fmt.Errorf("update refresh: %w", refreshErr)
 	}
-	logger.Info(fmt.Sprintf("Refresh complete: %d succeeded, %d failed", refreshReport.Refreshed, len(refreshReport.Failures)))
+	logger.Info("Refresh complete")
+	logger.Info(fmt.Sprintf("Feeds succeeded: %d", refreshReport.Refreshed))
+	logger.Info(fmt.Sprintf("Feeds failed: %d", len(refreshReport.Failures)))
 	if refreshErr != nil {
-		logger.Warn("Refresh had failures; continuing with available feed data")
+		logger.Warn("Refresh had failures")
+		logger.Warn("Continuing with available feed data")
 	}
 	if err := ctx.Err(); err != nil {
 		return err
@@ -115,7 +118,8 @@ func runUpdate(ctx context.Context, options updateOptions) error {
 	if err != nil {
 		return fmt.Errorf("update verification: %w", err)
 	}
-	logger.Info(fmt.Sprintf("Device verification complete: %d managed files", verified))
+	logger.Info("Device verification complete")
+	logger.Info(fmt.Sprintf("Managed files verified: %d", verified))
 	logger.Info(fmt.Sprintf("Update complete in %s", time.Since(started).Round(time.Millisecond)))
 	if refreshErr != nil {
 		return fmt.Errorf("update completed with refresh failures: %w", refreshErr)

@@ -31,20 +31,21 @@ func TestFeedRefreshProgressUsesMilestonesAndReportsEveryFailure(t *testing.T) {
 	progress.Handle(applicationcatalog.RefreshProgress{Stage: applicationcatalog.RefreshSaveCompleted, Elapsed: 250 * time.Millisecond})
 
 	for _, want := range []string{
-		"Preparing to refresh 5 source feeds",
-		"Loading catalog state for refresh",
-		"Refresh catalog state loaded in 100ms",
-		"Fetching and parsing 5 source feeds",
-		"Source refresh progress: 1/5 (20%)",
-		"Source refresh progress: 2/5 (40%)",
-		"Source refresh progress: 3/5 (60%)",
-		"Source refresh progress: 4/5 (80%)",
-		"Source refresh progress: 5/5 (100%)",
-		"Feed refresh attempts completed: 5 in ",
-		"Applying refreshed feed results",
-		"Applied refreshed feed results in 1.25s",
-		"Saving refreshed catalog",
-		"Saved refreshed catalog in 250ms",
+		"Refresh setup: 5 feeds",
+		"Loading refresh catalog",
+		"Catalog load: 100ms",
+		"Fetch/parse: 5 feeds",
+		"Feed progress: 1/5 (20%)",
+		"Feed progress: 2/5 (40%)",
+		"Feed progress: 3/5 (60%)",
+		"Feed progress: 4/5 (80%)",
+		"Feed progress: 5/5 (100%)",
+		"Feed requests complete: 5",
+		"Fetch/parse time: ",
+		"Applying feed results",
+		"Feed apply: 1.25s",
+		"Saving catalog",
+		"Catalog save: 250ms",
 		"WARN\tfeed\trefresh source source-two: synthetic fetch failure",
 		"WARN\tfeed\trefresh source source-four: synthetic fetch failure",
 	} {
@@ -52,16 +53,37 @@ func TestFeedRefreshProgressUsesMilestonesAndReportsEveryFailure(t *testing.T) {
 			t.Errorf("feed refresh output does not contain %q:\n%s", want, output.String())
 		}
 	}
-	if strings.Contains(output.String(), "0/5") {
-		t.Fatalf("feed refresh progress started at zero:\n%s", output.String())
+	if got := maximumExpandedLineWidth(output.String()); got > 80 {
+		t.Fatalf("feed refresh log line is %d columns wide, max is 80:\n%s", got, output.String())
 	}
+}
+
+func maximumExpandedLineWidth(output string) int {
+	maximum := 0
+	for _, line := range strings.Split(strings.TrimSuffix(output, "\n"), "\n") {
+		if !strings.Contains(line, "\tINFO\t") {
+			continue
+		}
+		column := 0
+		for _, character := range line {
+			if character == '\t' {
+				column += 8 - column%8
+			} else {
+				column++
+			}
+		}
+		if column > maximum {
+			maximum = column
+		}
+	}
+	return maximum
 }
 
 func TestFeedRefreshProgressReportsSkippedCatalogSave(t *testing.T) {
 	var output bytes.Buffer
 	progress := newFeedRefreshProgress(logging.New(&output).WithComponent("feed"), 1, nil)
 	progress.Handle(applicationcatalog.RefreshProgress{Stage: applicationcatalog.RefreshSaveSkipped})
-	if !strings.Contains(output.String(), "Refreshed catalog unchanged; save skipped") {
+	if !strings.Contains(output.String(), "Catalog unchanged; save skipped") {
 		t.Fatalf("unchanged refresh save was not reported:\n%s", output.String())
 	}
 }

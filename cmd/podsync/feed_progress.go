@@ -25,22 +25,22 @@ func newFeedRefreshProgress(logger *logging.Logger, total int, sourceIDs map[int
 
 func (progress *feedRefreshProgress) Start() {
 	if progress.total == 0 {
-		progress.logger.Info("No source feeds to refresh")
+		progress.logger.Info("No feeds to refresh")
 		return
 	}
-	progress.logger.Info(fmt.Sprintf("Preparing to refresh %d source feeds", progress.total))
+	progress.logger.Info(fmt.Sprintf("Refresh setup: %d feeds", progress.total))
 }
 
 func (progress *feedRefreshProgress) Handle(event applicationcatalog.RefreshProgress) {
 	switch event.Stage {
 	case applicationcatalog.RefreshStateLoadStarted:
-		progress.logger.Info("Loading catalog state for refresh")
+		progress.logger.Info("Loading refresh catalog")
 	case applicationcatalog.RefreshStateLoadCompleted:
-		progress.logger.Info(fmt.Sprintf("Refresh catalog state loaded in %s", event.Elapsed.Round(time.Millisecond)))
+		progress.logger.Info(fmt.Sprintf("Catalog load: %s", event.Elapsed.Round(time.Millisecond)))
 	case applicationcatalog.RefreshFetchStarted:
 		progress.started = time.Now()
 		progress.milestones.Start()
-		progress.logger.Info(fmt.Sprintf("Fetching and parsing %d source feeds", event.Total))
+		progress.logger.Info(fmt.Sprintf("Fetch/parse: %d feeds", event.Total))
 	case applicationcatalog.RefreshFeedCompleted:
 		if event.Err != nil {
 			sourceID, exists := progress.sourceIDs[event.FeedID]
@@ -50,20 +50,21 @@ func (progress *feedRefreshProgress) Handle(event applicationcatalog.RefreshProg
 			progress.logger.Warn(fmt.Sprintf("refresh source %s: %v", sourceID, event.Err))
 		}
 		if percent, ok := progress.milestones.Advance(event.Completed); ok {
-			progress.logger.Info(fmt.Sprintf("Source refresh progress: %s", progressCount(event.Completed, event.Total, percent)))
+			progress.logger.Info(fmt.Sprintf("Feed progress: %s", progressCount(event.Completed, event.Total, percent)))
 		}
 		if event.Completed == event.Total && !progress.started.IsZero() {
-			progress.logger.Info(fmt.Sprintf("Feed refresh attempts completed: %d in %s", event.Total, time.Since(progress.started).Round(time.Millisecond)))
+			progress.logger.Info(fmt.Sprintf("Feed requests complete: %d", event.Total))
+			progress.logger.Info(fmt.Sprintf("Fetch/parse time: %s", time.Since(progress.started).Round(time.Millisecond)))
 		}
 	case applicationcatalog.RefreshApplyStarted:
-		progress.logger.Info("Applying refreshed feed results")
+		progress.logger.Info("Applying feed results")
 	case applicationcatalog.RefreshApplyCompleted:
-		progress.logger.Info(fmt.Sprintf("Applied refreshed feed results in %s", event.Elapsed.Round(time.Millisecond)))
+		progress.logger.Info(fmt.Sprintf("Feed apply: %s", event.Elapsed.Round(time.Millisecond)))
 	case applicationcatalog.RefreshSaveStarted:
-		progress.logger.Info("Saving refreshed catalog")
+		progress.logger.Info("Saving catalog")
 	case applicationcatalog.RefreshSaveCompleted:
-		progress.logger.Info(fmt.Sprintf("Saved refreshed catalog in %s", event.Elapsed.Round(time.Millisecond)))
+		progress.logger.Info(fmt.Sprintf("Catalog save: %s", event.Elapsed.Round(time.Millisecond)))
 	case applicationcatalog.RefreshSaveSkipped:
-		progress.logger.Info("Refreshed catalog unchanged; save skipped")
+		progress.logger.Info("Catalog unchanged; save skipped")
 	}
 }

@@ -23,11 +23,33 @@ func TestLoggerFormatsReadableTimestampedLines(t *testing.T) {
 	logger.Warn("Keeping existing file")
 	logger.Error("Sync failed")
 
-	want := "2026-08-17T12:51:28.508000000+02:00\tINFO\tsync\tStarting sync\n" +
-		"2026-08-17T12:51:28.508000000+02:00\tWARN\tsync\tKeeping existing file\n" +
-		"2026-08-17T12:51:28.508000000+02:00\tERROR\tsync\tSync failed\n"
+	want := "2026-08-17T12:51:28.508+02:00\tINFO\tsync\tStarting sync\n" +
+		"2026-08-17T12:51:28.508+02:00\tWARN\tsync\tKeeping existing file\n" +
+		"2026-08-17T12:51:28.508+02:00\tERROR\tsync\tSync failed\n"
 	if output.String() != want {
 		t.Fatalf("got %q, want %q", output.String(), want)
+	}
+}
+
+func TestLoggerUsesFixedMillisecondTimestampWidthIncludingUTC(t *testing.T) {
+	var output bytes.Buffer
+	logger := &Logger{
+		output: &output,
+		now: func() time.Time {
+			return time.Date(2026, 8, 17, 12, 51, 28, 0, time.UTC)
+		},
+		component: "sync",
+		mu:        &sync.Mutex{},
+	}
+	logger.Info("UTC timestamp")
+
+	const timestamp = "2026-08-17T12:51:28.000+00:00"
+	want := timestamp + "\tINFO\tsync\tUTC timestamp\n"
+	if output.String() != want {
+		t.Fatalf("got %q, want %q", output.String(), want)
+	}
+	if len(timestamp) != len("2026-08-17T12:51:28.508+02:00") {
+		t.Fatalf("UTC timestamp width = %d, want the same fixed width", len(timestamp))
 	}
 }
 

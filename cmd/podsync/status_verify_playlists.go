@@ -29,7 +29,8 @@ func status(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	logger.Info(fmt.Sprintf("Feeds: %d\tEpisodes: %d", len(current.Feeds), len(current.Episodes)))
+	logger.Info(fmt.Sprintf("Feeds: %d", len(current.Feeds)))
+	logger.Info(fmt.Sprintf("Episodes: %d", len(current.Episodes)))
 	records, warnings, err := loadPlaybackRecords(layout)
 	if err != nil {
 		return fmt.Errorf("load playback state: %w", err)
@@ -63,7 +64,8 @@ func status(ctx context.Context, args []string) error {
 		}
 	}
 	logger.Info(fmt.Sprintf("Played: %d", played))
-	logger.Info(fmt.Sprintf("Skipped: %d\tConsumed: %d", skipped, consumed))
+	logger.Info(fmt.Sprintf("Skipped: %d", skipped))
+	logger.Info(fmt.Sprintf("Consumed: %d", consumed))
 	return nil
 }
 

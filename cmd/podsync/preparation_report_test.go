@@ -36,15 +36,22 @@ func TestPreparationReportSeparatesCacheCandidatesFromCompletedSources(t *testin
 	for _, want := range []string{
 		"Comparing episodes: 1/2 (50%)",
 		"Comparing episodes: 2/2 (100%)",
-		"Downloaded (cache miss): 1/1 — News: cache",
-		"cache candidates 1",
-		"Downloads completed: 1 (planned 0, cache fallbacks 1)",
-		"Retrieved from cache: 0 of 1 candidates",
-		"Episode preparation complete: on-device 1, repaired 0, cache 0, downloaded 1, skipped 0",
+		"Download (miss) 1/1: News: cache",
+		"Cache candidates: 1",
+		"Cache hits: 0",
+		"Downloads planned: 0",
+		"Network downloads: 1",
+		"Cache fallbacks: 1",
+		"Prepared episodes: 2/2",
+		"Episodes on device: 1",
+		"Prepared from downloads: 1",
 	} {
 		if !strings.Contains(output.String(), want) {
 			t.Fatalf("preparation report does not include %q:\n%s", want, output.String())
 		}
+	}
+	if got := maximumExpandedLineWidth(output.String()); got > 80 {
+		t.Fatalf("preparation summary is %d columns wide, max is 80:\n%s", got, output.String())
 	}
 }
 
@@ -58,7 +65,7 @@ func TestPreparationReportExplainsSyncWithoutMediaRetrieval(t *testing.T) {
 	report.Handle(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationEpisodeReady, Episode: episode, Action: applicationdevice.PreparationOnDevice, Completed: 1, Total: 1})
 	report.Finish(nil)
 
-	if !strings.Contains(output.String(), "No cache or network acquisition required") || !strings.Contains(output.String(), "on-device 1, repaired 0, cache 0, downloaded 0") {
+	if !strings.Contains(output.String(), "No media retrieval required") || !strings.Contains(output.String(), "Prepared episodes: 1/1") || !strings.Contains(output.String(), "On-device episodes: 1") {
 		t.Fatalf("no-retrieval report is unclear:\n%s", output.String())
 	}
 }
@@ -75,8 +82,18 @@ func TestPreparationReportCountsFailedAndUnattemptedEpisodes(t *testing.T) {
 	report.Handle(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationEpisodeFailed, Episode: second, Err: errors.New("synthetic failure")})
 	report.Finish(errors.New("synthetic failure"))
 
-	if !strings.Contains(output.String(), "prepared 1/3, skipped 0 (cache 0, network 0), failed 1, not attempted 1") {
-		t.Fatalf("preparation failure report is inaccurate:\n%s", output.String())
+	for _, want := range []string{
+		"Prepared episodes: 1/3",
+		"Failed episodes: 1",
+		"Not attempted: 1",
+		"Skipped episodes: 0",
+	} {
+		if !strings.Contains(output.String(), want) {
+			t.Errorf("preparation failure report does not include %q:\n%s", want, output.String())
+		}
+	}
+	if got := maximumExpandedLineWidth(output.String()); got > 80 {
+		t.Fatalf("preparation failure summary is %d columns wide, max is 80:\n%s", got, output.String())
 	}
 }
 
@@ -130,18 +147,20 @@ func TestPreparationAcquisitionMessagesCountOnlyCacheAndDownloads(t *testing.T) 
 	report.Finish(nil)
 
 	for _, want := range []string{
-		"Cache hit: 1/3 — News: Cached episode",
-		"Downloaded: 2/3 — News: Fresh episode",
-		"Downloaded (cache miss): 3/3 — News: Fallback episode",
+		"Cache 1/3: News: Cached episode",
+		"Download 2/3: News: Fresh episode",
+		"Download (miss) 3/3: News: Fallback episode",
 	} {
 		if !strings.Contains(output.String(), want) {
 			t.Errorf("acquisition report does not include %q:\n%s", want, output.String())
 		}
 	}
-	if strings.Contains(output.String(), "1203/") {
-		t.Fatalf("acquisition progress used all selected episodes as its denominator:\n%s", output.String())
+	for _, line := range strings.Split(output.String(), "\n") {
+		if (strings.Contains(line, "Cache hit:") || strings.Contains(line, "Downloaded")) && strings.Contains(line, "1203") {
+			t.Fatalf("acquisition progress used all selected episodes as its denominator:\n%s", line)
+		}
 	}
-	if !strings.Contains(output.String(), "Episode preparation complete: on-device 1199, repaired 1, cache 1, downloaded 2, skipped 0") {
+	if !strings.Contains(output.String(), "Prepared episodes: 1203/1203") || !strings.Contains(output.String(), "Prepared from cache: 1") || !strings.Contains(output.String(), "Prepared from downloads: 2") {
 		t.Fatalf("final report did not include all selected episodes:\n%s", output.String())
 	}
 }
@@ -174,8 +193,8 @@ func TestLateReclassificationExtendsAcquisitionDenominator(t *testing.T) {
 	})
 
 	for _, want := range []string{
-		"Downloaded: 1/1 — News: Planned download",
-		"Downloaded: 2/2 — News: Missing after comparison",
+		"Download 1/1: News: Planned download",
+		"Download 2/2: News: Missing after comparison",
 	} {
 		if !strings.Contains(output.String(), want) {
 			t.Fatalf("late acquisition did not extend the retrieval total:\n%s", output.String())
@@ -183,14 +202,14 @@ func TestLateReclassificationExtendsAcquisitionDenominator(t *testing.T) {
 	}
 }
 
-func TestEpisodeLabelUsesFeedAndTitleAndLimitsLength(t *testing.T) {
+func TestEpisodeLabelUsesFeedAndTitleWithoutTruncation(t *testing.T) {
 	if got := episodeLabel(catalog.Episode{FeedID: 1, Title: "\nNew\tEpisode  "}, map[int64]string{1: " News "}); got != "News: New Episode" {
 		t.Fatalf("episode label with whitespace = %q, want single-line metadata", got)
 	}
-	label := episodeLabel(catalog.Episode{FeedID: 1, Title: strings.Repeat("界", 120)}, map[int64]string{1: "News"})
-	runes := []rune(label)
-	if len(runes) != maxEpisodeLabelRunes || !strings.HasPrefix(label, "News: ") || !strings.HasSuffix(label, "...") {
-		t.Fatalf("episode label = %q (%d runes), want feed/title label capped at %d runes", label, len(runes), maxEpisodeLabelRunes)
+	title := strings.Repeat("界", 120)
+	label := episodeLabel(catalog.Episode{FeedID: 1, Title: title}, map[int64]string{1: "News"})
+	if want := "News: " + title; label != want {
+		t.Fatalf("episode label = %q, want full feed/title label", label)
 	}
 	if got := episodeLabel(catalog.Episode{FeedID: 2, GUID: "episode-guid"}, nil); got != "episode-guid" {
 		t.Fatalf("episode label fallback = %q, want GUID", got)
@@ -258,16 +277,21 @@ func TestPreparationReportTimesComparisonAndRevalidationWithMetadataRepair(t *te
 	report.Handle(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationRevalidationCompleted, Duration: 750 * time.Millisecond})
 
 	for _, want := range []string{
-		"Checking existing MP3 tags for repair during comparison",
-		"Episode comparison complete in 250ms (planned)",
-		"Revalidating existing device media",
-		"Existing device media revalidated in 750ms",
+		"Checking MP3 tags for repair",
+		"Episode comparison: 250ms",
+		"Episodes on device: 1",
+		"Repairs needed: 0",
+		"Rechecking device media",
+		"Media revalidation: 750ms",
 	} {
 		if !strings.Contains(output.String(), want) {
 			t.Errorf("timed preparation report does not include %q:\n%s", want, output.String())
 		}
 	}
-	if comparison := strings.Index(output.String(), "Episode comparison complete"); comparison < 0 || strings.Index(output.String(), "Revalidating existing device media") < comparison {
+	if comparison := strings.Index(output.String(), "Episode comparison:"); comparison < 0 || strings.Index(output.String(), "Rechecking device media") < comparison {
 		t.Fatalf("comparison/revalidation phases are out of order:\n%s", output.String())
+	}
+	if got := maximumExpandedLineWidth(output.String()); got > 80 {
+		t.Fatalf("timed preparation summary is %d columns wide, max is 80:\n%s", got, output.String())
 	}
 }

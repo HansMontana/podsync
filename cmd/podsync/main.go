@@ -58,7 +58,8 @@ func main() {
 		logger.Error("Command failed: " + err.Error())
 		os.Exit(1)
 	}
-	logger.Info(fmt.Sprintf("Completed command %s in %s", command, time.Since(started).Round(time.Millisecond)))
+	logger.Info(fmt.Sprintf("Command %s complete", command))
+	logger.Info(fmt.Sprintf("Command time: %s", time.Since(started).Round(time.Millisecond)))
 }
 
 func commandLogger(component string) *logging.Logger {

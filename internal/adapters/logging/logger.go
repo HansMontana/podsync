@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-const timestampLayout = "2006-01-02T15:04:05.000000000Z07:00"
+const timestampLayout = "2006-01-02T15:04:05.000-07:00"
 
 // Logger writes concise, timestamped application logs for CLI operations.
 type Logger struct {
