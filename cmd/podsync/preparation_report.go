@@ -24,9 +24,16 @@ type syncPreparationReport struct {
 	acquisitionTotal     int
 	acquisitionCompleted int
 	terminal             map[string]struct{}
+	waiting              map[string]struct{}
+	waitingProcessing    map[string]struct{}
+	activeAcquisitions   map[string]struct{}
+	activeDownloads      map[string]struct{}
+	activeCache          map[string]struct{}
+	activeProcessing     map[string]struct{}
 	comparisonProgress   progressMilestones
 	cache                int
 	download             int
+	sharedMediaReuse     int
 	cacheFallbacks       int
 	onDevice             int
 	repaired             int
@@ -42,7 +49,10 @@ type syncPreparationReport struct {
 func newSyncPreparationReport(logger *logging.Logger, total int, feedNames map[int64]string, repairMetadata bool) *syncPreparationReport {
 	return &syncPreparationReport{
 		logger: logger, total: total, feedNames: feedNames, repairMetadata: repairMetadata,
-		terminal: make(map[string]struct{}, total), comparisonProgress: newProgressMilestones(total),
+		terminal: make(map[string]struct{}, total), waiting: make(map[string]struct{}, total), waitingProcessing: make(map[string]struct{}, total),
+		activeAcquisitions: make(map[string]struct{}, total), activeDownloads: make(map[string]struct{}, total),
+		activeCache: make(map[string]struct{}, total), activeProcessing: make(map[string]struct{}, total),
+		comparisonProgress: newProgressMilestones(total),
 	}
 }
 
@@ -78,11 +88,45 @@ func (report *syncPreparationReport) Handle(event applicationdevice.PreparationE
 		}
 	case applicationdevice.PreparationStarted:
 		report.logger.Info("Preparing episode media")
+	case applicationdevice.PreparationAcquisitionQueued:
+		report.waiting[event.Episode.IdentityKey()] = struct{}{}
+	case applicationdevice.PreparationAcquisitionStarted:
+		key := event.Episode.IdentityKey()
+		delete(report.waiting, key)
+		report.activeAcquisitions[key] = struct{}{}
+		if len(report.activeAcquisitions) == 4 {
+			report.logger.Info(fmt.Sprintf("Acquisition concurrency: 4 active, %d waiting", len(report.waiting)))
+		}
 	case applicationdevice.PreparationRevalidationStarted:
 		report.logger.Info("Rechecking device media")
 	case applicationdevice.PreparationRevalidationCompleted:
 		report.logger.Info(fmt.Sprintf("Media revalidation: %s", event.Duration.Round(time.Millisecond)))
+	case applicationdevice.PreparationAcquisitionCompleted:
+		delete(report.waiting, event.Episode.IdentityKey())
+		delete(report.activeAcquisitions, event.Episode.IdentityKey())
+	case applicationdevice.PreparationCacheRetrievalStarted:
+		report.activeCache[event.Episode.IdentityKey()] = struct{}{}
+	case applicationdevice.PreparationCacheRetrievalCompleted:
+		delete(report.activeCache, event.Episode.IdentityKey())
+		if event.Err == nil {
+			report.cache++
+		}
+	case applicationdevice.PreparationDownloadStarted:
+		report.activeDownloads[event.Episode.IdentityKey()] = struct{}{}
+		if len(report.activeDownloads) == 4 {
+			report.logger.Info("Download concurrency: 4 active")
+		}
+	case applicationdevice.PreparationDownloadCompleted:
+		delete(report.activeDownloads, event.Episode.IdentityKey())
+		if event.Action == applicationdevice.PreparationCache {
+			report.cacheFallbacks++
+		}
+		if event.Err == nil {
+			report.download++
+		}
 	case applicationdevice.PreparationAcquired:
+		delete(report.waiting, event.Episode.IdentityKey())
+		delete(report.activeAcquisitions, event.Episode.IdentityKey())
 		if event.Source == "" {
 			return
 		}
@@ -91,19 +135,30 @@ func (report *syncPreparationReport) Handle(event applicationdevice.PreparationE
 			report.acquisitionTotal = report.acquisitionCompleted
 		}
 		label := episodeLabel(event.Episode, report.feedNames)
+		if event.SharedAcquisition {
+			report.sharedMediaReuse++
+			report.logger.Info(fmt.Sprintf("Shared media %d/%d: %s", report.acquisitionCompleted, report.acquisitionTotal, label))
+			return
+		}
 		switch event.Source {
 		case deviceport.MediaSourceCache:
-			report.cache++
 			report.logger.Info(fmt.Sprintf("Cache %d/%d: %s", report.acquisitionCompleted, report.acquisitionTotal, label))
 		case deviceport.MediaSourceNetwork:
-			report.download++
 			outcome := "Download"
 			if event.Action == applicationdevice.PreparationCache {
-				report.cacheFallbacks++
 				outcome += " (miss)"
 			}
 			report.logger.Info(fmt.Sprintf("%s %d/%d: %s", outcome, report.acquisitionCompleted, report.acquisitionTotal, label))
 		}
+	case applicationdevice.PreparationProcessingQueued:
+		report.waitingProcessing[event.Episode.IdentityKey()] = struct{}{}
+	case applicationdevice.PreparationProcessingStarted:
+		delete(report.waitingProcessing, event.Episode.IdentityKey())
+		report.activeProcessing[event.Episode.IdentityKey()] = struct{}{}
+		report.logger.Info("Media processing active")
+	case applicationdevice.PreparationProcessingCompleted:
+		delete(report.waitingProcessing, event.Episode.IdentityKey())
+		delete(report.activeProcessing, event.Episode.IdentityKey())
 	case applicationdevice.PreparationEpisodeReady:
 		if !report.markTerminal(event) {
 			return
@@ -158,6 +213,12 @@ func episodeLabel(episode catalog.Episode, feedNames map[int64]string) string {
 
 func (report *syncPreparationReport) markTerminal(event applicationdevice.PreparationEvent) bool {
 	key := event.Episode.IdentityKey()
+	delete(report.waiting, key)
+	delete(report.waitingProcessing, key)
+	delete(report.activeAcquisitions, key)
+	delete(report.activeDownloads, key)
+	delete(report.activeCache, key)
+	delete(report.activeProcessing, key)
 	if _, exists := report.terminal[key]; exists {
 		return false
 	}
@@ -180,6 +241,15 @@ func (report *syncPreparationReport) Finish(err error) {
 		report.logOutcomeSummary(report.logger.Warn)
 		report.logger.Warn(fmt.Sprintf("Failed episodes: %d", report.failed))
 		report.logger.Warn(fmt.Sprintf("Not attempted: %d", notAttempted))
+		if len(report.waiting) > 0 {
+			report.logger.Warn(fmt.Sprintf("Waiting for acquisition: %d", len(report.waiting)))
+		}
+		if len(report.waitingProcessing) > 0 {
+			report.logger.Warn(fmt.Sprintf("Waiting for media processing: %d", len(report.waitingProcessing)))
+		}
+		if len(report.activeAcquisitions) > 0 || len(report.activeDownloads) > 0 || len(report.activeCache) > 0 || len(report.activeProcessing) > 0 {
+			report.logger.Warn(fmt.Sprintf("Outstanding work: %d acquisitions, %d downloads, %d cache, %d processing", len(report.activeAcquisitions), len(report.activeDownloads), len(report.activeCache), len(report.activeProcessing)))
+		}
 		return
 	}
 	report.logger.Info("Episode preparation complete")
@@ -205,6 +275,9 @@ func (report *syncPreparationReport) logAcquisitionSummary(log func(string)) {
 	log(fmt.Sprintf("Downloads planned: %d", plannedDownloads))
 	log(fmt.Sprintf("Network downloads: %d", report.download))
 	log(fmt.Sprintf("Cache fallbacks: %d", report.cacheFallbacks))
+	if report.sharedMediaReuse > 0 {
+		log(fmt.Sprintf("Episodes reusing acquired media: %d", report.sharedMediaReuse))
+	}
 }
 
 func (report *syncPreparationReport) logOutcomeSummary(log func(string)) {

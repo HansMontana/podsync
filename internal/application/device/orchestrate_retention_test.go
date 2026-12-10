@@ -370,7 +370,7 @@ func (*fixedM4AMediaOperations) ProbeCache(context.Context, catalog.Episode) (de
 	return deviceport.CachedMediaCandidate{}, false, nil
 }
 
-func (operations *fixedM4AMediaOperations) AcquireEpisode(ctx context.Context, client *http.Client, episode catalog.Episode, staging string, _ *deviceport.CachedMediaCandidate) (deviceport.DownloadedMedia, bool, error) {
+func (operations *fixedM4AMediaOperations) AcquireEpisode(ctx context.Context, client *http.Client, episode catalog.Episode, staging string, _ *deviceport.CachedMediaCandidate, _ deviceport.MediaAcquisitionReporter) (deviceport.DownloadedMedia, bool, error) {
 	return operations.DownloadEpisode(ctx, client, episode, staging)
 }
 
@@ -390,7 +390,11 @@ func (*fixedM4AMediaOperations) NeedsNormalization(string, catalog.Episode) (boo
 	return false, fmt.Errorf("metadata inspection must not run for m4a")
 }
 
-func (*fixedM4AMediaOperations) NormalizeMP3(string, string, catalog.Episode) (bool, error) {
+func (*fixedM4AMediaOperations) PrepareEpisode(_ context.Context, _ catalog.Episode, _ string, acquired deviceport.DownloadedMedia) (deviceport.DownloadedMedia, bool, error) {
+	return acquired, false, nil
+}
+
+func (*fixedM4AMediaOperations) NormalizeMP3(context.Context, string, string, catalog.Episode) (bool, error) {
 	return false, fmt.Errorf("MP3 normalization must not run for m4a")
 }
 

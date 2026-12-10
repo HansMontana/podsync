@@ -17,12 +17,30 @@ const (
 	MediaSourceNetwork MediaSource = "network"
 )
 
-// DownloadedMedia describes staged audio and its actual output extension.
-// Extension is empty when the media can use the source-derived device path.
+type MediaAcquisitionStage uint8
+
+const (
+	MediaAcquisitionCacheStarted MediaAcquisitionStage = iota + 1
+	MediaAcquisitionCacheCompleted
+	MediaAcquisitionDownloadStarted
+	MediaAcquisitionDownloadCompleted
+)
+
+type MediaAcquisitionEvent struct {
+	Stage MediaAcquisitionStage
+	Err   error
+}
+
+type MediaAcquisitionReporter func(MediaAcquisitionEvent)
+
+// DownloadedMedia describes staged original or prepared media and its output
+// extension. Extension is empty when source-derived naming is appropriate.
 type DownloadedMedia struct {
-	Path      string
-	Extension string
-	Source    MediaSource
+	Path           string
+	Extension      string
+	Source         MediaSource
+	VideoCandidate bool
+	CacheOriginal  bool
 }
 
 type FileCopy struct {

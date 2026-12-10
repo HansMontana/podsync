@@ -37,6 +37,7 @@ var ErrCandidateUnavailable = errors.New("episode cache candidate is unavailable
 type Cache struct {
 	directory string
 	maxBytes  int64
+	operation chan struct{}
 
 	prepareMu sync.Mutex
 	prepared  bool
@@ -57,7 +58,7 @@ type mediaEntry struct {
 }
 
 func New(directory string, maxBytes int64) *Cache {
-	return &Cache{directory: directory, maxBytes: maxBytes}
+	return &Cache{directory: directory, maxBytes: maxBytes, operation: make(chan struct{}, 1)}
 }
 
 // Store publishes a copy of the original media when it fits the configured
@@ -69,11 +70,11 @@ func (cache *Cache) Store(ctx context.Context, episode catalog.Episode, sourcePa
 	if err := cache.prepare(); err != nil {
 		return false, err
 	}
-	lock, err := cache.acquire()
+	lock, err := cache.acquireContext(ctx)
 	if err != nil {
 		return false, err
 	}
-	defer release(lock)
+	defer cache.releaseContext(lock)
 
 	sourceInfo, err := os.Stat(sourcePath)
 	if err != nil {
@@ -212,6 +213,25 @@ func (cache *Cache) acquire() (*os.File, error) {
 		return nil, fmt.Errorf("acquire episode cache lock: %w", err)
 	}
 	return lock, nil
+}
+
+func (cache *Cache) acquireContext(ctx context.Context) (*os.File, error) {
+	select {
+	case cache.operation <- struct{}{}:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	lock, err := cache.acquire()
+	if err != nil {
+		<-cache.operation
+		return nil, err
+	}
+	return lock, nil
+}
+
+func (cache *Cache) releaseContext(lock *os.File) {
+	release(lock)
+	<-cache.operation
 }
 
 func release(lock *os.File) {

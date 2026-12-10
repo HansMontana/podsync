@@ -18,7 +18,7 @@ var ErrUnsupportedMedia = errors.New("unsupported media type")
 var ErrDownloadTooLarge = errors.New("download exceeds the maximum allowed size")
 
 // DefaultMaxEpisodeDownloadSize is the default maximum for one episode download.
-const DefaultMaxEpisodeDownloadSize int64 = 5 << 30
+const DefaultMaxEpisodeDownloadSize int64 = 3 << 30
 
 type UnsupportedMediaError struct {
 	ContentType string

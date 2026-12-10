@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -42,6 +43,57 @@ func TestCacheStoresOriginalMediaAndReturnsVerifiedCopy(t *testing.T) {
 	if data, err := os.ReadFile(path); err != nil || string(data) != "audio" {
 		t.Fatalf("second cached copy = %q, error=%v; want original bytes", data, err)
 	}
+}
+
+func TestConcurrentCandidateLoadsSerializeWithinOneCacheInstance(t *testing.T) {
+	cache := New(t.TempDir(), 1024)
+	episode := testEpisode("https://example.com/concurrent", "audio/ogg", 5)
+	storeTestMedia(t, cache, episode, "audio")
+	candidate, found, err := cache.Probe(context.Background(), episode)
+	if err != nil || !found {
+		t.Fatalf("Probe() found=%v error=%v", found, err)
+	}
+
+	staging := t.TempDir()
+	var workers sync.WaitGroup
+	results := make(chan error, 2)
+	for range 2 {
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			path, _, err := cache.LoadCandidate(context.Background(), episode, candidate, staging)
+			if err != nil {
+				results <- err
+				return
+			}
+			data, err := os.ReadFile(path)
+			if err == nil && string(data) != "audio" {
+				err = errors.New("retrieved cache content changed")
+			}
+			if removeErr := os.Remove(path); err == nil {
+				err = removeErr
+			}
+			results <- err
+		}()
+	}
+	workers.Wait()
+	close(results)
+	for err := range results {
+		if err != nil {
+			t.Errorf("concurrent cache retrieval failed: %v", err)
+		}
+	}
+}
+
+func TestCacheOperationWaitCanBeCancelled(t *testing.T) {
+	cache := New(t.TempDir(), 1024)
+	cache.operation <- struct{}{}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := cache.acquireContext(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("acquireContext() error = %v, want context.Canceled", err)
+	}
+	<-cache.operation
 }
 
 func TestProbeReturnsOnlyACandidateAndRetrievalStillVerifiesChecksum(t *testing.T) {

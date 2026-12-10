@@ -1,9 +1,13 @@
 package httpclient
 
 import (
+	"context"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
+	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -134,6 +138,72 @@ func TestUserAgentTransportPreservesCustomUserAgent(t *testing.T) {
 
 	if gotUserAgent != "Podsync-test" {
 		t.Fatalf("User-Agent = %q, want %q", gotUserAgent, "Podsync-test")
+	}
+}
+
+func TestPerHostLimitHoldsSlotUntilResponseBodyCloses(t *testing.T) {
+	var calls atomic.Int32
+	base := roundTripperFunc(func(request *http.Request) (*http.Response, error) {
+		calls.Add(1)
+		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader("ok")), Request: request}, nil
+	})
+	transport := &hostLimitTransport{base: base, limit: 1, hosts: make(map[string]chan struct{})}
+	firstRequest, _ := http.NewRequest(http.MethodGet, "https://Example.com/one", nil)
+	firstResponse, err := transport.RoundTrip(firstRequest)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	secondRequest, _ := http.NewRequestWithContext(ctx, http.MethodGet, "https://example.com:443/two", nil)
+	secondDone := make(chan error, 1)
+	go func() {
+		_, err := transport.RoundTrip(secondRequest)
+		secondDone <- err
+	}()
+	cancel()
+	if err := <-secondDone; err == nil {
+		t.Fatal("waiting same-host request succeeded after cancellation")
+	}
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("same-host requests reaching transport = %d, want 1", got)
+	}
+	if err := firstResponse.Body.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	thirdRequest, _ := http.NewRequest(http.MethodGet, "https://example.com/three", nil)
+	thirdResponse, err := transport.RoundTrip(thirdRequest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = thirdResponse.Body.Close()
+	if got := calls.Load(); got != 2 {
+		t.Fatalf("requests reaching transport after release = %d, want 2", got)
+	}
+}
+
+func TestPerHostLimitAllowsDifferentHostsConcurrently(t *testing.T) {
+	var calls atomic.Int32
+	base := roundTripperFunc(func(request *http.Request) (*http.Response, error) {
+		calls.Add(1)
+		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: http.NoBody, Request: request}, nil
+	})
+	transport := &hostLimitTransport{base: base, limit: 1, hosts: make(map[string]chan struct{})}
+	firstRequest, _ := http.NewRequest(http.MethodGet, "https://one.example/audio", nil)
+	first, err := transport.RoundTrip(firstRequest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secondRequest, _ := http.NewRequest(http.MethodGet, "https://two.example/audio", nil)
+	second, err := transport.RoundTrip(secondRequest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = first.Body.Close()
+	_ = second.Body.Close()
+	if got := calls.Load(); got != 2 {
+		t.Fatalf("different-host requests reaching transport = %d, want 2", got)
 	}
 }
 

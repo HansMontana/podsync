@@ -42,13 +42,52 @@ func TestDownloadEpisodeUsesConfiguredLimit(t *testing.T) {
 	}
 }
 
+func TestAcquireEpisodeReportsCacheAndNetworkPhases(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "audio/ogg")
+		_, _ = w.Write([]byte("audio"))
+	}))
+	defer server.Close()
+	episode := catalog.Episode{Title: "Episode", Enclosure: catalog.Enclosure{URL: server.URL, Type: "audio/ogg", Length: 5}}
+	operations := NewWithHostCache(1024, false, t.TempDir(), 1024, nil)
+	staging := t.TempDir()
+	var events []deviceport.MediaAcquisitionEvent
+
+	fresh, _, err := operations.AcquireEpisode(context.Background(), server.Client(), episode, staging, nil, func(event deviceport.MediaAcquisitionEvent) {
+		events = append(events, event)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 2 || events[0].Stage != deviceport.MediaAcquisitionDownloadStarted || events[1].Stage != deviceport.MediaAcquisitionDownloadCompleted || events[1].Err != nil {
+		t.Fatalf("network acquisition events = %+v", events)
+	}
+	_ = os.Remove(fresh.Path)
+
+	candidate, found, err := operations.ProbeCache(context.Background(), episode)
+	if err != nil || !found {
+		t.Fatalf("ProbeCache() found=%v error=%v", found, err)
+	}
+	events = nil
+	cached, _, err := operations.AcquireEpisode(context.Background(), server.Client(), episode, staging, &candidate, func(event deviceport.MediaAcquisitionEvent) {
+		events = append(events, event)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 2 || events[0].Stage != deviceport.MediaAcquisitionCacheStarted || events[1].Stage != deviceport.MediaAcquisitionCacheCompleted || events[1].Err != nil {
+		t.Fatalf("cache acquisition events = %+v", events)
+	}
+	_ = os.Remove(cached.Path)
+}
+
 func TestOperationsComposeMetadataAdapters(t *testing.T) {
 	path := t.TempDir() + "/episode.mp3"
 	if err := os.WriteFile(path, []byte("audio"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	episode := catalog.Episode{Title: "Episode"}
-	changed, err := New().NormalizeMP3(path, "Podcast", episode)
+	changed, err := New().NormalizeMP3(context.Background(), path, "Podcast", episode)
 	if err != nil || !changed {
 		t.Fatalf("NormalizeMP3() changed=%v error=%v", changed, err)
 	}
@@ -137,7 +176,7 @@ func TestPlannedCacheCandidateFallsBackToNetworkWhenEntryDisappears(t *testing.T
 	}
 
 	staging := t.TempDir()
-	result, unsupported, err := operations.AcquireEpisode(context.Background(), server.Client(), episode, staging, &candidate)
+	result, unsupported, err := operations.AcquireEpisode(context.Background(), server.Client(), episode, staging, &candidate, nil)
 	if err != nil || unsupported || result.Source != deviceport.MediaSourceNetwork {
 		t.Fatalf("candidate fallback = %+v, unsupported=%v, error=%v", result, unsupported, err)
 	}
@@ -149,6 +188,37 @@ func TestPlannedCacheCandidateFallsBackToNetworkWhenEntryDisappears(t *testing.T
 	}
 	if entries, err := os.ReadDir(staging); err != nil || len(entries) != 1 {
 		t.Fatalf("staging after fallback = %v, error=%v; want only fresh media", entries, err)
+	}
+}
+
+func TestCacheStagingInfrastructureFailureDoesNotTriggerRedownload(t *testing.T) {
+	var requests atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		w.Header().Set("Content-Type", "audio/ogg")
+		_, _ = w.Write([]byte("fresh"))
+	}))
+	defer server.Close()
+
+	episode := catalog.Episode{Title: "Episode", Enclosure: catalog.Enclosure{URL: server.URL, Type: "audio/ogg", Length: 5}}
+	operations := NewWithHostCache(1024, false, t.TempDir(), 1024, nil)
+	first, unsupported, err := operations.DownloadEpisode(context.Background(), server.Client(), episode, t.TempDir())
+	if err != nil || unsupported {
+		t.Fatalf("initial download = %+v, unsupported=%v, error=%v", first, unsupported, err)
+	}
+	candidate, found, err := operations.ProbeCache(context.Background(), episode)
+	if err != nil || !found {
+		t.Fatalf("ProbeCache() found=%v error=%v", found, err)
+	}
+	stagingFile := filepath.Join(t.TempDir(), "not-a-directory")
+	if err := os.WriteFile(stagingFile, []byte("file"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := operations.AcquireEpisode(context.Background(), server.Client(), episode, stagingFile, &candidate, nil); err == nil {
+		t.Fatal("AcquireEpisode() recovered from a host staging error")
+	}
+	if got := requests.Load(); got != 1 {
+		t.Fatalf("network requests after staging failure = %d, want initial request only", got)
 	}
 }
 

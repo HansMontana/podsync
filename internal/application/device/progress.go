@@ -25,7 +25,17 @@ const (
 	PreparationCompared
 	PreparationReclassified
 	PreparationStarted
+	PreparationAcquisitionQueued
+	PreparationAcquisitionStarted
+	PreparationAcquisitionCompleted
+	PreparationCacheRetrievalStarted
+	PreparationCacheRetrievalCompleted
+	PreparationDownloadStarted
+	PreparationDownloadCompleted
 	PreparationAcquired
+	PreparationProcessingQueued
+	PreparationProcessingStarted
+	PreparationProcessingCompleted
 	PreparationEpisodeReady
 	PreparationEpisodeSkipped
 	PreparationEpisodeFailed
@@ -41,15 +51,16 @@ type PreparationSummary struct {
 }
 
 type PreparationEvent struct {
-	Stage     PreparationStage
-	Completed int
-	Total     int
-	Episode   catalog.Episode
-	Action    PreparationAction
-	Source    deviceport.MediaSource
-	Summary   PreparationSummary
-	Err       error
-	Duration  time.Duration
+	Stage             PreparationStage
+	Completed         int
+	Total             int
+	Episode           catalog.Episode
+	Action            PreparationAction
+	Source            deviceport.MediaSource
+	SharedAcquisition bool
+	Summary           PreparationSummary
+	Err               error
+	Duration          time.Duration
 }
 
 type PreparationReporter func(PreparationEvent)

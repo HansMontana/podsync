@@ -12,7 +12,7 @@ import (
 )
 
 const (
-	defaultMaxDownloadMiB int64 = 5120
+	defaultMaxDownloadMiB int64 = 3072
 	defaultMaxCacheMiB    int64 = 2048
 	bytesPerMiB           int64 = 1 << 20
 )
