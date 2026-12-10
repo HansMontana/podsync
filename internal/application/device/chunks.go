@@ -3,6 +3,7 @@ package device
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"sort"
 	"time"
@@ -50,7 +51,7 @@ func planEpisodePreparation(ctx context.Context, deviceRoot string, episodes []c
 		if err != nil {
 			return nil, fmt.Errorf("compare existing episode %q: %w", current.Title, err)
 		}
-		item := &episodePreparation{episode: current, relative: relative, existingSize: size}
+		item := &episodePreparation{episode: current, relative: relative, existingSize: size, fallbackExisting: size > 0}
 		switch {
 		case !exists:
 			item.action = PreparationDownload
@@ -198,6 +199,7 @@ func revalidateDeviceReuse(ctx context.Context, deviceRoot string, episodes []*e
 		if !exists {
 			warn(warning, fmt.Sprintf("existing episode %q became unavailable after comparison; replacing it", item.episode.Title))
 			item.existingSize = 0
+			item.fallbackExisting = false
 			if err := probeReplacement(item); err != nil {
 				return nil, err
 			}
@@ -237,4 +239,31 @@ func revalidateDeviceReuse(ctx context.Context, deviceRoot string, episodes []*e
 		}
 	}
 	return unavailable, nil
+}
+
+func inspectReusableFile(deviceRoot, relative, sourceRelative string, current catalog.Episode, signatures map[string]string, files DeviceFiles) (bool, int64, error) {
+	path, err := files.SafeDevicePath(deviceRoot, relative, false)
+	if err != nil {
+		return false, 0, err
+	}
+	fileInfo, err := os.Lstat(path)
+	if os.IsNotExist(err) {
+		return false, 0, nil
+	}
+	if err != nil {
+		return false, 0, err
+	}
+	if !fileInfo.Mode().IsRegular() || fileInfo.Size() == 0 {
+		return false, 0, nil
+	}
+	if signature, exists := signatures[relative]; exists {
+		return signature == mediaSignature(current), fileInfo.Size(), nil
+	}
+	if relative != sourceRelative {
+		return false, fileInfo.Size(), nil
+	}
+	if !isMP3(current, relative) && current.Enclosure.Length > 0 && fileInfo.Size() != current.Enclosure.Length {
+		return false, fileInfo.Size(), nil
+	}
+	return true, fileInfo.Size(), nil
 }

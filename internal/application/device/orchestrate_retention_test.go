@@ -65,8 +65,8 @@ func TestEpisodesDoesNotRetainMissingManagedPathForSkippedEpisode(t *testing.T) 
 			}
 
 			err := Episodes(context.Background(), server.Client(), t.TempDir(), root, []catalog.Episode{current}, playlists, []string{oldPath, playlistPath}, resolver, EpisodeSyncOptions{MediaOps: realMediaOperations(), Files: files})
-			if err != nil {
-				t.Fatalf("Episodes() returned error: %v", err)
+			if err == nil || !strings.Contains(err.Error(), "selected episodes unavailable") {
+				t.Fatalf("Episodes() error = %v, want partial unsupported-media result", err)
 			}
 			for _, path := range []string{oldPath, currentPath} {
 				if _, err := os.Lstat(filepath.Join(root, filepath.FromSlash(path))); !os.IsNotExist(err) {
@@ -134,8 +134,8 @@ func TestEpisodesPreservesSourceSignatureForSkippedSamePathReplacement(t *testin
 		{Relative: "Podsync/managed-files.txt", Content: []byte(relative + "\n" + playlistPath + "\n")},
 	}
 
-	if err := Episodes(context.Background(), server.Client(), t.TempDir(), root, []catalog.Episode{current}, playlists, []string{relative, playlistPath}, resolver, EpisodeSyncOptions{MediaOps: realMediaOperations(), Files: files}); err != nil {
-		t.Fatalf("Episodes() returned error: %v", err)
+	if err := Episodes(context.Background(), server.Client(), t.TempDir(), root, []catalog.Episode{current}, playlists, []string{relative, playlistPath}, resolver, EpisodeSyncOptions{MediaOps: realMediaOperations(), Files: files}); err == nil || !strings.Contains(err.Error(), "selected episodes unavailable") {
+		t.Fatalf("Episodes() error = %v, want partial unsupported-media result", err)
 	}
 	if data, err := os.ReadFile(destination); err != nil || string(data) != "old audio" {
 		t.Fatalf("old same-path media changed: data %q, error %v", data, err)
@@ -215,8 +215,8 @@ func TestChunkedEpisodesDoNotRetainMissingPathsForSkippedEpisodes(t *testing.T) 
 	}
 
 	err := EpisodesWithResolverAndProgressAndWarningsWithOptions(context.Background(), server.Client(), t.TempDir(), root, episodes, playlists, managed, nil, resolver, EpisodeSyncOptions{MediaOps: realMediaOperations(), Files: realDeviceFiles()}, nil, nil, nil)
-	if err != nil {
-		t.Fatalf("chunked Episodes() returned error: %v", err)
+	if err == nil || !strings.Contains(err.Error(), "selected episodes unavailable") {
+		t.Fatalf("chunked Episodes() error = %v, want partial unsupported-media result", err)
 	}
 
 	manifest, err := os.ReadFile(filepath.Join(root, "Podsync/managed-files.txt"))

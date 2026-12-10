@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"strings"
 	"testing"
 )
@@ -76,5 +77,17 @@ func TestCommandFlagAliasesShareValuesAndAppearTogetherInHelp(t *testing.T) {
 		if !strings.Contains(output.String(), want) {
 			t.Errorf("help output does not contain %q:\n%s", want, output.String())
 		}
+	}
+}
+
+func TestCommandExitCodesDistinguishPartialAndFatalFailures(t *testing.T) {
+	if got := commandExitCode(nil); got != 0 {
+		t.Fatalf("success exit code = %d, want 0", got)
+	}
+	if got := commandExitCode(errors.New("fatal")); got != 1 {
+		t.Fatalf("fatal exit code = %d, want 1", got)
+	}
+	if got := commandExitCode(partialCompletion(errors.New("one episode unavailable"))); got != 2 {
+		t.Fatalf("partial exit code = %d, want 2", got)
 	}
 }

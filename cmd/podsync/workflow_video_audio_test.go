@@ -44,8 +44,8 @@ func TestUpdateExtractVideoAudioFlagAndReuseWithoutFlag(t *testing.T) {
 		return runWithSettings(append([]string{"update", "-device-root", root}, args...), server.Client(), hostconfig.Default())
 	}
 
-	if err := update(); err != nil {
-		t.Fatalf("default update failed: %v", err)
+	if err := update(); err == nil || commandExitCode(err) != 2 {
+		t.Fatalf("default update error = %v, want partial completion for unsupported video", err)
 	}
 	if mediaRequests.Load() != 1 {
 		t.Fatalf("default update fetched episode %d times, want one", mediaRequests.Load())

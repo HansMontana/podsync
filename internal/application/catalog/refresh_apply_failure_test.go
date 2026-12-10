@@ -1,0 +1,57 @@
+package catalog_test
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"testing"
+
+	"github.com/HansMontana/podsync/internal/adapters/rss"
+	"github.com/HansMontana/podsync/internal/adapters/sqlitecatalog"
+	applicationcatalog "github.com/HansMontana/podsync/internal/application/catalog"
+	"github.com/HansMontana/podsync/internal/domain/catalog"
+)
+
+func TestRefreshFeedsIsolatesEmptyFeedApplicationFailure(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/empty" {
+			_, _ = fmt.Fprint(w, `<rss><channel><title>Empty</title></channel></rss>`)
+			return
+		}
+		_, _ = fmt.Fprint(w, `<rss><channel><title>Updated</title><item><guid>new</guid><title>Episode</title><enclosure url="https://example.com/new.mp3" type="audio/mpeg"/></item></channel></rss>`)
+	}))
+	defer server.Close()
+
+	repository, err := sqlitecatalog.NewSQLiteRepository(filepath.Join(t.TempDir(), "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer repository.Close()
+	want := catalog.Catalog{
+		Feeds:    []catalog.Feed{{ID: 1, URL: server.URL + "/empty"}, {ID: 2, URL: server.URL + "/ok"}},
+		Episodes: []catalog.Episode{{FeedID: 1, GUID: "retained"}},
+	}
+	if err := repository.Save(want); err != nil {
+		t.Fatal(err)
+	}
+
+	report, err := applicationcatalog.RefreshFeeds(
+		context.Background(), repository, rss.NewReader(server.Client()),
+		[]applicationcatalog.RefreshRequest{{FeedID: 1}, {FeedID: 2}},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Refreshed != 1 || len(report.Failures) != 1 || report.Failures[0].FeedID != 1 {
+		t.Fatalf("refresh report = %+v, want successful feed 2 and isolated failure for feed 1", report)
+	}
+	got, err := repository.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Episodes) != 2 || got.Episodes[0].GUID != "retained" || got.Episodes[1].GUID != "new" {
+		t.Fatalf("catalog = %+v, want retained feed 1 episode and refreshed feed 2 episode", got.Episodes)
+	}
+}

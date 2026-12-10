@@ -251,7 +251,7 @@ func reconcile(ctx context.Context, args []string, refresh bool) error {
 	if err != nil {
 		return err
 	}
-	return report.FailureError()
+	return partialCompletion(report.FailureError())
 }
 
 func reconcileDeviceWithLockContext(ctx context.Context, deviceRoot, configPath string, refresh bool, lock *devicefs.Lock) (applicationcatalog.RefreshReport, error) {

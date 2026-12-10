@@ -2,12 +2,14 @@ package device
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/HansMontana/podsync/internal/adapters/devicefs"
@@ -15,6 +17,79 @@ import (
 	"github.com/HansMontana/podsync/internal/application/deviceport"
 	"github.com/HansMontana/podsync/internal/domain/catalog"
 )
+
+func TestChunkedSyncContinuesAcrossEpisodeFailureAtChunkBoundary(t *testing.T) {
+	const total = chunkEpisodeLimit + 1
+	root, staging := t.TempDir(), t.TempDir()
+	resolver := media.Resolver{1: "podcast"}
+	operations := &classifiedMediaOperations{failGUID: fmt.Sprintf("episode-%d", chunkEpisodeLimit-1), failErr: errors.New("connection reset")}
+	episodes := make([]catalog.Episode, total)
+	var playlist strings.Builder
+	var manifest strings.Builder
+	playlist.WriteString("#EXTM3U\n")
+	for index := range episodes {
+		episodes[index] = catalog.Episode{FeedID: 1, GUID: fmt.Sprintf("episode-%d", index), Title: fmt.Sprintf("Episode %d", index), Enclosure: catalog.Enclosure{URL: fmt.Sprintf("https://example.com/episode-%d.ogg", index), Type: "audio/ogg"}}
+		relative := resolver.RelativePathFor(episodes[index])
+		playlist.WriteString("#EXTINF:0," + episodes[index].Title + "\n../" + relative + "\n")
+		manifest.WriteString(relative + "\n")
+	}
+	playlistPath := "Playlists/test.m3u8"
+	manifest.WriteString(playlistPath + "\n")
+	playlists := []PlaylistFile{
+		{Relative: playlistPath, Content: []byte(playlist.String())},
+		{Relative: "Podsync/managed-files.txt", Content: []byte(manifest.String())},
+	}
+
+	result, err := EpisodesWithResolverAndProgressAndWarningsWithOptionsResult(
+		context.Background(), &http.Client{}, staging, root, episodes, playlists, nil, nil, resolver,
+		EpisodeSyncOptions{MediaOps: operations, Files: realDeviceFiles()}, nil, nil, nil,
+	)
+	if err != nil {
+		t.Fatalf("chunked partial sync returned fatal error: %v", err)
+	}
+	if result.Selected != total || result.Prepared != total-1 || result.Skipped != 1 || result.Transferred != total-1 || len(result.Failures) != 1 {
+		t.Fatalf("chunked sync result = %+v", result)
+	}
+	failedPath := resolver.RelativePathFor(episodes[chunkEpisodeLimit-1])
+	lastPath := resolver.RelativePathFor(episodes[chunkEpisodeLimit])
+	if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(lastPath))); err != nil {
+		t.Fatalf("episode in later chunk was not transferred: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(failedPath))); !os.IsNotExist(err) {
+		t.Fatalf("failed episode was transferred, error: %v", err)
+	}
+	finalManifest, err := os.ReadFile(filepath.Join(root, "Podsync/managed-files.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(finalManifest), failedPath) || !strings.Contains(string(finalManifest), lastPath) {
+		t.Fatalf("chunked partial manifest = %q", finalManifest)
+	}
+	pending, err := (devicefs.Layout{Root: root}).LoadPendingManagedPaths()
+	if err != nil || len(pending) != 0 {
+		t.Fatalf("pending ownership after finalized partial sync = %v, error %v", pending, err)
+	}
+}
+
+func TestHostStorageFailureRemainsFatal(t *testing.T) {
+	root, staging := t.TempDir(), t.TempDir()
+	resolver := media.Resolver{1: "podcast"}
+	episode := preparationEpisode("disk-full")
+	operations := &classifiedMediaOperations{failGUID: episode.GUID, failErr: syscall.ENOSPC}
+	result, err := EpisodesWithResolverAndProgressAndWarningsWithOptionsResult(
+		context.Background(), &http.Client{}, staging, root, []catalog.Episode{episode}, nil, nil, nil, resolver,
+		EpisodeSyncOptions{MediaOps: operations, Files: realDeviceFiles()}, nil, nil, nil,
+	)
+	if !errors.Is(err, syscall.ENOSPC) {
+		t.Fatalf("host storage failure = %v, want ENOSPC", err)
+	}
+	if result.Skipped != 0 {
+		t.Fatalf("host storage failure was downgraded to an episode skip: %+v", result)
+	}
+	if _, err := os.Stat(filepath.Join(root, "Podsync/managed-files.txt")); !os.IsNotExist(err) {
+		t.Fatalf("fatal host storage failure finalized the manifest, error: %v", err)
+	}
+}
 
 func TestEpisodePreparationChunksUsesEpisodeFallbackLimit(t *testing.T) {
 	episodes := make([]*episodePreparation, chunkEpisodeLimit+1)

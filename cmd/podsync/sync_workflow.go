@@ -21,16 +21,18 @@ import (
 )
 
 type syncOptions struct {
-	deviceRoot        string
-	tempDir           string
-	maxDownloadSize   int64
-	cacheDirectory    string
-	cacheMaxBytes     int64
-	extractVideoAudio bool
-	dryRun            bool
-	repairMetadata    bool
-	lock              *devicefs.Lock
-	identity          fs.FileInfo
+	deviceRoot         string
+	tempDir            string
+	maxDownloadSize    int64
+	cacheDirectory     string
+	cacheMaxBytes      int64
+	extractVideoAudio  bool
+	dryRun             bool
+	repairMetadata     bool
+	refreshHadFailures bool
+	failedFeedIDs      []int64
+	lock               *devicefs.Lock
+	identity           fs.FileInfo
 }
 
 func sync(ctx context.Context, args []string) error {
@@ -101,6 +103,10 @@ func syncDeviceContext(ctx context.Context, options syncOptions) error {
 	if err != nil {
 		return err
 	}
+	if options.refreshHadFailures && len(current.Episodes) == 0 {
+		logger.Warn("No persisted episodes are available after feed failures; preserving existing media and playlists")
+		return partialCompletion(fmt.Errorf("sync deferred because the failed feeds have no persisted episode catalog"))
+	}
 	logger.Info(fmt.Sprintf("Loaded device catalog in %s", time.Since(stateLoadStarted).Round(time.Millisecond)))
 	feedCount := len(current.Feeds)
 	current, err = cfg.EnsureSources(current)
@@ -152,6 +158,8 @@ func syncDeviceContext(ctx context.Context, options syncOptions) error {
 	}
 	selected := make(map[string]catalog.Episode)
 	var playlistFiles []applicationdevice.PlaylistFile
+	var fallbackPlans []playlistFallbackPlan
+	managedSet := pathSet(managed)
 	feedNames := make(map[int64]string, len(current.Feeds))
 	for _, known := range current.Feeds {
 		feedNames[known.ID] = known.Name
@@ -168,7 +176,17 @@ func syncDeviceContext(ctx context.Context, options syncOptions) error {
 		if generateErr != nil {
 			return generateErr
 		}
-		playlistFiles = append(playlistFiles, applicationdevice.PlaylistFile{Relative: path.Join("Playlists", playlists.Filename(logical.Title, logical.ID)+".m3u8"), Content: content})
+		playlistRelative := path.Join("Playlists", playlists.Filename(logical.Title, logical.ID)+".m3u8")
+		playlistFiles = append(playlistFiles, applicationdevice.PlaylistFile{Relative: playlistRelative, Content: content})
+		previous, previousErr := previousPlaylistPaths(deviceRoot, playlistRelative, managedSet, files)
+		if previousErr != nil {
+			return previousErr
+		}
+		fallbackPlan, selectErr := makeLogicalPlaylistFallbackPlan(cfg, current, logical, states, playlistRelative, previous, resolver, managedSet)
+		if selectErr != nil {
+			return selectErr
+		}
+		fallbackPlans = append(fallbackPlans, fallbackPlan)
 	}
 	for _, configured := range cfg.Briefings {
 		plan, generateErr := curation.Build(cfg, current, configured.ID, states)
@@ -182,7 +200,21 @@ func syncDeviceContext(ctx context.Context, options syncOptions) error {
 		for i, currentEpisode := range plan.Episodes {
 			tracks[i] = playlists.Track{Episode: currentEpisode, Path: path.Join("..", resolver.RelativePathFor(currentEpisode))}
 		}
-		playlistFiles = append(playlistFiles, applicationdevice.PlaylistFile{Relative: path.Join("Playlists", playlists.Filename(configured.Title, configured.ID)+".m3u8"), Content: playlists.M3U(tracks)})
+		playlistRelative := path.Join("Playlists", playlists.Filename(configured.Title, configured.ID)+".m3u8")
+		playlistFiles = append(playlistFiles, applicationdevice.PlaylistFile{Relative: playlistRelative, Content: playlists.M3U(tracks)})
+		previous, previousErr := previousPlaylistPaths(deviceRoot, playlistRelative, managedSet, files)
+		if previousErr != nil {
+			return previousErr
+		}
+		fallbackPlan, selectErr := makeBriefingPlaylistFallbackPlan(cfg, current, configured, states, playlistRelative, previous, resolver, managedSet)
+		if selectErr != nil {
+			return selectErr
+		}
+		fallbackPlans = append(fallbackPlans, fallbackPlan)
+	}
+	playlistFiles, protectedPaths, err := preserveUnavailableFeedPlaylists(deviceRoot, cfg, current, options.failedFeedIDs, managed, files, fallbackPlans, resolver, playlistFiles)
+	if err != nil {
+		return err
 	}
 	artistOverrides := make(map[int64]string)
 	for _, logical := range cfg.Feeds {
@@ -201,10 +233,12 @@ func syncDeviceContext(ctx context.Context, options syncOptions) error {
 			selected[identity] = currentEpisode
 		}
 	}
-	trash, err := planTrash(deviceRoot, cfg.Trash, current, selected, previousTrash, managed, resolver, files, time.Now())
+	managedForTrash := filterPaths(managed, pathSet(protectedPaths))
+	trash, err := planTrash(deviceRoot, cfg.Trash, current, selected, previousTrash, managedForTrash, resolver, files, time.Now())
 	if err != nil {
 		return err
 	}
+	removeFallbacksFromTrash(&trash, protectedPaths, playlistFiles)
 	if trash.playlist != nil {
 		playlistFiles = append(playlistFiles, *trash.playlist)
 	}
@@ -253,6 +287,9 @@ func syncDeviceContext(ctx context.Context, options syncOptions) error {
 	for _, relative := range trash.preserve {
 		newManaged = appendUnique(newManaged, relative)
 	}
+	for _, relative := range protectedPaths {
+		newManaged = appendUnique(newManaged, relative)
+	}
 	manifest := applicationdevice.PlaylistFile{Relative: layout.ManifestRelativePath(), Content: manifestContent(newManaged)}
 	playlistFiles = append(playlistFiles, manifest)
 	if dryRun {
@@ -281,6 +318,14 @@ func syncDeviceContext(ctx context.Context, options syncOptions) error {
 		return nil
 	}
 	preparationReport := newSyncPreparationReport(logger, len(episodes), feedNames, options.repairMetadata)
+	retainedPaths := pathSet(trash.audioPaths)
+	for _, relative := range protectedPaths {
+		retainedPaths[relative] = struct{}{}
+	}
+	preservePaths := append([]string(nil), trash.preserve...)
+	for _, relative := range protectedPaths {
+		preservePaths = appendUnique(preservePaths, relative)
+	}
 	episodeOptions := applicationdevice.EpisodeSyncOptions{
 		VerifyMedia:         options.repairMetadata,
 		ReportPreparation:   preparationReport.Handle,
@@ -289,11 +334,38 @@ func syncDeviceContext(ctx context.Context, options syncOptions) error {
 		EpisodePaths:        resolver.Paths,
 		SkippedEpisodePaths: make(map[string]string),
 		PathReplacements:    make(map[string]string),
-		RetainedPaths:       pathSet(trash.audioPaths),
-		PreservePaths:       trash.preserve,
+		RetainedPaths:       retainedPaths,
+		PreservePaths:       preservePaths,
 		VerifyDevice: func() error {
 			return devicefs.VerifyRootIdentity(layout.Root, identity)
 		},
+	}
+	fallbackPreserved := 0
+	episodeOptions.PartialPlan = func(unavailable map[string]catalog.Episode, planned []applicationdevice.PlaylistFile, keep []string) ([]applicationdevice.PlaylistFile, []string, error) {
+		updated, fallbackPaths, err := addPreviouslyListedFallbacks(layout.Root, files, resolver, episodeOptions.EpisodePaths, fallbackPlans, unavailable, planned)
+		if err != nil {
+			return nil, nil, err
+		}
+		if len(fallbackPaths) == 0 {
+			return updated, keep, nil
+		}
+		fallbackPreserved += len(fallbackPaths)
+		for _, relative := range fallbackPaths {
+			episodeOptions.RetainedPaths[relative] = struct{}{}
+		}
+		for index := range updated {
+			if updated[index].Relative == layout.ManifestRelativePath() {
+				updated[index].Content = appendManagedFallbackPaths(updated[index].Content, fallbackPaths)
+			}
+		}
+		removeFallbacksFromTrash(&trash, fallbackPaths, updated)
+		if err := savePendingTrashAfterFallback(layout, trash, episodeOptions.VerifyDevice); err != nil {
+			return nil, nil, err
+		}
+		for _, relative := range fallbackPaths {
+			keep = appendUnique(keep, relative)
+		}
+		return updated, keep, nil
 	}
 	if trash.enabled {
 		filePlanPrepared := false
@@ -315,7 +387,13 @@ func syncDeviceContext(ctx context.Context, options syncOptions) error {
 		episodeOptions.BeforeMediaMutation = layout.SavePendingTagCacheUpdate
 	}
 	fileProgress := newSyncFileProgressLogger(logger)
-	result, err := applicationdevice.EpisodesWithResolverAndProgressAndWarningsWithOptionsResult(ctx, mediaDownloadHTTPClient(httpClientFromContext(ctx)), tempDir, layout.Root, episodes, playlistFiles, managed, feedNames, resolver, episodeOptions, nil, fileProgress.Handle, func(message string) {
+	playlistWrites := 0
+	result, err := applicationdevice.EpisodesWithResolverAndProgressAndWarningsWithOptionsResult(ctx, mediaDownloadHTTPClient(httpClientFromContext(ctx)), tempDir, layout.Root, episodes, playlistFiles, managed, feedNames, resolver, episodeOptions, nil, func(event applicationdevice.FileProgress) {
+		if event.Phase == "playlist" {
+			playlistWrites++
+		}
+		fileProgress.Handle(event)
+	}, func(message string) {
 		logger.Warn(message)
 	})
 	preparationReport.Finish(err)
@@ -369,9 +447,23 @@ func syncDeviceContext(ctx context.Context, options syncOptions) error {
 		logger.Info("TagCache update skipped")
 		logger.Info("No media changes")
 	}
-	logger.Info("Sync complete")
-	logger.Info(fmt.Sprintf("Episodes synced: %d", len(episodes)))
-	logger.Info(fmt.Sprintf("Playlists written: %d", len(playlistFiles)-1))
+	partialErr := result.FailureError()
+	if partialErr != nil {
+		logger.Warn("Sync finalized with episode-local failures")
+	} else {
+		logger.Info("Sync complete")
+	}
+	logger.Info(fmt.Sprintf("Episodes selected: %d", result.Selected))
+	logger.Info(fmt.Sprintf("Episodes prepared: %d", result.Prepared))
+	logger.Info(fmt.Sprintf("Episode files transferred: %d", result.Transferred))
+	logger.Info(fmt.Sprintf("Existing media preserved: %d", result.Preserved))
+	logger.Info(fmt.Sprintf("Prior playlist entries preserved: %d", fallbackPreserved))
+	logger.Info(fmt.Sprintf("Media retained for feeds without catalog episodes: %d", len(protectedPaths)))
+	logger.Info(fmt.Sprintf("Episodes unavailable: %d", result.Skipped-result.Preserved))
+	logger.Info(fmt.Sprintf("Playlists written: %d", playlistWrites))
+	if partialErr != nil {
+		return partialCompletion(partialErr)
+	}
 	return nil
 }
 

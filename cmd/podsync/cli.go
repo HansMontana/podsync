@@ -143,6 +143,37 @@ type commandFlags struct {
 	shortName map[string]string
 }
 
+type partialCompletionError struct {
+	err error
+}
+
+func (err *partialCompletionError) Error() string {
+	return err.err.Error()
+}
+
+func (err *partialCompletionError) Unwrap() error { return err.err }
+
+func partialCompletion(err error) error {
+	if err == nil {
+		return nil
+	}
+	if existing, ok := err.(*partialCompletionError); ok {
+		return existing
+	}
+	return &partialCompletionError{err: err}
+}
+
+func commandExitCode(err error) int {
+	if err == nil {
+		return 0
+	}
+	var partial *partialCompletionError
+	if errors.As(err, &partial) {
+		return 2
+	}
+	return 1
+}
+
 func newFlagSet(name, usage string) *commandFlags {
 	flags := &commandFlags{
 		FlagSet:   flag.NewFlagSet(name, flag.ContinueOnError),

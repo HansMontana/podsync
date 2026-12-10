@@ -133,6 +133,13 @@ iPod is mounted before the command starts. If the service uses a non-standard
 configuration directory, set the operating-system variable `XDG_CONFIG_HOME`.
 For example, a service can run `podsync update`.
 
+Commands return exit status `0` for complete success, `1` when a fatal error
+prevents safe completion, and `2` when useful work completed but one or more
+feeds or episodes failed. A partial `update` continues from the device's
+persisted catalog, cache, and existing media where possible. If a failed feed
+has no persisted episodes, podsync preserves its previous playlist and media
+rather than treating the failure as an empty feed.
+
 ## Video-audio fallback
 
 `-e`, `--extract-video-audio` is an optional fallback for episodes declared as audio
@@ -149,7 +156,9 @@ podsync update --extract-video-audio
 The host needs `ffprobe` and `ffmpeg` on `PATH`. Podsync extracts audio on the
 computer and transfers the audio to the iPod. If the video has no audio stream,
 the tools are unavailable, or extraction fails, podsync warns and skips that
-episode. Other download failures stop the sync as usual.
+episode. Other episode-local download or processing failures are reported and
+skipped while unrelated work continues. Host staging or device integrity
+failures remain fatal.
 
 ## Device Configuration
 

@@ -159,29 +159,6 @@ func TestRefreshAndSyncCommandsUseDeviceStateAndStaging(t *testing.T) {
 	}
 }
 
-func TestUpdateStopsWhenRefreshFails(t *testing.T) {
-	server := httptest.NewTLSServer(http.NotFoundHandler())
-	defer server.Close()
-	run := func(args []string) error { return runWithHTTPClient(args, server.Client()) }
-
-	root := t.TempDir()
-	hostConfig := filepath.Join(t.TempDir(), "config.toml")
-	cfg := curation.Config{
-		Sources: []curation.SourceFeed{{ID: "news", URL: server.URL + "/feed.xml"}},
-		Feeds:   []curation.LogicalFeed{{ID: "news", Title: "News", Source: "news", Order: curation.NewestFirst}},
-	}
-	if err := tomlconfig.Save(hostConfig, cfg); err != nil {
-		t.Fatal(err)
-	}
-	installDeviceConfigForTest(t, root, hostConfig)
-	if err := run([]string{"update", "-device-root", root}); err == nil {
-		t.Fatal("update accepted a failed refresh")
-	}
-	if _, err := os.Stat(filepath.Join(root, "Podcasts")); !os.IsNotExist(err) {
-		t.Fatalf("failed update changed device media, error: %v", err)
-	}
-}
-
 func TestUpdateSyncsPartialRefreshAndReturnsFailure(t *testing.T) {
 	var server *httptest.Server
 	server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

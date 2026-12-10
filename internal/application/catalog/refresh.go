@@ -108,6 +108,10 @@ func RefreshFeedsWithProgress(ctx context.Context, repository Repository, reader
 	if err != nil {
 		return RefreshReport{}, err
 	}
+	failuresByFeed := make(map[int64]error, len(failures))
+	for _, failure := range failures {
+		failuresByFeed[failure.FeedID] = failure.Err
+	}
 	if len(results) > 0 {
 		if progress != nil {
 			progress(RefreshProgress{Stage: RefreshApplyStarted})
@@ -117,10 +121,12 @@ func RefreshFeedsWithProgress(ctx context.Context, repository Repository, reader
 			if err := ctx.Err(); err != nil {
 				return RefreshReport{}, err
 			}
-			current, err = domaincatalog.ApplyRefresh(current, result)
-			if err != nil {
-				return RefreshReport{}, err
+			candidate, applyErr := domaincatalog.ApplyRefresh(snapshotCatalog(current), result)
+			if applyErr != nil {
+				failuresByFeed[result.Feed.ID] = applyErr
+				continue
 			}
+			current = candidate
 		}
 		if progress != nil {
 			progress(RefreshProgress{Stage: RefreshApplyCompleted, Elapsed: time.Since(applyStarted)})
@@ -149,14 +155,20 @@ func RefreshFeedsWithProgress(ctx context.Context, repository Repository, reader
 	} else if len(requests) > 0 && progress != nil {
 		progress(RefreshProgress{Stage: RefreshSaveSkipped})
 	}
-	return RefreshReport{Refreshed: len(requests) - len(failures), Failures: failures}, nil
+	orderedFailures := make([]RefreshFailure, 0, len(failuresByFeed))
+	for _, request := range requests {
+		if failure, exists := failuresByFeed[request.FeedID]; exists {
+			orderedFailures = append(orderedFailures, RefreshFailure{FeedID: request.FeedID, Err: failure})
+		}
+	}
+	return RefreshReport{Refreshed: len(requests) - len(orderedFailures), Failures: orderedFailures}, nil
 }
 
 // snapshotCatalog retains feeds while ApplyRefresh replaces feed entries and episode slices.
 func snapshotCatalog(current domaincatalog.Catalog) domaincatalog.Catalog {
 	return domaincatalog.Catalog{
 		Feeds:    append([]domaincatalog.Feed(nil), current.Feeds...),
-		Episodes: current.Episodes,
+		Episodes: append([]domaincatalog.Episode(nil), current.Episodes...),
 	}
 }
 

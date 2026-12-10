@@ -57,27 +57,6 @@ func TestEpisodesStagesBeforeApplyingAndDeletesOnlyManagedFiles(t *testing.T) {
 	}
 }
 
-func TestEpisodesDoesNotChangeDeviceWhenDownloadFails(t *testing.T) {
-	server := httptest.NewTLSServer(http.NotFoundHandler())
-	defer server.Close()
-	root := t.TempDir()
-	old := filepath.Join(root, "Podcasts/podcast-1/aaaaaaaaaaaaaaaa.mp3")
-	if err := os.MkdirAll(filepath.Dir(old), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(old, []byte("old"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	current := catalog.Episode{FeedID: 1, GUID: "one", Enclosure: catalog.Enclosure{URL: server.URL}}
-	if err := Episodes(context.Background(), server.Client(), t.TempDir(), root, []catalog.Episode{current}, nil, []string{"Podcasts/podcast-1/aaaaaaaaaaaaaaaa.mp3"}, media.Resolver{1: "podcast-1"}, EpisodeSyncOptions{MediaOps: realMediaOperations(), Files: realDeviceFiles()}); err == nil {
-		t.Fatal("Episodes() accepted a failed download")
-	}
-	if _, err := os.Stat(old); err != nil {
-		t.Fatalf("device changed after failed download: %v", err)
-	}
-}
-
 func TestEpisodesCanceledBeforeWorkDoesNotCreatePendingOwnership(t *testing.T) {
 	root := t.TempDir()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -116,8 +95,8 @@ func TestEpisodesSkipsUnsupportedMediaAndRemovesItFromPlaylists(t *testing.T) {
 	videoPath := resolver.RelativePathFor(video)
 	audioPath := resolver.RelativePathFor(audio)
 	playlist := PlaylistFile{Relative: "Playlists/test.m3u8", Content: []byte("#EXTM3U\n#EXTINF:0,Video\n../" + videoPath + "\n#EXTINF:0,Audio\n../" + audioPath + "\n")}
-	if err := Episodes(context.Background(), server.Client(), t.TempDir(), root, []catalog.Episode{video, audio}, []PlaylistFile{playlist}, nil, resolver, EpisodeSyncOptions{MediaOps: realMediaOperations(), Files: realDeviceFiles()}); err != nil {
-		t.Fatalf("Episodes() returned error: %v", err)
+	if err := Episodes(context.Background(), server.Client(), t.TempDir(), root, []catalog.Episode{video, audio}, []PlaylistFile{playlist}, nil, resolver, EpisodeSyncOptions{MediaOps: realMediaOperations(), Files: realDeviceFiles()}); err == nil || !strings.Contains(err.Error(), "selected episodes unavailable") {
+		t.Fatalf("Episodes() error = %v, want partial unsupported-media result", err)
 	}
 	content, err := os.ReadFile(filepath.Join(root, "Playlists/test.m3u8"))
 	if err != nil {
@@ -164,8 +143,8 @@ func TestEpisodesKeepsOldManagedPathWhenUnsupportedReplacementChangesPath(t *tes
 	playlist := PlaylistFile{Relative: "Playlists/test.m3u8", Content: []byte("#EXTM3U\n#EXTINF:0,New title\n../" + newPath + "\n")}
 	manifest := PlaylistFile{Relative: "Podsync/managed-files.txt", Content: []byte(newPath + "\n")}
 
-	if err := Episodes(context.Background(), server.Client(), t.TempDir(), root, []catalog.Episode{currentEpisode}, []PlaylistFile{playlist, manifest}, []string{oldPath}, resolver, EpisodeSyncOptions{MediaOps: realMediaOperations(), Files: files}); err != nil {
-		t.Fatalf("Episodes() returned error: %v", err)
+	if err := Episodes(context.Background(), server.Client(), t.TempDir(), root, []catalog.Episode{currentEpisode}, []PlaylistFile{playlist, manifest}, []string{oldPath}, resolver, EpisodeSyncOptions{MediaOps: realMediaOperations(), Files: files}); err == nil || !strings.Contains(err.Error(), "selected episodes unavailable") {
+		t.Fatalf("Episodes() error = %v, want partial unsupported-media result", err)
 	}
 	if data, err := os.ReadFile(oldDestination); err != nil || string(data) != "old audio" {
 		t.Fatalf("old managed file was not retained: %q, error %v", data, err)
@@ -424,8 +403,8 @@ func TestEpisodesKeepsUnreadableExistingMP3WhenRedownloadFails(t *testing.T) {
 	warnings := 0
 	if err := EpisodesWithResolverAndProgressAndWarningsWithOptions(context.Background(), server.Client(), t.TempDir(), root, []catalog.Episode{current}, nil, []string{relative}, nil, media.Resolver{1: "podcast-1"}, EpisodeSyncOptions{VerifyMedia: true, MediaOps: realMediaOperations(), Files: realDeviceFiles()}, nil, nil, func(string) {
 		warnings++
-	}); err != nil {
-		t.Fatalf("Episodes() returned error: %v", err)
+	}); err == nil || !strings.Contains(err.Error(), "selected episodes unavailable") {
+		t.Fatalf("Episodes() error = %v, want partial failure with existing media retained", err)
 	}
 	_ = os.Chmod(destination, 0o644)
 

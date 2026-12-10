@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -88,9 +89,6 @@ func runUpdate(ctx context.Context, options updateOptions) error {
 		return fmt.Errorf("update refresh: %w", err)
 	}
 	refreshErr := refreshReport.FailureError()
-	if refreshErr != nil && refreshReport.Refreshed == 0 {
-		return fmt.Errorf("update refresh: %w", refreshErr)
-	}
 	logger.Info("Refresh complete")
 	logger.Info(fmt.Sprintf("Feeds succeeded: %d", refreshReport.Refreshed))
 	logger.Info(fmt.Sprintf("Feeds failed: %d", len(refreshReport.Failures)))
@@ -104,10 +102,20 @@ func runUpdate(ctx context.Context, options updateOptions) error {
 	if err := devicefs.VerifyRootIdentity(resolvedRoot, identity); err != nil {
 		return fmt.Errorf("before update sync: %w", err)
 	}
-	if err := syncDeviceContext(ctx, syncOptions{deviceRoot: resolvedRoot, tempDir: options.tempDir, maxDownloadSize: options.maxDownloadSize, cacheDirectory: options.cacheDirectory, cacheMaxBytes: options.cacheMaxBytes, extractVideoAudio: options.extractVideoAudio, repairMetadata: options.repairMetadata, lock: lock, identity: identity}); err != nil {
-		return fmt.Errorf("update sync: %w", err)
+	failedFeedIDs := make([]int64, 0, len(refreshReport.Failures))
+	for _, failure := range refreshReport.Failures {
+		failedFeedIDs = append(failedFeedIDs, failure.FeedID)
 	}
-	logger.Info("Sync complete")
+	syncErr := syncDeviceContext(ctx, syncOptions{deviceRoot: resolvedRoot, tempDir: options.tempDir, maxDownloadSize: options.maxDownloadSize, cacheDirectory: options.cacheDirectory, cacheMaxBytes: options.cacheMaxBytes, extractVideoAudio: options.extractVideoAudio, repairMetadata: options.repairMetadata, refreshHadFailures: len(refreshReport.Failures) > 0, failedFeedIDs: failedFeedIDs, lock: lock, identity: identity})
+	var syncPartial *partialCompletionError
+	if syncErr != nil && !errors.As(syncErr, &syncPartial) {
+		return fmt.Errorf("update sync: %w", syncErr)
+	}
+	if syncErr != nil {
+		logger.Warn("Sync completed with partial success")
+	} else {
+		logger.Info("Sync complete")
+	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -120,9 +128,17 @@ func runUpdate(ctx context.Context, options updateOptions) error {
 	}
 	logger.Info("Device verification complete")
 	logger.Info(fmt.Sprintf("Managed files verified: %d", verified))
-	logger.Info(fmt.Sprintf("Update complete in %s", time.Since(started).Round(time.Millisecond)))
-	if refreshErr != nil {
-		return fmt.Errorf("update completed with refresh failures: %w", refreshErr)
+	if refreshErr != nil || syncErr != nil {
+		logger.Warn(fmt.Sprintf("Update completed with partial success in %s", time.Since(started).Round(time.Millisecond)))
+		var failures []error
+		if refreshErr != nil {
+			failures = append(failures, fmt.Errorf("feed refresh: %w", refreshErr))
+		}
+		if syncErr != nil {
+			failures = append(failures, syncErr)
+		}
+		return partialCompletion(errors.Join(failures...))
 	}
+	logger.Info(fmt.Sprintf("Update complete in %s", time.Since(started).Round(time.Millisecond)))
 	return nil
 }

@@ -35,6 +35,7 @@ type syncPreparationReport struct {
 	skipped              int
 	skippedCache         int
 	skippedNetwork       int
+	skippedFailures      int
 	failed               int
 }
 
@@ -120,6 +121,10 @@ func (report *syncPreparationReport) Handle(event applicationdevice.PreparationE
 	case applicationdevice.PreparationEpisodeSkipped:
 		if report.markTerminal(event) {
 			report.skipped++
+			if event.Err != nil {
+				report.skippedFailures++
+				report.logger.Warn(fmt.Sprintf("Episode unavailable: %s: %v", episodeLabel(event.Episode, report.feedNames), event.Err))
+			}
 			switch event.Source {
 			case deviceport.MediaSourceCache:
 				report.skippedCache++
@@ -180,6 +185,9 @@ func (report *syncPreparationReport) Finish(err error) {
 	report.logger.Info("Episode preparation complete")
 	report.logAcquisitionSummary(report.logger.Info)
 	report.logOutcomeSummary(report.logger.Info)
+	if report.skippedFailures > 0 {
+		report.logger.Warn(fmt.Sprintf("Episode-local failures: %d", report.skippedFailures))
+	}
 	if err != nil {
 		report.logger.Info("A later sync phase failed")
 	}

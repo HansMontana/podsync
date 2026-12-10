@@ -216,6 +216,26 @@ func TestEpisodeRemovesTemporaryFileAfterResponseReadFailure(t *testing.T) {
 	assertStagingDirectoryEmpty(t, staging)
 }
 
+func TestEpisodeRejectsResponseShorterThanDeclaredHTTPLength(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "audio/ogg")
+		w.Header().Set("Content-Length", "100")
+		_, _ = w.Write([]byte("short audio"))
+	}))
+	defer server.Close()
+	staging := t.TempDir()
+
+	_, err := EpisodeWithLimit(
+		context.Background(), server.Client(),
+		catalog.Episode{Enclosure: catalog.Enclosure{URL: server.URL, Type: "audio/ogg"}},
+		staging, 1024,
+	)
+	if err == nil {
+		t.Fatal("EpisodeWithLimit() accepted a response shorter than its HTTP Content-Length")
+	}
+	assertStagingDirectoryEmpty(t, staging)
+}
+
 func TestEpisodeRemovesTemporaryFileAfterCancellationDuringResponseRead(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

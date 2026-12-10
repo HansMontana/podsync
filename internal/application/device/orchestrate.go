@@ -29,6 +29,7 @@ type EpisodeSyncOptions struct {
 	PreservePaths       []string
 	BeforeFilePlan      func() error // Runs before each batch applies its device file plan.
 	BeforeFinalFilePlan func() error // Runs once before the complete playlists and deletions are applied.
+	PartialPlan         func(map[string]catalog.Episode, []PlaylistFile, []string) ([]PlaylistFile, []string, error)
 }
 
 const (
@@ -58,16 +59,20 @@ func EpisodesWithResolverAndProgressAndWarnings(ctx context.Context, client *htt
 }
 
 func EpisodesWithResolverAndProgressAndWarningsWithOptions(ctx context.Context, client *http.Client, stagingDir, deviceRoot string, episodes []catalog.Episode, playlists []PlaylistFile, managed []string, feedNames map[int64]string, resolver PathResolver, options EpisodeSyncOptions, progress ProgressFunc, fileProgress FileProgressFunc, warning WarningFunc) error {
-	_, err := EpisodesWithResolverAndProgressAndWarningsWithOptionsResult(ctx, client, stagingDir, deviceRoot, episodes, playlists, managed, feedNames, resolver, options, progress, fileProgress, warning)
-	return err
+	result, err := EpisodesWithResolverAndProgressAndWarningsWithOptionsResult(ctx, client, stagingDir, deviceRoot, episodes, playlists, managed, feedNames, resolver, options, progress, fileProgress, warning)
+	if err != nil {
+		return err
+	}
+	return result.FailureError()
 }
 
 func EpisodesWithResolverAndProgressAndWarningsWithOptionsResult(ctx context.Context, client *http.Client, stagingDir, deviceRoot string, episodes []catalog.Episode, playlists []PlaylistFile, managed []string, feedNames map[int64]string, resolver PathResolver, options EpisodeSyncOptions, progress ProgressFunc, fileProgress FileProgressFunc, warning WarningFunc) (EpisodeSyncResult, error) {
+	result := EpisodeSyncResult{Selected: len(episodes)}
 	if options.MediaOps == nil {
-		return EpisodeSyncResult{}, fmt.Errorf("media operations are required")
+		return result, fmt.Errorf("media operations are required")
 	}
 	if options.Files == nil {
-		return EpisodeSyncResult{}, fmt.Errorf("device files are required")
+		return result, fmt.Errorf("device files are required")
 	}
 	if options.EpisodePaths == nil {
 		options.EpisodePaths = make(map[string]string)
@@ -82,29 +87,29 @@ func EpisodesWithResolverAndProgressAndWarningsWithOptionsResult(ctx context.Con
 		options.RetainedPaths = make(map[string]struct{})
 	}
 	if err := ctx.Err(); err != nil {
-		return EpisodeSyncResult{}, err
+		return result, err
 	}
 	signatures, err := options.Files.LoadMediaSignatures(deviceRoot)
 	if err != nil {
-		return EpisodeSyncResult{}, fmt.Errorf("load media signatures: %w", err)
+		return result, fmt.Errorf("load media signatures: %w", err)
 	}
 	preparationProgress := newPreparationProgress(len(episodes), resolver, progress)
 	plan, err := planEpisodePreparation(ctx, deviceRoot, episodes, resolver, signatures, options, warning)
 	if err != nil {
-		return EpisodeSyncResult{}, fmt.Errorf("compare selected episodes: %w", err)
+		return result, fmt.Errorf("compare selected episodes: %w", err)
 	}
 	pending, err := options.Files.LoadPendingManagedPaths(deviceRoot)
 	if err != nil {
-		return EpisodeSyncResult{}, fmt.Errorf("load pending episode ownership: %w", err)
+		return result, fmt.Errorf("load pending episode ownership: %w", err)
 	}
 	pendingActive := len(pending) > 0
 	pendingPaths := appendUniquePaths(pending, pendingManagedPaths(episodes, playlists, resolver, options.PreservePaths))
 	if len(pendingPaths) > 0 {
 		if err := ctx.Err(); err != nil {
-			return EpisodeSyncResult{}, err
+			return result, err
 		}
 		if err := options.Files.SavePendingManagedPaths(deviceRoot, pendingPaths); err != nil {
-			return EpisodeSyncResult{}, fmt.Errorf("save pending episode ownership: %w", err)
+			return result, fmt.Errorf("save pending episode ownership: %w", err)
 		}
 		pendingActive = true
 	}
@@ -116,9 +121,10 @@ func EpisodesWithResolverAndProgressAndWarningsWithOptionsResult(ctx context.Con
 		if len(plan.chunks) > 1 {
 			batchNumber = index + 1
 		}
-		changed, err := syncEpisodeBatch(ctx, client, stagingDir, deviceRoot, chunk, nil, nil, feedNames, resolver, options, skipped, preparationProgress, fileProgress, warning, false, batchNumber)
+		changed, err := syncEpisodeBatch(ctx, client, stagingDir, deviceRoot, chunk, nil, nil, feedNames, resolver, options, &result, skipped, preparationProgress, fileProgress, warning, false, batchNumber)
 		if err != nil {
-			return EpisodeSyncResult{MediaChanged: mediaChanged || changed}, fmt.Errorf("apply episode chunk: %w", err)
+			result.MediaChanged = mediaChanged || changed
+			return result, fmt.Errorf("apply episode chunk: %w", err)
 		}
 		mediaChanged = mediaChanged || changed
 	}
@@ -128,7 +134,8 @@ func EpisodesWithResolverAndProgressAndWarningsWithOptionsResult(ctx context.Con
 	}
 	late, err := revalidateDeviceReuse(ctx, deviceRoot, plan.episodes, resolver, signatures, options, warning)
 	if err != nil {
-		return EpisodeSyncResult{MediaChanged: mediaChanged}, err
+		result.MediaChanged = mediaChanged
+		return result, err
 	}
 	if plan.summary.OnDevice > 0 {
 		reportPreparation(options.ReportPreparation, PreparationEvent{
@@ -142,29 +149,34 @@ func EpisodesWithResolverAndProgressAndWarningsWithOptionsResult(ctx context.Con
 		if len(plan.chunks)+len(lateChunks) > 1 {
 			batchNumber = len(plan.chunks) + index + 1
 		}
-		changed, err := syncEpisodeBatch(ctx, client, stagingDir, deviceRoot, chunk, nil, nil, feedNames, resolver, options, skipped, preparationProgress, fileProgress, warning, false, batchNumber)
+		changed, err := syncEpisodeBatch(ctx, client, stagingDir, deviceRoot, chunk, nil, nil, feedNames, resolver, options, &result, skipped, preparationProgress, fileProgress, warning, false, batchNumber)
 		if err != nil {
-			return EpisodeSyncResult{MediaChanged: mediaChanged || changed}, fmt.Errorf("apply revalidated episode chunk: %w", err)
+			result.MediaChanged = mediaChanged || changed
+			return result, fmt.Errorf("apply revalidated episode chunk: %w", err)
 		}
 		mediaChanged = mediaChanged || changed
 	}
-	changed, err := syncEpisodeBatch(ctx, client, stagingDir, deviceRoot, plan.episodes, playlists, managed, feedNames, resolver, options, skipped, preparationProgress, fileProgress, warning, true, 0)
+	changed, err := syncEpisodeBatch(ctx, client, stagingDir, deviceRoot, plan.episodes, playlists, managed, feedNames, resolver, options, &result, skipped, preparationProgress, fileProgress, warning, true, 0)
 	if err != nil {
-		return EpisodeSyncResult{MediaChanged: mediaChanged || changed}, err
+		result.MediaChanged = mediaChanged || changed
+		return result, err
 	}
 	mediaChanged = mediaChanged || changed
 	if pendingActive {
 		if err := options.Files.ClearPendingManagedPaths(deviceRoot); err != nil {
-			return EpisodeSyncResult{MediaChanged: mediaChanged}, fmt.Errorf("clear pending episode ownership: %w", err)
+			result.MediaChanged = mediaChanged
+			return result, fmt.Errorf("clear pending episode ownership: %w", err)
 		}
 	}
 	if err := saveEpisodeSignatures(deviceRoot, episodes, signatures, options, resolver); err != nil {
-		return EpisodeSyncResult{MediaChanged: mediaChanged}, err
+		result.MediaChanged = mediaChanged
+		return result, err
 	}
-	return EpisodeSyncResult{MediaChanged: mediaChanged}, nil
+	result.MediaChanged = mediaChanged
+	return result, nil
 }
 
-func syncEpisodeBatch(ctx context.Context, client *http.Client, stagingDir, deviceRoot string, items []*episodePreparation, playlists []PlaylistFile, managed []string, feedNames map[int64]string, resolver PathResolver, options EpisodeSyncOptions, skipped map[string]struct{}, progress *preparationProgress, fileProgress FileProgressFunc, warning WarningFunc, final bool, batchNumber int) (bool, error) {
+func syncEpisodeBatch(ctx context.Context, client *http.Client, stagingDir, deviceRoot string, items []*episodePreparation, playlists []PlaylistFile, managed []string, feedNames map[int64]string, resolver PathResolver, options EpisodeSyncOptions, result *EpisodeSyncResult, skipped map[string]struct{}, progress *preparationProgress, fileProgress FileProgressFunc, warning WarningFunc, final bool, batchNumber int) (bool, error) {
 	var copies []FileCopy
 	var keep []string
 	var staged []string
@@ -180,20 +192,33 @@ func syncEpisodeBatch(ctx context.Context, client *http.Client, stagingDir, devi
 
 	reportPrepared := func(item *episodePreparation, action PreparationAction, source deviceport.MediaSource, reused bool) {
 		item.state = episodeReady
+		result.Prepared++
+		switch action {
+		case PreparationOnDevice:
+			result.OnDevice++
+		case PreparationRepair:
+			result.Repaired++
+		case PreparationCache:
+			result.FromCache++
+		case PreparationDownload:
+			result.Downloaded++
+		}
 		completed := progress.Report(0, 0, item.episode, reused)
 		reportPreparation(options.ReportPreparation, PreparationEvent{
 			Stage: PreparationEpisodeReady, Completed: completed, Total: progress.total,
 			Episode: item.episode, Action: action, Source: source,
 		})
 	}
-	reportSkipped := func(item *episodePreparation, source deviceport.MediaSource) {
+	reportSkipped := func(item *episodePreparation, source deviceport.MediaSource, reason error) {
 		item.state = episodeSkipped
 		skipped[item.relative] = struct{}{}
 		options.SkippedEpisodePaths[item.episode.IdentityKey()] = item.relative
+		result.Skipped++
+		result.Failures = append(result.Failures, EpisodeFailure{Episode: item.episode, Err: reason})
 		completed := progress.Report(0, 0, item.episode, false)
 		reportPreparation(options.ReportPreparation, PreparationEvent{
 			Stage: PreparationEpisodeSkipped, Completed: completed, Total: progress.total,
-			Episode: item.episode, Action: PreparationSkipped, Source: source,
+			Episode: item.episode, Action: PreparationSkipped, Source: source, Err: reason,
 		})
 	}
 	reportFailed := func(item *episodePreparation, err error) {
@@ -207,7 +232,7 @@ func syncEpisodeBatch(ctx context.Context, client *http.Client, stagingDir, devi
 		if item.existingReadError != nil {
 			warn(warning, fmt.Sprintf("unreadable existing episode %q: %v; redownloading", current.Title, item.existingReadError))
 		}
-		downloaded, unsupported, err := options.MediaOps.AcquireEpisode(ctx, client, current, stagingDir, candidate)
+		downloaded, _, err := options.MediaOps.AcquireEpisode(ctx, client, current, stagingDir, candidate)
 		source := downloaded.Source
 		if err == nil && source == "" {
 			source = deviceport.MediaSourceNetwork
@@ -218,6 +243,13 @@ func syncEpisodeBatch(ctx context.Context, client *http.Client, stagingDir, devi
 			})
 		}
 		if err != nil {
+			if downloaded.Path != "" {
+				if removeErr := os.Remove(downloaded.Path); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
+					cleanupErr := fmt.Errorf("remove incomplete staged media for %q: %w", current.Title, removeErr)
+					reportFailed(item, cleanupErr)
+					return errors.Join(err, cleanupErr)
+				}
+			}
 			if ctx.Err() != nil {
 				reportFailed(item, ctx.Err())
 				return ctx.Err()
@@ -225,16 +257,16 @@ func syncEpisodeBatch(ctx context.Context, client *http.Client, stagingDir, devi
 			if retainExistingOnFailure {
 				keep = append(keep, item.relative)
 				warn(warning, fmt.Sprintf("could not redownload %q: %v; keeping existing file", current.Title, err))
-				reportSkipped(item, downloaded.Source)
+				reportSkipped(item, downloaded.Source, err)
 				return nil
 			}
-			if unsupported {
-				warn(warning, fmt.Sprintf("skipping %q: %v", current.Title, err))
-				reportSkipped(item, downloaded.Source)
-				return nil
+			if isHostResourceFailure(err) {
+				reportFailed(item, err)
+				return fmt.Errorf("acquire episode %q: %w", current.Title, err)
 			}
-			reportFailed(item, err)
-			return fmt.Errorf("stage episode %q: %w", current.Title, err)
+			warn(warning, fmt.Sprintf("skipping %q: %v", current.Title, err))
+			reportSkipped(item, downloaded.Source, err)
+			return nil
 		}
 		staged = append(staged, downloaded.Path)
 		target, err := downloadedPath(resolver, current, downloaded)
@@ -244,8 +276,13 @@ func syncEpisodeBatch(ctx context.Context, client *http.Client, stagingDir, devi
 		}
 		if isMP3(current, target) {
 			if _, metadataErr := options.MediaOps.NormalizeMP3(downloaded.Path, feedNames[current.FeedID], current); metadataErr != nil {
-				reportFailed(item, metadataErr)
-				return fmt.Errorf("normalize metadata for %q: %w", current.Title, metadataErr)
+				if isHostResourceFailure(metadataErr) {
+					reportFailed(item, metadataErr)
+					return fmt.Errorf("normalize metadata for %q: %w", current.Title, metadataErr)
+				}
+				warn(warning, fmt.Sprintf("could not normalize metadata for %q: %v; skipping downloaded media", current.Title, metadataErr))
+				reportSkipped(item, source, metadataErr)
+				return nil
 			}
 		}
 		recordDownloadedPath(options, resolver, current, item.relative, target)
@@ -324,8 +361,14 @@ func syncEpisodeBatch(ctx context.Context, client *http.Client, stagingDir, devi
 			staged = append(staged, stagedPath)
 			changed, metadataErr := options.MediaOps.NormalizeMP3(stagedPath, feedNames[current.FeedID], current)
 			if metadataErr != nil {
-				reportFailed(item, metadataErr)
-				return false, fmt.Errorf("normalize metadata for %q: %w", current.Title, metadataErr)
+				if isHostResourceFailure(metadataErr) {
+					reportFailed(item, metadataErr)
+					return false, fmt.Errorf("normalize metadata for %q: %w", current.Title, metadataErr)
+				}
+				keep = append(keep, relative)
+				warn(warning, fmt.Sprintf("could not repair metadata for %q: %v; keeping existing file", current.Title, metadataErr))
+				reportSkipped(item, "", metadataErr)
+				continue
 			}
 			item.actualRelative = relative
 			if changed {
@@ -353,14 +396,40 @@ func syncEpisodeBatch(ctx context.Context, client *http.Client, stagingDir, devi
 	if err != nil {
 		return false, fmt.Errorf("retain previously managed episodes: %w", err)
 	}
+	retainedMarkers := make(map[string]struct{}, len(retained))
 	for _, relative := range retained {
 		options.RetainedPaths[relative] = struct{}{}
+		if marker := managedPathIdentityMarker(relative); marker != "" {
+			retainedMarkers[marker] = struct{}{}
+		}
+	}
+	for index := range result.Failures {
+		if relative := options.SkippedEpisodePaths[result.Failures[index].Episode.IdentityKey()]; relative != "" {
+			if _, exists := retainedMarkers[managedPathIdentityMarker(relative)]; exists {
+				result.Failures[index].Preserved = true
+				result.Preserved++
+			}
+		}
 	}
 	if managed != nil || playlists != nil {
 		reconcileSkippedEpisodePaths(options, skipped, retained)
 	}
 	keep = appendUniquePaths(keep, retained)
 	planPlaylists := filterSkippedPlaylists(playlists, skipped, retained, options.PathReplacements)
+	if final && len(result.Failures) > 0 && options.PartialPlan != nil {
+		unavailable := make(map[string]catalog.Episode, len(result.Failures))
+		for _, failure := range result.Failures {
+			if !failure.Preserved {
+				unavailable[failure.Episode.IdentityKey()] = failure.Episode
+			}
+		}
+		if len(unavailable) > 0 {
+			planPlaylists, keep, err = options.PartialPlan(unavailable, planPlaylists, keep)
+			if err != nil {
+				return false, fmt.Errorf("reconcile partial episode plan: %w", err)
+			}
+		}
+	}
 	if len(copies) > 0 {
 		pending, err := options.Files.LoadPendingManagedPaths(deviceRoot)
 		if err != nil {
@@ -408,6 +477,7 @@ func syncEpisodeBatch(ctx context.Context, client *http.Client, stagingDir, devi
 	if err := options.Files.ApplyFilePlan(ctx, deviceRoot, plan, batchProgress); err != nil {
 		return false, fmt.Errorf("apply episode sync plan: %w", err)
 	}
+	result.Transferred += len(plan.Copies)
 	return mediaChanged(plan), nil
 }
 
@@ -415,31 +485,4 @@ func warn(warning WarningFunc, message string) {
 	if warning != nil {
 		warning(message)
 	}
-}
-
-func inspectReusableFile(deviceRoot, relative, sourceRelative string, current catalog.Episode, signatures map[string]string, files DeviceFiles) (bool, int64, error) {
-	path, err := files.SafeDevicePath(deviceRoot, relative, false)
-	if err != nil {
-		return false, 0, err
-	}
-	fileInfo, err := os.Lstat(path)
-	if os.IsNotExist(err) {
-		return false, 0, nil
-	}
-	if err != nil {
-		return false, 0, err
-	}
-	if !fileInfo.Mode().IsRegular() || fileInfo.Size() == 0 {
-		return false, 0, nil
-	}
-	if signature, exists := signatures[relative]; exists {
-		return signature == mediaSignature(current), fileInfo.Size(), nil
-	}
-	if relative != sourceRelative {
-		return false, fileInfo.Size(), nil
-	}
-	if !isMP3(current, relative) && current.Enclosure.Length > 0 && fileInfo.Size() != current.Enclosure.Length {
-		return false, fileInfo.Size(), nil
-	}
-	return true, fileInfo.Size(), nil
 }

@@ -1,0 +1,109 @@
+package device
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/HansMontana/podsync/internal/adapters/media"
+	"github.com/HansMontana/podsync/internal/domain/catalog"
+)
+
+func TestEpisodesPreservesPreviousMediaWhenReplacementFails(t *testing.T) {
+	server := httptest.NewTLSServer(http.NotFoundHandler())
+	defer server.Close()
+	root := t.TempDir()
+	resolver := media.Resolver{1: "podcast-1"}
+	previous := catalog.Episode{FeedID: 1, GUID: "one", Title: "One", Enclosure: catalog.Enclosure{URL: "https://example.com/previous.ogg", Type: "audio/ogg"}}
+	current := previous
+	current.Enclosure.URL = server.URL
+	relative := resolver.RelativePathFor(current)
+	old := filepath.Join(root, filepath.FromSlash(relative))
+	if err := os.MkdirAll(filepath.Dir(old), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(old, []byte("old"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	files := realDeviceFiles()
+	oldSignature := mediaSignature(previous)
+	if err := files.SaveMediaSignatures(root, map[string]string{relative: oldSignature}); err != nil {
+		t.Fatal(err)
+	}
+	result, err := EpisodesWithResolverAndProgressAndWarningsWithOptionsResult(context.Background(), server.Client(), t.TempDir(), root, []catalog.Episode{current}, nil, []string{relative}, nil, resolver, EpisodeSyncOptions{MediaOps: realMediaOperations(), Files: files}, nil, nil, nil)
+	if err != nil {
+		t.Fatalf("Episodes() returned fatal error for unavailable replacement: %v", err)
+	}
+	if len(result.Failures) != 1 || !strings.Contains(result.Failures[0].Err.Error(), "404 Not Found") || !result.Failures[0].Preserved {
+		t.Fatalf("failed replacement result = %+v, want reported 404 with preserved existing media", result)
+	}
+	if data, err := os.ReadFile(old); err != nil || string(data) != "old" {
+		t.Fatalf("previous media changed after failed replacement: %q, error %v", data, err)
+	}
+	signatures, err := files.LoadMediaSignatures(root)
+	if err != nil || signatures[relative] != oldSignature {
+		t.Fatalf("previous delivery signature was not preserved: %v, error %v", signatures, err)
+	}
+}
+
+func TestEpisodesContinuesAfterTruncatedEpisodeDownload(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/unavailable" {
+			w.Header().Set("Content-Type", "audio/ogg")
+			w.Header().Set("Content-Length", "100")
+			_, _ = w.Write([]byte("short audio"))
+			return
+		}
+		w.Header().Set("Content-Type", "audio/ogg")
+		_, _ = w.Write([]byte("audio"))
+	}))
+	defer server.Close()
+
+	root, staging := t.TempDir(), t.TempDir()
+	resolver := media.Resolver{1: "podcast-1"}
+	failed := catalog.Episode{FeedID: 1, GUID: "failed", Title: "Unavailable", Enclosure: catalog.Enclosure{URL: server.URL + "/unavailable", Type: "audio/ogg"}}
+	successful := catalog.Episode{FeedID: 1, GUID: "successful", Title: "Available", Enclosure: catalog.Enclosure{URL: server.URL + "/available", Type: "audio/ogg"}}
+	failedPath, successfulPath := resolver.RelativePathFor(failed), resolver.RelativePathFor(successful)
+	playlist := PlaylistFile{Relative: "Playlists/test.m3u8", Content: []byte("#EXTM3U\n#EXTINF:0,Unavailable\n../" + failedPath + "\n#EXTINF:0,Available\n../" + successfulPath + "\n")}
+	manifest := PlaylistFile{Relative: "Podsync/managed-files.txt", Content: []byte(failedPath + "\n" + successfulPath + "\nPlaylists/test.m3u8\n")}
+
+	result, err := EpisodesWithResolverAndProgressAndWarningsWithOptionsResult(
+		context.Background(), server.Client(), staging, root, []catalog.Episode{failed, successful},
+		[]PlaylistFile{playlist, manifest}, nil, nil, resolver,
+		EpisodeSyncOptions{MediaOps: realMediaOperations(), Files: realDeviceFiles()}, nil, nil, nil,
+	)
+	if err != nil {
+		t.Fatalf("partial episode sync returned fatal error: %v", err)
+	}
+	if result.Selected != 2 || result.Prepared != 1 || result.Skipped != 1 || len(result.Failures) != 1 || result.Failures[0].Episode.GUID != "failed" {
+		t.Fatalf("sync result = %+v, want one prepared episode and one reported failure", result)
+	}
+	if !strings.Contains(result.Failures[0].Err.Error(), "unexpected EOF") {
+		t.Fatalf("truncated response failure = %v, want unexpected EOF", result.Failures[0].Err)
+	}
+	if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(successfulPath))); err != nil {
+		t.Fatalf("successful episode was not transferred: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(failedPath))); !os.IsNotExist(err) {
+		t.Fatalf("failed episode was installed, error: %v", err)
+	}
+	playlistData, err := os.ReadFile(filepath.Join(root, "Playlists/test.m3u8"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(playlistData), failedPath) || !strings.Contains(string(playlistData), successfulPath) || strings.Contains(string(playlistData), "#EXTINF:0,Unavailable") {
+		t.Fatalf("playlist has unavailable media or lost successful media: %q", playlistData)
+	}
+	manifestData, err := os.ReadFile(filepath.Join(root, "Podsync/managed-files.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(manifestData), failedPath) || !strings.Contains(string(manifestData), successfulPath) {
+		t.Fatalf("manifest does not match available media: %q", manifestData)
+	}
+}

@@ -97,6 +97,22 @@ func TestPreparationReportCountsFailedAndUnattemptedEpisodes(t *testing.T) {
 	}
 }
 
+func TestPreparationReportNamesEpisodeLocalFailureAndReason(t *testing.T) {
+	var output bytes.Buffer
+	report := newSyncPreparationReport(logging.New(&output), 1, map[int64]string{1: "News"}, false)
+	episode := catalog.Episode{FeedID: 1, GUID: "unavailable", Title: "Unavailable"}
+	report.Handle(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationCompared, Total: 1, Summary: applicationdevice.PreparationSummary{DownloadsNeeded: 1}})
+	report.Handle(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationStarted, Total: 1})
+	report.Handle(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationEpisodeSkipped, Episode: episode, Err: errors.New("unexpected EOF")})
+	report.Finish(nil)
+
+	for _, want := range []string{"Episode unavailable: News: Unavailable: unexpected EOF", "Episode-local failures: 1", "Skipped episodes: 1"} {
+		if !strings.Contains(output.String(), want) {
+			t.Errorf("preparation report does not include %q:\n%s", want, output.String())
+		}
+	}
+}
+
 func TestPreparationAcquisitionMessagesCountOnlyCacheAndDownloads(t *testing.T) {
 	var output bytes.Buffer
 	report := newSyncPreparationReport(logging.New(&output), 1203, map[int64]string{1: "News"}, false)

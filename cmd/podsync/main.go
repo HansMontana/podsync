@@ -55,8 +55,13 @@ func main() {
 		}
 	}
 	if err := runWithSettings(os.Args[1:], nil, settings); err != nil {
-		logger.Error("Command failed: " + err.Error())
-		os.Exit(1)
+		exitCode := commandExitCode(err)
+		if exitCode == 2 {
+			logger.Warn("Command completed with partial success: " + err.Error())
+		} else {
+			logger.Error("Command failed: " + err.Error())
+		}
+		os.Exit(exitCode)
 	}
 	logger.Info(fmt.Sprintf("Command %s complete", command))
 	logger.Info(fmt.Sprintf("Command time: %s", time.Since(started).Round(time.Millisecond)))

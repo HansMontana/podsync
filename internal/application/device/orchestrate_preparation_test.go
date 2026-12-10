@@ -261,6 +261,105 @@ func TestCacheCandidatesAreRetrievedBeforeNewDownloads(t *testing.T) {
 	}
 }
 
+func TestNewMediaMetadataFailureSkipsOnlyAffectedEpisode(t *testing.T) {
+	root, staging := t.TempDir(), t.TempDir()
+	resolver := media.Resolver{1: "podcast"}
+	failed := preparationEpisode("metadata-failure")
+	failed.Title = "Bad metadata"
+	failed.Enclosure.Type = "audio/mpeg"
+	successful := preparationEpisode("good-media")
+	operations := &classifiedMediaOperations{normalizeErrGUID: failed.GUID, normalizeErr: errors.New("malformed ID3 tag")}
+	result, err := EpisodesWithResolverAndProgressAndWarningsWithOptionsResult(
+		context.Background(), &http.Client{}, staging, root, []catalog.Episode{failed, successful}, nil, nil, nil, resolver,
+		EpisodeSyncOptions{MediaOps: operations, Files: realDeviceFiles()}, nil, nil, nil,
+	)
+	if err != nil {
+		t.Fatalf("metadata-local failure stopped unrelated media: %v", err)
+	}
+	if result.Prepared != 1 || result.Skipped != 1 || len(result.Failures) != 1 || !strings.Contains(result.Failures[0].Err.Error(), "malformed ID3") {
+		t.Fatalf("metadata failure result = %+v", result)
+	}
+	if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(resolver.RelativePathFor(successful)))); err != nil {
+		t.Fatalf("unrelated episode was not transferred: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(resolver.RelativePathFor(failed)))); !os.IsNotExist(err) {
+		t.Fatalf("media with failed normalization was installed: %v", err)
+	}
+	entries, err := os.ReadDir(staging)
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("staging files after skipped metadata failure = %v, error %v", entries, err)
+	}
+}
+
+func TestMediaConversionFailureSkipsOnlyAffectedEpisode(t *testing.T) {
+	root, staging := t.TempDir(), t.TempDir()
+	resolver := media.Resolver{1: "podcast"}
+	failed := preparationEpisode("conversion-failure")
+	successful := preparationEpisode("conversion-success")
+	operations := &classifiedMediaOperations{failGUID: failed.GUID, failErr: errors.New("ffmpeg conversion failed")}
+	result, err := EpisodesWithResolverAndProgressAndWarningsWithOptionsResult(
+		context.Background(), &http.Client{}, staging, root, []catalog.Episode{failed, successful}, nil, nil, nil, resolver,
+		EpisodeSyncOptions{MediaOps: operations, Files: realDeviceFiles()}, nil, nil, nil,
+	)
+	if err != nil {
+		t.Fatalf("episode conversion failure stopped unrelated media: %v", err)
+	}
+	if result.Prepared != 1 || result.Skipped != 1 || len(result.Failures) != 1 || !strings.Contains(result.Failures[0].Err.Error(), "ffmpeg conversion failed") {
+		t.Fatalf("conversion failure result = %+v", result)
+	}
+	if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(resolver.RelativePathFor(successful)))); err != nil {
+		t.Fatalf("episode after failed conversion was not transferred: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(resolver.RelativePathFor(failed)))); !os.IsNotExist(err) {
+		t.Fatalf("media with failed conversion was installed: %v", err)
+	}
+}
+
+func TestExistingMediaRemainsWhenMetadataRepairFails(t *testing.T) {
+	root, staging := t.TempDir(), t.TempDir()
+	resolver := media.Resolver{1: "podcast"}
+	existing := preparationEpisode("repair-failure")
+	existing.Title = "Existing media"
+	existing.Enclosure.Type = "audio/mpeg"
+	existingPath := resolver.RelativePathFor(existing)
+	destination := filepath.Join(root, filepath.FromSlash(existingPath))
+	if err := os.MkdirAll(filepath.Dir(destination), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(destination, []byte("old playable audio"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	successful := preparationEpisode("download-after-repair-failure")
+	playlist := PlaylistFile{Relative: "Playlists/test.m3u8", Content: []byte("#EXTM3U\n#EXTINF:0,Existing media\n../" + existingPath + "\n")}
+	manifest := PlaylistFile{Relative: "Podsync/managed-files.txt", Content: []byte(existingPath + "\nPlaylists/test.m3u8\n")}
+	operations := &classifiedMediaOperations{
+		needsNormalizeGUID: existing.GUID,
+		normalizeErrGUID:   existing.GUID,
+		normalizeErr:       errors.New("repair failed"),
+	}
+	result, err := EpisodesWithResolverAndProgressAndWarningsWithOptionsResult(
+		context.Background(), &http.Client{}, staging, root, []catalog.Episode{existing, successful},
+		[]PlaylistFile{playlist, manifest}, []string{existingPath, playlist.Relative}, nil, resolver,
+		EpisodeSyncOptions{VerifyMedia: true, MediaOps: operations, Files: realDeviceFiles()}, nil, nil, nil,
+	)
+	if err != nil {
+		t.Fatalf("repair failure stopped unrelated download: %v", err)
+	}
+	if result.Prepared != 1 || result.Skipped != 1 || result.Preserved != 1 || len(result.Failures) != 1 || !result.Failures[0].Preserved {
+		t.Fatalf("repair failure result = %+v", result)
+	}
+	if data, err := os.ReadFile(destination); err != nil || string(data) != "old playable audio" {
+		t.Fatalf("existing media was not preserved: %q, error %v", data, err)
+	}
+	if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(resolver.RelativePathFor(successful)))); err != nil {
+		t.Fatalf("unrelated episode was not transferred: %v", err)
+	}
+	playlistData, err := os.ReadFile(filepath.Join(root, "Playlists/test.m3u8"))
+	if err != nil || !strings.Contains(string(playlistData), existingPath) {
+		t.Fatalf("playlist lost preserved media: %q, error %v", playlistData, err)
+	}
+}
+
 type countedDeviceChecks struct {
 	DeviceFiles
 	checks *int
@@ -280,9 +379,14 @@ type orderedMediaOperations struct {
 }
 
 type classifiedMediaOperations struct {
-	cacheGUID    string
-	probes       []string
-	acquisitions []deviceport.MediaSource
+	cacheGUID          string
+	failGUID           string
+	failErr            error
+	normalizeErrGUID   string
+	normalizeErr       error
+	needsNormalizeGUID string
+	probes             []string
+	acquisitions       []deviceport.MediaSource
 }
 
 func (operations *classifiedMediaOperations) ProbeCache(_ context.Context, episode catalog.Episode) (deviceport.CachedMediaCandidate, bool, error) {
@@ -294,6 +398,9 @@ func (operations *classifiedMediaOperations) ProbeCache(_ context.Context, episo
 }
 
 func (operations *classifiedMediaOperations) AcquireEpisode(_ context.Context, _ *http.Client, episode catalog.Episode, staging string, candidate *deviceport.CachedMediaCandidate) (deviceport.DownloadedMedia, bool, error) {
+	if episode.GUID == operations.failGUID && operations.failErr != nil {
+		return deviceport.DownloadedMedia{Source: deviceport.MediaSourceNetwork}, false, operations.failErr
+	}
 	if err := os.MkdirAll(staging, 0o755); err != nil {
 		return deviceport.DownloadedMedia{}, false, err
 	}
@@ -318,11 +425,14 @@ func (operations *classifiedMediaOperations) AcquireEpisode(_ context.Context, _
 	return deviceport.DownloadedMedia{Path: file.Name(), Source: source}, false, nil
 }
 
-func (*classifiedMediaOperations) NeedsNormalization(string, catalog.Episode) (bool, error) {
-	return false, nil
+func (operations *classifiedMediaOperations) NeedsNormalization(_ string, episode catalog.Episode) (bool, error) {
+	return episode.GUID == operations.needsNormalizeGUID, nil
 }
 
-func (*classifiedMediaOperations) NormalizeMP3(string, string, catalog.Episode) (bool, error) {
+func (operations *classifiedMediaOperations) NormalizeMP3(_ string, _ string, episode catalog.Episode) (bool, error) {
+	if episode.GUID == operations.normalizeErrGUID && operations.normalizeErr != nil {
+		return false, operations.normalizeErr
+	}
 	return false, nil
 }
 
