@@ -28,6 +28,7 @@ func TestPreparationReportSeparatesCacheCandidatesFromCompletedSources(t *testin
 		Summary: applicationdevice.PreparationSummary{OnDevice: 1, CacheCandidates: 1},
 	})
 	report.Handle(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationStarted, Total: 2})
+	report.Handle(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationDownloadCompleted, Episode: cacheEpisode, Action: applicationdevice.PreparationCache})
 	report.Handle(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationAcquired, Episode: cacheEpisode, Action: applicationdevice.PreparationCache, Source: deviceport.MediaSourceNetwork})
 	report.Handle(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationEpisodeReady, Episode: deviceEpisode, Action: applicationdevice.PreparationOnDevice, Completed: 1, Total: 2})
 	report.Handle(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationEpisodeReady, Episode: cacheEpisode, Action: applicationdevice.PreparationDownload, Source: deviceport.MediaSourceNetwork, Completed: 2, Total: 2})
@@ -70,6 +71,56 @@ func TestPreparationReportExplainsSyncWithoutMediaRetrieval(t *testing.T) {
 	}
 }
 
+func TestPreparationReportTracksSharedAcquisitionAndProcessingPhases(t *testing.T) {
+	var output bytes.Buffer
+	report := newSyncPreparationReport(logging.New(&output), 3, nil, false)
+	first := catalog.Episode{FeedID: 1, GUID: "first", Title: "First"}
+	second := catalog.Episode{FeedID: 1, GUID: "second", Title: "Second"}
+	third := catalog.Episode{FeedID: 1, GUID: "third", Title: "Third"}
+	report.Handle(applicationdevice.PreparationEvent{
+		Stage: applicationdevice.PreparationCompared, Total: 3,
+		Summary: applicationdevice.PreparationSummary{DownloadsNeeded: 2, CacheCandidates: 1},
+	})
+	for _, episode := range []catalog.Episode{first, second, third} {
+		report.Handle(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationAcquisitionQueued, Episode: episode})
+	}
+	report.Handle(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationAcquisitionStarted, Episode: first})
+	report.Handle(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationDownloadStarted, Episode: first})
+	report.Handle(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationCacheRetrievalStarted, Episode: second})
+	if len(report.activeDownloads) != 1 || len(report.activeCache) != 1 {
+		t.Fatalf("active retrieval phases: downloads=%d cache=%d", len(report.activeDownloads), len(report.activeCache))
+	}
+	report.Handle(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationDownloadCompleted, Episode: first})
+	report.Handle(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationCacheRetrievalCompleted, Episode: second})
+	report.Handle(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationAcquired, Episode: first, Source: deviceport.MediaSourceNetwork})
+	report.Handle(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationAcquired, Episode: second, Source: deviceport.MediaSourceCache})
+	report.Handle(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationAcquired, Episode: third, Source: deviceport.MediaSourceNetwork, SharedAcquisition: true})
+	report.Handle(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationProcessingQueued, Episode: first})
+	report.Handle(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationProcessingStarted, Episode: first})
+	report.Handle(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationProcessingCompleted, Episode: first})
+	for _, episode := range []catalog.Episode{first, second, third} {
+		report.Handle(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationEpisodeReady, Episode: episode, Action: applicationdevice.PreparationDownload})
+	}
+	report.Finish(nil)
+
+	for _, want := range []string{
+		"Download 1/3: First",
+		"Cache 2/3: Second",
+		"Shared media 3/3: Third",
+		"Cache hits: 1",
+		"Network downloads: 1",
+		"Episodes reusing acquired media: 1",
+		"Prepared episodes: 3/3",
+	} {
+		if !strings.Contains(output.String(), want) {
+			t.Errorf("preparation report does not include %q:\n%s", want, output.String())
+		}
+	}
+	if len(report.waiting) != 0 || len(report.waitingProcessing) != 0 || len(report.activeAcquisitions) != 0 || len(report.activeDownloads) != 0 || len(report.activeCache) != 0 || len(report.activeProcessing) != 0 {
+		t.Fatalf("outstanding report phases: waiting=%d acquiring=%d downloads=%d cache=%d processing-waiting=%d processing=%d", len(report.waiting), len(report.activeAcquisitions), len(report.activeDownloads), len(report.activeCache), len(report.waitingProcessing), len(report.activeProcessing))
+	}
+}
+
 func TestPreparationReportCountsFailedAndUnattemptedEpisodes(t *testing.T) {
 	var output bytes.Buffer
 	report := newSyncPreparationReport(logging.New(&output), 3, nil, false)
@@ -77,6 +128,7 @@ func TestPreparationReportCountsFailedAndUnattemptedEpisodes(t *testing.T) {
 	second := catalog.Episode{FeedID: 1, GUID: "second"}
 	report.Handle(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationCompared, Total: 3, Summary: applicationdevice.PreparationSummary{DownloadsNeeded: 3}})
 	report.Handle(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationStarted, Total: 3})
+	report.Handle(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationDownloadCompleted, Episode: first})
 	report.Handle(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationAcquired, Episode: first, Source: deviceport.MediaSourceNetwork})
 	report.Handle(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationEpisodeReady, Episode: first, Action: applicationdevice.PreparationDownload, Completed: 1, Total: 3})
 	report.Handle(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationEpisodeFailed, Episode: second, Err: errors.New("synthetic failure")})
@@ -137,12 +189,24 @@ func TestPreparationAcquisitionMessagesCountOnlyCacheAndDownloads(t *testing.T) 
 		Action:  applicationdevice.PreparationRepair,
 	})
 	report.Handle(applicationdevice.PreparationEvent{
+		Stage: applicationdevice.PreparationCacheRetrievalCompleted, Episode: catalog.Episode{FeedID: 1, GUID: "cached"},
+	})
+	report.Handle(applicationdevice.PreparationEvent{
 		Stage: applicationdevice.PreparationAcquired, Episode: catalog.Episode{FeedID: 1, Title: "Cached episode"},
 		Action: applicationdevice.PreparationCache, Source: deviceport.MediaSourceCache,
 	})
 	report.Handle(applicationdevice.PreparationEvent{
+		Stage: applicationdevice.PreparationDownloadCompleted, Episode: catalog.Episode{FeedID: 1, GUID: "fresh"}, Action: applicationdevice.PreparationDownload,
+	})
+	report.Handle(applicationdevice.PreparationEvent{
 		Stage: applicationdevice.PreparationEpisodeReady, Episode: catalog.Episode{FeedID: 1, GUID: "cached"},
 		Action: applicationdevice.PreparationCache,
+	})
+	report.Handle(applicationdevice.PreparationEvent{
+		Stage: applicationdevice.PreparationCacheRetrievalCompleted, Episode: catalog.Episode{FeedID: 1, GUID: "fallback"}, Err: errors.New("cache miss"),
+	})
+	report.Handle(applicationdevice.PreparationEvent{
+		Stage: applicationdevice.PreparationDownloadCompleted, Episode: catalog.Episode{FeedID: 1, GUID: "fallback"}, Action: applicationdevice.PreparationCache,
 	})
 	report.Handle(applicationdevice.PreparationEvent{
 		Stage: applicationdevice.PreparationAcquired, Episode: catalog.Episode{FeedID: 1, Title: "Fresh episode"},

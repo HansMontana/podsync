@@ -25,8 +25,8 @@ func TestLoadDefaultUsesDefaultsWhenConfigIsMissing(t *testing.T) {
 	if config.Device.Root != "" || config.Temp.Directory != "" {
 		t.Fatalf("default paths = device %q, temp %q", config.Device.Root, config.Temp.Directory)
 	}
-	if config.Downloads.MaxSizeMiB != 5120 {
-		t.Fatalf("default download limit = %d MiB, want 5120", config.Downloads.MaxSizeMiB)
+	if config.Downloads.MaxSizeMiB != 3072 {
+		t.Fatalf("default download limit = %d MiB, want 3072", config.Downloads.MaxSizeMiB)
 	}
 	if config.Cache.MaxSizeMiB != 2048 {
 		t.Fatalf("default cache limit = %d MiB, want 2048", config.Cache.MaxSizeMiB)
@@ -34,8 +34,8 @@ func TestLoadDefaultUsesDefaultsWhenConfigIsMissing(t *testing.T) {
 	if got, err := config.CacheLimitBytes(); err != nil || got != 2<<30 {
 		t.Fatalf("CacheLimitBytes() = %d, %v; want %d", got, err, int64(2<<30))
 	}
-	if got, err := config.DownloadLimitBytes(); err != nil || got != 5<<30 {
-		t.Fatalf("DownloadLimitBytes() = %d, %v; want %d", got, err, int64(5<<30))
+	if got, err := config.DownloadLimitBytes(); err != nil || got != 3<<30 {
+		t.Fatalf("DownloadLimitBytes() = %d, %v; want %d", got, err, int64(3<<30))
 	}
 }
 
@@ -66,7 +66,7 @@ func TestHostTemplateLoadsToBuiltInDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := string(contents)
-	for _, key := range []string{"root =", "directory =", "max_size_mib = 5120", "max_size_mib = 2048"} {
+	for _, key := range []string{"root =", "directory =", "max_size_mib = 3072", "max_size_mib = 2048"} {
 		if !strings.Contains(text, key) {
 			t.Errorf("host template does not document %q", key)
 		}

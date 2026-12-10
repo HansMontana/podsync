@@ -162,6 +162,9 @@ func TestEpisodeAllowsAdvisoryEnclosureSizeMismatch(t *testing.T) {
 }
 
 func TestEpisodeRejectsResponseAboveMaximumSize(t *testing.T) {
+	if DefaultMaxEpisodeDownloadSize != 3<<30 {
+		t.Fatalf("default episode download limit = %d, want %d", DefaultMaxEpisodeDownloadSize, int64(3<<30))
+	}
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "audio/mpeg")
 		w.Header().Set("Content-Length", strconv.FormatInt(DefaultMaxEpisodeDownloadSize+1, 10))

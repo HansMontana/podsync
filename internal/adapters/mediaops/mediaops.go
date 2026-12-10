@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"sync"
+	"syscall"
 
 	"github.com/HansMontana/podsync/internal/adapters/download"
 	"github.com/HansMontana/podsync/internal/adapters/downloadcache"
@@ -38,7 +39,9 @@ func NewWithMaxDownloadSize(maxDownloadSize int64) Operations {
 }
 
 func NewWithVideoAudioExtraction(maxDownloadSize int64, enabled bool) Operations {
-	return Operations{maxDownloadSize: maxDownloadSize, extractVideoAudio: enabled}
+	operations := NewWithMaxDownloadSize(maxDownloadSize)
+	operations.extractVideoAudio = enabled
+	return operations
 }
 
 func NewWithHostCache(maxDownloadSize int64, extractVideoAudio bool, cacheDirectory string, cacheMaxBytes int64, warn func(string)) Operations {
@@ -75,20 +78,51 @@ func (operations Operations) DownloadEpisode(ctx context.Context, client *http.C
 	if err != nil {
 		return deviceport.DownloadedMedia{}, false, err
 	}
+	var candidatePointer *deviceport.CachedMediaCandidate
 	if !found {
-		return operations.AcquireEpisode(ctx, client, episode, stagingDir, nil)
+		candidatePointer = nil
+	} else {
+		candidatePointer = &candidate
 	}
-	return operations.AcquireEpisode(ctx, client, episode, stagingDir, &candidate)
+	acquired, unsupported, err := operations.AcquireEpisode(ctx, client, episode, stagingDir, candidatePointer, nil)
+	if err != nil {
+		if acquired.Path != "" {
+			_ = os.Remove(acquired.Path)
+		}
+		return deviceport.DownloadedMedia{}, unsupported, err
+	}
+	prepared, unsupported, err := operations.PrepareEpisode(ctx, episode, stagingDir, acquired)
+	if err != nil {
+		if acquired.Path != "" {
+			_ = os.Remove(acquired.Path)
+		}
+		if prepared.Path != "" && prepared.Path != acquired.Path {
+			_ = os.Remove(prepared.Path)
+		}
+		return deviceport.DownloadedMedia{}, unsupported, err
+	}
+	if acquired.Path != "" && acquired.Path != prepared.Path {
+		if err := os.Remove(acquired.Path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			_ = os.Remove(prepared.Path)
+			return deviceport.DownloadedMedia{}, false, fmt.Errorf("remove staged original media: %w", err)
+		}
+	}
+	return prepared, false, nil
 }
 
-func (operations Operations) AcquireEpisode(ctx context.Context, client *http.Client, episode catalog.Episode, stagingDir string, candidate *deviceport.CachedMediaCandidate) (deviceport.DownloadedMedia, bool, error) {
+func (operations Operations) AcquireEpisode(ctx context.Context, client *http.Client, episode catalog.Episode, stagingDir string, candidate *deviceport.CachedMediaCandidate, progress deviceport.MediaAcquisitionReporter) (deviceport.DownloadedMedia, bool, error) {
 	if candidate != nil && operations.cache != nil {
+		reportMediaAcquisition(progress, deviceport.MediaAcquisitionEvent{Stage: deviceport.MediaAcquisitionCacheStarted})
 		path, videoCandidate, err := operations.cache.LoadCandidate(ctx, episode, *candidate, stagingDir)
+		reportMediaAcquisition(progress, deviceport.MediaAcquisitionEvent{Stage: deviceport.MediaAcquisitionCacheCompleted, Err: err})
 		if err == nil {
-			return operations.finishDownload(ctx, episode, path, videoCandidate, stagingDir, true)
+			return deviceport.DownloadedMedia{Path: path, VideoCandidate: videoCandidate, Source: deviceport.MediaSourceCache}, false, nil
 		}
 		if ctx.Err() != nil {
 			return deviceport.DownloadedMedia{}, false, ctx.Err()
+		}
+		if isHostCacheFailure(err) {
+			return deviceport.DownloadedMedia{}, false, fmt.Errorf("retrieve cached media for %q: %w", episode.Title, err)
 		}
 		operations.warnCache(fmt.Sprintf("episode cache candidate unavailable for %q: %v; downloading fresh", episode.Title, err))
 	}
@@ -96,51 +130,55 @@ func (operations Operations) AcquireEpisode(ctx context.Context, client *http.Cl
 	if maxDownloadSize <= 0 {
 		maxDownloadSize = download.DefaultMaxEpisodeDownloadSize
 	}
+	reportMediaAcquisition(progress, deviceport.MediaAcquisitionEvent{Stage: deviceport.MediaAcquisitionDownloadStarted})
 	path, videoCandidate, err := download.EpisodeWithVideoCandidate(ctx, client, episode, stagingDir, maxDownloadSize, operations.extractVideoAudio)
 	if err != nil {
+		reportMediaAcquisition(progress, deviceport.MediaAcquisitionEvent{Stage: deviceport.MediaAcquisitionDownloadCompleted, Err: err})
 		return deviceport.DownloadedMedia{}, errors.Is(err, download.ErrUnsupportedMedia), err
 	}
-	return operations.finishDownload(ctx, episode, path, videoCandidate, stagingDir, false)
+	reportMediaAcquisition(progress, deviceport.MediaAcquisitionEvent{Stage: deviceport.MediaAcquisitionDownloadCompleted})
+	media := deviceport.DownloadedMedia{Path: path, VideoCandidate: videoCandidate, CacheOriginal: videoCandidate, Source: deviceport.MediaSourceNetwork}
+	if !videoCandidate {
+		if err := operations.storeOriginal(ctx, episode, path, false); err != nil {
+			return media, false, err
+		}
+	}
+	return media, false, nil
 }
 
-func (operations Operations) finishDownload(ctx context.Context, episode catalog.Episode, path string, videoCandidate bool, stagingDir string, cacheHit bool) (deviceport.DownloadedMedia, bool, error) {
-	source := deviceport.MediaSourceNetwork
-	if cacheHit {
-		source = deviceport.MediaSourceCache
+func reportMediaAcquisition(report deviceport.MediaAcquisitionReporter, event deviceport.MediaAcquisitionEvent) {
+	if report != nil {
+		report(event)
 	}
-	if !videoCandidate {
-		if !cacheHit {
-			if err := operations.storeOriginal(ctx, episode, path, false); err != nil {
-				return deviceport.DownloadedMedia{Source: source}, false, err
-			}
-		}
-		return deviceport.DownloadedMedia{Path: path, Source: source}, false, nil
+}
+
+// PrepareEpisode converts an acquired video candidate. The original staged
+// path remains owned by the caller and is removed after conversion completes.
+func (operations Operations) PrepareEpisode(ctx context.Context, episode catalog.Episode, stagingDir string, media deviceport.DownloadedMedia) (deviceport.DownloadedMedia, bool, error) {
+	if !media.VideoCandidate {
+		return media, false, nil
 	}
 	if !operations.extractVideoAudio {
-		_ = os.Remove(path)
-		return deviceport.DownloadedMedia{Source: source}, true, &download.UnsupportedMediaError{Detected: "video response; audio extraction is disabled"}
+		return media, true, &download.UnsupportedMediaError{Detected: "video response; audio extraction is disabled"}
 	}
 
-	extractedPath, extension, extractErr := extractVideoAudio(ctx, path, stagingDir)
-	if extractErr == nil && !cacheHit {
-		if err := operations.storeOriginal(ctx, episode, path, true); err != nil {
-			_ = os.Remove(path)
-			return deviceport.DownloadedMedia{Source: source}, false, err
-		}
-	}
-	if removeErr := os.Remove(path); removeErr != nil && extractErr == nil {
-		extractErr = fmt.Errorf("remove staged video after extraction: %w", removeErr)
-	}
+	extractedPath, extension, extractErr := extractVideoAudio(ctx, media.Path, stagingDir)
 	if extractErr != nil {
 		if err := ctx.Err(); err != nil {
-			return deviceport.DownloadedMedia{Source: source}, false, err
+			return media, false, err
 		}
 		if errors.Is(extractErr, context.Canceled) || errors.Is(extractErr, context.DeadlineExceeded) {
-			return deviceport.DownloadedMedia{Source: source}, false, extractErr
+			return media, false, extractErr
 		}
-		return deviceport.DownloadedMedia{Source: source}, true, fmt.Errorf("%w: extract audio from video: %v", download.ErrUnsupportedMedia, extractErr)
+		return media, true, fmt.Errorf("%w: extract audio from video: %v", download.ErrUnsupportedMedia, extractErr)
 	}
-	return deviceport.DownloadedMedia{Path: extractedPath, Extension: extension, Source: source}, false, nil
+	if media.CacheOriginal {
+		if err := operations.storeOriginal(ctx, episode, media.Path, true); err != nil {
+			_ = os.Remove(extractedPath)
+			return media, false, err
+		}
+	}
+	return deviceport.DownloadedMedia{Path: extractedPath, Extension: extension, Source: media.Source}, false, nil
 }
 
 func (operations Operations) storeOriginal(ctx context.Context, episode catalog.Episode, path string, videoCandidate bool) error {
@@ -163,10 +201,33 @@ func (operations Operations) warnCache(message string) {
 	operations.cacheWarning.once.Do(func() { operations.cacheWarning.warn(message) })
 }
 
+func isHostCacheFailure(err error) bool {
+	if errors.Is(err, os.ErrPermission) {
+		return true
+	}
+	var pathError *os.PathError
+	if errors.As(err, &pathError) && !errors.Is(err, os.ErrNotExist) {
+		return true
+	}
+	for _, target := range []error{syscall.ENOSPC, syscall.EDQUOT, syscall.EROFS, syscall.EMFILE, syscall.ENFILE} {
+		if errors.Is(err, target) {
+			return true
+		}
+	}
+	return false
+}
+
 func (Operations) NeedsNormalization(path string, episode catalog.Episode) (bool, error) {
 	return metadata.NeedsNormalization(path, episode)
 }
 
-func (Operations) NormalizeMP3(path, feedName string, episode catalog.Episode) (bool, error) {
-	return metadata.NormalizeMP3(path, feedName, episode)
+func (operations Operations) NormalizeMP3(ctx context.Context, path, feedName string, episode catalog.Episode) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	changed, err := metadata.NormalizeMP3(path, feedName, episode)
+	if ctx.Err() != nil {
+		return false, ctx.Err()
+	}
+	return changed, err
 }

@@ -397,7 +397,7 @@ func (operations *classifiedMediaOperations) ProbeCache(_ context.Context, episo
 	return deviceport.CachedMediaCandidate{}, false, nil
 }
 
-func (operations *classifiedMediaOperations) AcquireEpisode(_ context.Context, _ *http.Client, episode catalog.Episode, staging string, candidate *deviceport.CachedMediaCandidate) (deviceport.DownloadedMedia, bool, error) {
+func (operations *classifiedMediaOperations) AcquireEpisode(_ context.Context, _ *http.Client, episode catalog.Episode, staging string, candidate *deviceport.CachedMediaCandidate, _ deviceport.MediaAcquisitionReporter) (deviceport.DownloadedMedia, bool, error) {
 	if episode.GUID == operations.failGUID && operations.failErr != nil {
 		return deviceport.DownloadedMedia{Source: deviceport.MediaSourceNetwork}, false, operations.failErr
 	}
@@ -429,7 +429,11 @@ func (operations *classifiedMediaOperations) NeedsNormalization(_ string, episod
 	return episode.GUID == operations.needsNormalizeGUID, nil
 }
 
-func (operations *classifiedMediaOperations) NormalizeMP3(_ string, _ string, episode catalog.Episode) (bool, error) {
+func (operations *classifiedMediaOperations) PrepareEpisode(_ context.Context, _ catalog.Episode, _ string, acquired deviceport.DownloadedMedia) (deviceport.DownloadedMedia, bool, error) {
+	return acquired, false, nil
+}
+
+func (operations *classifiedMediaOperations) NormalizeMP3(_ context.Context, _ string, _ string, episode catalog.Episode) (bool, error) {
 	if episode.GUID == operations.normalizeErrGUID && operations.normalizeErr != nil {
 		return false, operations.normalizeErr
 	}
@@ -456,7 +460,7 @@ func (operations orderedMediaOperations) ProbeCache(context.Context, catalog.Epi
 	return deviceport.CachedMediaCandidate{}, false, operations.probeErr
 }
 
-func (operations orderedMediaOperations) AcquireEpisode(ctx context.Context, client *http.Client, episode catalog.Episode, staging string, _ *deviceport.CachedMediaCandidate) (deviceport.DownloadedMedia, bool, error) {
+func (operations orderedMediaOperations) AcquireEpisode(ctx context.Context, client *http.Client, episode catalog.Episode, staging string, _ *deviceport.CachedMediaCandidate, _ deviceport.MediaAcquisitionReporter) (deviceport.DownloadedMedia, bool, error) {
 	return operations.DownloadEpisode(ctx, client, episode, staging)
 }
 
@@ -486,7 +490,10 @@ func (operations orderedMediaOperations) DownloadEpisode(_ context.Context, _ *h
 func (orderedMediaOperations) NeedsNormalization(string, catalog.Episode) (bool, error) {
 	return false, nil
 }
+func (orderedMediaOperations) PrepareEpisode(_ context.Context, _ catalog.Episode, _ string, acquired deviceport.DownloadedMedia) (deviceport.DownloadedMedia, bool, error) {
+	return acquired, false, nil
+}
 
-func (orderedMediaOperations) NormalizeMP3(string, string, catalog.Episode) (bool, error) {
+func (orderedMediaOperations) NormalizeMP3(context.Context, string, string, catalog.Episode) (bool, error) {
 	return false, nil
 }

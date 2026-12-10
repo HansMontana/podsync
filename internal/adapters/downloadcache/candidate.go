@@ -29,11 +29,11 @@ func (cache *Cache) Probe(ctx context.Context, episode catalog.Episode) (devicep
 	if err := cache.prepare(); err != nil {
 		return deviceport.CachedMediaCandidate{}, false, err
 	}
-	lock, err := cache.acquire()
+	lock, err := cache.acquireContext(ctx)
 	if err != nil {
 		return deviceport.CachedMediaCandidate{}, false, err
 	}
-	defer release(lock)
+	defer cache.releaseContext(lock)
 
 	info, contents, hit, err := cache.readCandidate(episode)
 	if err != nil || !hit {
@@ -68,11 +68,11 @@ func (cache *Cache) LoadCandidate(ctx context.Context, episode catalog.Episode, 
 	if err := cache.prepare(); err != nil {
 		return "", false, err
 	}
-	lock, err := cache.acquire()
+	lock, err := cache.acquireContext(ctx)
 	if err != nil {
 		return "", false, err
 	}
-	defer release(lock)
+	defer cache.releaseContext(lock)
 
 	info, err := cache.candidateMetadata(episode, candidate)
 	if err != nil {

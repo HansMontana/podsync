@@ -12,7 +12,7 @@ func TestCommandFlagAliasesShareValuesAndAppearTogetherInHelp(t *testing.T) {
 		flags := newFlagSet("sync", "Usage: podsync sync [options]")
 		deviceRoot := flags.StringOption("device-root", "d", "", "mounted device root")
 		tempDir := flags.StringOption("temp-dir", "T", "", "host temporary directory")
-		maxDownload := flags.Int64Option("max-download-mib", "m", 5120, "per-episode limit")
+		maxDownload := flags.Int64Option("max-download-mib", "m", 3072, "per-episode limit")
 		dryRun := flags.BoolOption("dry-run", "n", false, "preview without changes")
 		flags.AddAlias("no-action", "dry-run")
 		flags.SetOutput(output)

@@ -92,6 +92,9 @@ func TestHostStorageFailureRemainsFatal(t *testing.T) {
 }
 
 func TestEpisodePreparationChunksUsesEpisodeFallbackLimit(t *testing.T) {
+	if chunkEpisodeLimit != 100 || chunkTargetBytes != 3<<30 {
+		t.Fatalf("chunk defaults = %d episodes/%d bytes, want 100/%d", chunkEpisodeLimit, chunkTargetBytes, int64(3<<30))
+	}
 	episodes := make([]*episodePreparation, chunkEpisodeLimit+1)
 	for i := range episodes {
 		episodes[i] = &episodePreparation{

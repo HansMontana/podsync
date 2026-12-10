@@ -33,8 +33,8 @@ type EpisodeSyncOptions struct {
 }
 
 const (
-	chunkTargetBytes  = int64(5 * 1024 * 1024 * 1024)
-	chunkEpisodeLimit = 200
+	chunkTargetBytes  = int64(3 * 1024 * 1024 * 1024)
+	chunkEpisodeLimit = 100
 )
 
 // Episodes compares all selected media, prepares required episodes in bounded
@@ -227,29 +227,43 @@ func syncEpisodeBatch(ctx context.Context, client *http.Client, stagingDir, devi
 			Episode: item.episode, Action: PreparationFailed, Err: err,
 		})
 	}
+	acquisitions := acquireEpisodeBatch(ctx, client, stagingDir, items, feedNames, resolver, options)
+	for _, item := range items {
+		if acquired, exists := acquisitions.outcomes[item]; exists {
+			staged = append(staged, acquired.paths...)
+		}
+	}
+	if acquisitions.fatal != nil {
+		if ctx.Err() != nil {
+			return false, ctx.Err()
+		}
+		if acquisitions.fatalEpisode.GUID != "" || acquisitions.fatalEpisode.Enclosure.URL != "" {
+			reportPreparation(options.ReportPreparation, PreparationEvent{
+				Stage: PreparationEpisodeFailed, Completed: progress.completed, Total: progress.total,
+				Episode: acquisitions.fatalEpisode, Action: PreparationFailed, Err: acquisitions.fatal,
+			})
+			return false, fmt.Errorf("acquire episode %q: %w", acquisitions.fatalEpisode.Title, acquisitions.fatal)
+		}
+		return false, acquisitions.fatal
+	}
 	completeAcquisition := func(item *episodePreparation, candidate *deviceport.CachedMediaCandidate, retainExistingOnFailure bool) error {
 		current := item.episode
+		item.cacheCandidate = candidate
 		if item.existingReadError != nil {
 			warn(warning, fmt.Sprintf("unreadable existing episode %q: %v; redownloading", current.Title, item.existingReadError))
 		}
-		downloaded, _, err := options.MediaOps.AcquireEpisode(ctx, client, current, stagingDir, candidate)
-		source := downloaded.Source
-		if err == nil && source == "" {
-			source = deviceport.MediaSourceNetwork
-		}
-		if source != "" {
-			reportPreparation(options.ReportPreparation, PreparationEvent{
-				Stage: PreparationAcquired, Episode: current, Action: item.action, Source: source,
+		acquired, exists := acquisitions.outcomes[item]
+		if !exists {
+			reportPreparation(options.ReportPreparation, PreparationEvent{Stage: PreparationAcquisitionStarted, Episode: current, Action: item.action})
+			acquired = acquirePreparedEpisode(ctx, client, stagingDir, item, feedNames, resolver, options.MediaOps, acquisitions.processing, func(event PreparationEvent) {
+				reportPreparation(options.ReportPreparation, event)
 			})
+			staged = append(staged, acquired.paths...)
 		}
+		downloaded := acquired.media
+		source := acquired.source
+		err := acquired.err
 		if err != nil {
-			if downloaded.Path != "" {
-				if removeErr := os.Remove(downloaded.Path); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
-					cleanupErr := fmt.Errorf("remove incomplete staged media for %q: %w", current.Title, removeErr)
-					reportFailed(item, cleanupErr)
-					return errors.Join(err, cleanupErr)
-				}
-			}
 			if ctx.Err() != nil {
 				reportFailed(item, ctx.Err())
 				return ctx.Err()
@@ -257,7 +271,7 @@ func syncEpisodeBatch(ctx context.Context, client *http.Client, stagingDir, devi
 			if retainExistingOnFailure {
 				keep = append(keep, item.relative)
 				warn(warning, fmt.Sprintf("could not redownload %q: %v; keeping existing file", current.Title, err))
-				reportSkipped(item, downloaded.Source, err)
+				reportSkipped(item, source, err)
 				return nil
 			}
 			if isHostResourceFailure(err) {
@@ -265,26 +279,10 @@ func syncEpisodeBatch(ctx context.Context, client *http.Client, stagingDir, devi
 				return fmt.Errorf("acquire episode %q: %w", current.Title, err)
 			}
 			warn(warning, fmt.Sprintf("skipping %q: %v", current.Title, err))
-			reportSkipped(item, downloaded.Source, err)
+			reportSkipped(item, source, err)
 			return nil
 		}
-		staged = append(staged, downloaded.Path)
-		target, err := downloadedPath(resolver, current, downloaded)
-		if err != nil {
-			reportFailed(item, err)
-			return err
-		}
-		if isMP3(current, target) {
-			if _, metadataErr := options.MediaOps.NormalizeMP3(downloaded.Path, feedNames[current.FeedID], current); metadataErr != nil {
-				if isHostResourceFailure(metadataErr) {
-					reportFailed(item, metadataErr)
-					return fmt.Errorf("normalize metadata for %q: %w", current.Title, metadataErr)
-				}
-				warn(warning, fmt.Sprintf("could not normalize metadata for %q: %v; skipping downloaded media", current.Title, metadataErr))
-				reportSkipped(item, source, metadataErr)
-				return nil
-			}
-		}
+		target := acquired.target
 		recordDownloadedPath(options, resolver, current, item.relative, target)
 		copies = append(copies, FileCopy{Source: downloaded.Path, Relative: target})
 		item.actualRelative = target
@@ -359,7 +357,7 @@ func syncEpisodeBatch(ctx context.Context, client *http.Client, stagingDir, devi
 				continue
 			}
 			staged = append(staged, stagedPath)
-			changed, metadataErr := options.MediaOps.NormalizeMP3(stagedPath, feedNames[current.FeedID], current)
+			changed, metadataErr := options.MediaOps.NormalizeMP3(ctx, stagedPath, feedNames[current.FeedID], current)
 			if metadataErr != nil {
 				if isHostResourceFailure(metadataErr) {
 					reportFailed(item, metadataErr)

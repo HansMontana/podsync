@@ -39,8 +39,12 @@ Before the first real sync:
 
 Podsync reuses existing podcast audio. Use `--repair-metadata` if you want it to
 inspect existing MP3 tags and repair missing fields; new MP3 downloads are tagged
-automatically. Each episode download is limited to 5 GiB by default; see
+automatically. Each episode download is limited to 3 GiB by default; see
 [Host Configuration](#host-configuration) to change that limit.
+Podsync prepares episodes in chunks of at most 100 episodes or an estimated
+3 GiB of media. It downloads up to four episodes concurrently, with at most one
+active request per server. Media processing and transfers to the iPod remain
+sequential.
 
 Podsync only deletes files it manages. Your music and other files outside its
 podcast and playlist folders are left alone. Review `sync --dry-run` before
@@ -84,7 +88,7 @@ relying on the changes. Use the installer when applying a validated working copy
 
 Command-line options override host-config values for settings with a matching
 flag. The temporary directory must be outside the iPod. Downloads are limited to
-5 GiB each by default; host settings do not contain podcast or playback state.
+3 GiB each by default; host settings do not contain podcast or playback state.
 Original episode downloads are cached on the host, up to 2 GiB by default; cache
 contents are disposable.
 
@@ -92,7 +96,7 @@ contents are disposable.
 | --- | --- | --- | --- |
 | Device root | `device.root` | `-d`, `--device-root PATH` | Detect one initialized mounted device in a standard location |
 | Temporary directory parent | `temp.directory` | `-T`, `--temp-dir PATH` for sync/update | System temporary directory |
-| Episode download limit | `downloads.max_size_mib` | `-m`, `--max-download-mib N` for sync/update | 5120 MiB (5 GiB) |
+| Episode download limit | `downloads.max_size_mib` | `-m`, `--max-download-mib N` for sync/update | 3072 MiB (3 GiB) |
 | Episode cache limit | `cache.max_size_mib` | — | 2048 MiB (2 GiB); `0` disables caching |
 
 Precedence is command line, host config, then built-in default. Configured host

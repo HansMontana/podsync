@@ -34,7 +34,7 @@ func mediaDownloadHTTPClient(client *http.Client) *http.Client {
 	if copy.Timeout < mediaDownloadTimeout {
 		copy.Timeout = mediaDownloadTimeout
 	}
-	return &copy
+	return httpclient.WithPerHostLimit(&copy, 1)
 }
 
 func main() {

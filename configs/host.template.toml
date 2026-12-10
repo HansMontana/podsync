@@ -28,11 +28,11 @@
 # directory = "/absolute/path/to/temporary-directory"
 
 # Optional maximum size for each downloaded episode, integer MiB
-# (1 MiB = 1,048,576 bytes). Default: 5120 MiB (5 GiB). Must be positive and
+# (1 MiB = 1,048,576 bytes). Default: 3072 MiB (3 GiB). Must be positive and
 # small enough to convert to bytes without int64 overflow. Pass
 # --max-download-mib / -m to override for sync or update.
 # [downloads]
-# max_size_mib = 5120
+# max_size_mib = 3072
 
 # Optional maximum size of the disposable original-episode cache, integer MiB.
 # Default: 2048 MiB (2 GiB). Set to 0 to disable the cache; negative values are
