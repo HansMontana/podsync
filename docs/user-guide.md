@@ -30,10 +30,12 @@ Before the first real sync:
 
 1. Mount the iPod normally.
 2. Check the mount path and device contents.
-3. Install a valid device configuration with `install-device-config`.
-4. Run `sync --dry-run` (or `sync --no-action`).
-5. Review the episodes to add or keep, Trash entries, and files to remove.
-6. Run `sync` only after the plan is acceptable.
+3. Edit, validate, and install a device configuration with
+   `install-device-config`.
+4. Run `refresh` to fetch the configured RSS feeds.
+5. Run `sync --dry-run` (or `sync --no-action`).
+6. Review the episodes to add or keep, Trash entries, and files to remove.
+7. Run `sync` only after the plan is acceptable.
 
 Podsync reuses existing podcast audio. Use `--repair-metadata` if you want it to
 inspect existing MP3 tags and repair missing fields; new MP3 downloads are tagged
@@ -196,13 +198,22 @@ device file takes effect once it is complete and valid. Editing a working copy,
 validating it, then installing it is the recommended workflow; do not edit the
 installed file while a podsync operation is running.
 
+The unmodified template is valid but has no sources or feeds. Installing it on
+an existing device replaces that device's configuration with an empty one; it
+does not preserve the previous subscriptions. The catalog records remain, but a
+later sync can remove their now-unselected managed audio. Review the dry-run
+before applying changes after a configuration replacement.
+
 Add or remove sources and logical feeds by editing the working TOML. A source
 defines an RSS URL; one or more logical feeds reference that source, and each
 feed can select a different subset through its filters. A briefing section then
-references a logical feed. Validate and install after edits. New sources are
-added to the device catalog; removing a source from TOML stops refreshing and
-selecting it but retains its existing catalog records. Previously managed audio
-may be removed by a later sync unless another feed or Trash still selects it.
+references a logical feed. Before removing a logical feed, remove or update any
+briefing sections that reference it; before removing a source, remove or update
+its logical feeds. Validation rejects dangling references. Validate and install
+after edits. New sources are added to the device catalog; removing a source from
+TOML stops refreshing and selecting it but retains its existing catalog records.
+Previously managed audio may be removed by a later sync unless another feed or
+Trash still selects it.
 
 For a regular feed, filters are applied first. If `unplayed_only = true`, played
 episodes are excluded next, and `limit` is applied to the remaining episodes.
@@ -223,6 +234,12 @@ referenced logical feed's source and filter, but its own order, limit, and
 consumed episodes when `unplayed_only = true`; older episodes do not replace
 those removed from the window. See the device template for every key and
 constraint.
+
+An archive feed still applies its filters, but ignores its own `limit` and
+`unplayed_only` settings when selecting episodes. If any logical feed for a
+source has `archive = true`, refresh retains that source's previously known
+episodes. Other logical feeds partitioning the same source still apply their
+own selection settings.
 
 ## Trash Playlist
 

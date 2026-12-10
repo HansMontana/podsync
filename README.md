@@ -21,14 +21,18 @@ Download the archive for your platform and `checksums.txt` from the same
 release. Verify the archive before extracting it:
 
 ```bash
-artifact=podsync_0.1.2_linux-amd64.tar.gz # replace with your release and platform
+set -eu
+artifact=podsync_0.3.0_linux-amd64.tar.gz # replace with your release and platform
 expected="$(awk -v name="$artifact" '$2 == name {print $1}' checksums.txt)"
 if command -v sha256sum >/dev/null 2>&1; then
   actual="$(sha256sum "$artifact" | awk '{print $1}')"
 else
   actual="$(shasum -a 256 "$artifact" | awk '{print $1}')"
 fi
-test -n "$expected" && test "$actual" = "$expected"
+if [ -z "$expected" ] || [ "$actual" != "$expected" ]; then
+  printf 'Checksum verification failed for %s\n' "$artifact" >&2
+  exit 1
+fi
 tar -xzf "$artifact"
 ./podsync --version
 ```
@@ -52,10 +56,11 @@ go build -o podsync ./cmd/podsync
 1. Mount the iPod normally and identify its mount root (for example,
    `/media/ipod`). Podsync does not mount or eject devices.
 2. Copy `device.template.toml` from the extracted release archive to a working
-   location. Edit the copy with a text editor: uncomment the source and feed
-   blocks you need, replace the placeholder URL and metadata, and add or remove
-   feeds and sections directly in TOML. The unmodified template contains no
-   active subscriptions.
+   location (from a source checkout, use `configs/device.template.toml`). Edit
+   the copy with a text editor: uncomment the source and feed blocks you need,
+   replace the placeholder URL and metadata, and add or remove feeds and sections
+   directly in TOML. The unmodified template is valid but contains no active
+   subscriptions; installing it replaces the device config with an empty one.
 3. Validate the edited device configuration:
 
    ```bash
@@ -92,7 +97,8 @@ See [video-audio fallback](docs/user-guide.md#video-audio-fallback) for the
 FFmpeg requirement and `--extract-video-audio` flag.
 
 Optional per-computer defaults can be configured by copying `host.template.toml`
-from the release archive, editing the copy, and running
+from the release archive (from a source checkout, use
+`configs/host.template.toml`), editing the copy, and running
 `./podsync validate-host-config --config ./host.toml` followed by
 `./podsync install-host-config --config ./host.toml`. Host configuration is
 stored in the operating system's user configuration directory; see the
