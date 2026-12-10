@@ -30,6 +30,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist
+          cp configs/host.template.toml dist/host.template.toml
+          cp configs/device.template.toml dist/device.template.toml
           for target in linux-amd64 linux-arm64 darwin-amd64 darwin-arm64; do
             GOOS="${target%-*}"
             GOARCH="${target#*-}"
@@ -41,9 +43,11 @@ jobs:
               -o "build/${artifact}/podsync" \
               ./cmd/podsync
             cp LICENSE "build/${artifact}/LICENSE"
-            tar -C "build/${artifact}" -czf "dist/${artifact}.tar.gz" podsync LICENSE
+            cp configs/host.template.toml "build/${artifact}/host.template.toml"
+            cp configs/device.template.toml "build/${artifact}/device.template.toml"
+            tar -C "build/${artifact}" -czf "dist/${artifact}.tar.gz" podsync host.template.toml device.template.toml LICENSE
           done
-          (cd dist && sha256sum *.tar.gz > checksums.txt)
+          (cd dist && sha256sum *.tar.gz host.template.toml device.template.toml > checksums.txt)
 
       - name: Publish GitHub release
         env:

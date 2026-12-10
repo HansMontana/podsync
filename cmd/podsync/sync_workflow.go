@@ -92,7 +92,7 @@ func syncDeviceContext(ctx context.Context, options syncOptions) error {
 	}
 	logger.Info("Opening sync device state")
 	openStarted := time.Now()
-	layout, repository, cfg, err := openDeviceWithLock(deviceRoot, "", dryRun, false, options.lock)
+	layout, repository, cfg, err := openDeviceWithLock(deviceRoot, "", nil, dryRun, false, options.lock)
 	if err != nil {
 		return err
 	}

@@ -3,6 +3,7 @@ package hostconfig
 import (
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"os"
 	"path/filepath"
@@ -92,20 +93,28 @@ func Load(path string) (Config, error) {
 	if err != nil {
 		return Config{}, fmt.Errorf("open host config %q: %w", path, err)
 	}
-	config := Default()
-	metadata, decodeErr := toml.NewDecoder(file).Decode(&config)
+	config, parseErr := Parse(file)
 	closeErr := file.Close()
-	if decodeErr != nil {
-		return Config{}, fmt.Errorf("decode host config %q: %w", path, decodeErr)
+	if parseErr != nil {
+		return Config{}, fmt.Errorf("load host config %q: %w", path, parseErr)
 	}
 	if closeErr != nil {
 		return Config{}, fmt.Errorf("close host config %q: %w", path, closeErr)
+	}
+	return config, nil
+}
+
+func Parse(reader io.Reader) (Config, error) {
+	config := Default()
+	metadata, err := toml.NewDecoder(reader).Decode(&config)
+	if err != nil {
+		return Config{}, fmt.Errorf("decode host config: %w", err)
 	}
 	if undecoded := metadata.Undecoded(); len(undecoded) > 0 {
 		return Config{}, fmt.Errorf("unknown host configuration key %q", undecoded[0])
 	}
 	if err := config.validateFileValues(); err != nil {
-		return Config{}, fmt.Errorf("validate host config %q: %w", path, err)
+		return Config{}, fmt.Errorf("validate host config: %w", err)
 	}
 	return config, nil
 }

@@ -815,7 +815,7 @@ The following product direction is intentional, but should still be implemented 
 9. Add configurable selection rules such as unplayed-only and newest-episode limits. (Implemented.)
 10. Detect the iPod and apply sync plans safely: download to transient host storage, copy final files to the iPod, and remove obsolete files conservatively. (Implemented with explicit-root and standard-location detection.)
 11. Transfer generated playlists and preserve the configured briefing and feed order. (Implemented.)
-12. Add a CLI for feed management, refresh, briefing generation, sync, update, verification, and status. (Implemented.)
+12. Add a CLI for TOML configuration validation and installation, source listing, refresh, briefing generation, sync, update, verification, and status. (Implemented. Configuration editing is performed externally in TOML; podsync is not an interactive subscription manager.)
 13. Add end-to-end tests covering configuration, feed refresh, Rockbox playback state, playlist generation, and interrupted syncs. (Synthetic coverage and read-only real-device verification implemented; broader real-device validation remains.)
 
 The roadmap does not authorize speculative implementation. Each increment must preserve the iPod-as-source-of-truth boundary and establish its behavior with tests before the next layer is added.

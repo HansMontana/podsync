@@ -1,6 +1,7 @@
 package tomlconfig
 
 import (
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -10,27 +11,87 @@ import (
 	"github.com/HansMontana/podsync/internal/domain/curation"
 )
 
-func TestSaveAndLoadRoundTrip(t *testing.T) {
-	path := t.TempDir() + "/Podsync/podsync.toml"
-	want := curation.Config{
-		Sources: []curation.SourceFeed{{ID: "news", URL: "https://example.com/news.xml"}},
-		Feeds:   []curation.LogicalFeed{{ID: "world", Title: "World", Source: "news", Order: curation.NewestFirst}},
-		Briefings: []curation.Briefing{{
-			ID:       "morning",
-			Title:    "# DAILY BRIEFING",
-			Sections: []curation.BriefingSection{{Feed: "world", Order: curation.OldestFirst, Limit: 3, UnplayedOnly: true}},
-		}},
-		Trash: &curation.TrashConfig{Title: "× TRASH", Limit: 100},
-	}
-	if err := Save(path, want); err != nil {
-		t.Fatalf("Save() returned error: %v", err)
-	}
-	got, err := Load(path)
+func TestFormatPreservesExplicitFieldsAndOmitsUnspecifiedFields(t *testing.T) {
+	input := []byte(`# human note
+[[source]]
+id = "news"
+url = "https://example.com/news.xml"
+
+[[source]]
+id = "sports"
+url = "https://example.com/sports.xml"
+
+[[feed]]
+id = "world"
+source = "news"
+order = "newest_first"
+archive = false
+limit = 3
+
+[feed.filter]
+title_contains = "World"
+
+[[feed]]
+id = "sports"
+source = "sports"
+order = "newest_first"
+
+[[briefing]]
+id = "morning"
+
+[[briefing.section]]
+feed = "world"
+order = "oldest_first"
+limit = 2
+
+[[briefing.section]]
+feed = "sports"
+order = "oldest_first"
+limit = 1
+`)
+
+	formatted, err := Format(input)
 	if err != nil {
-		t.Fatalf("Load() returned error: %v", err)
+		t.Fatalf("Format() returned error: %v", err)
 	}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("got config %+v, want %+v", got, want)
+	text := string(formatted)
+	if strings.Contains(text, "human note") {
+		t.Fatal("Format() retained comments")
+	}
+	for _, key := range []string{"archive = false", "limit = 3", `title_contains = "World"`} {
+		if !strings.Contains(text, key) {
+			t.Errorf("formatted TOML omitted explicit value %q:\n%s", key, text)
+		}
+	}
+	for _, key := range []string{"artist =", "unplayed_only =", "description_contains =", "title_excludes =", "[trash]"} {
+		if strings.Contains(text, key) {
+			t.Errorf("formatted TOML added unspecified value %q:\n%s", key, text)
+		}
+	}
+	config, err := Parse(strings.NewReader(text))
+	if err != nil {
+		t.Fatalf("formatted TOML is not valid device configuration: %v", err)
+	}
+	if config.Sources[0].ID != "news" || config.Sources[1].ID != "sports" || config.Feeds[0].ID != "world" || config.Feeds[1].ID != "sports" {
+		t.Fatalf("Format() changed configuration order: sources=%+v feeds=%+v", config.Sources, config.Feeds)
+	}
+	if config.Briefings[0].Sections[0].Feed != "world" || config.Briefings[0].Sections[1].Feed != "sports" {
+		t.Fatalf("Format() changed briefing section order: %+v", config.Briefings[0].Sections)
+	}
+}
+
+func TestSaveFormattedWritesNormalizedTOML(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "device.toml")
+	input := []byte("# comment\n[trash]\nlimit = 100\n")
+	if err := SaveFormatted(path, input); err != nil {
+		t.Fatalf("SaveFormatted() returned error: %v", err)
+	}
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(got), "comment") || !strings.Contains(string(got), "limit = 100") {
+		t.Fatalf("installed TOML = %q, want normalized TOML without comments", got)
 	}
 }
 
@@ -83,7 +144,7 @@ unplayed_only = true
 	}
 }
 
-func TestParseAndSaveRockboxIntegration(t *testing.T) {
+func TestFormatPreservesRockboxIntegration(t *testing.T) {
 	input := `
 [[source]]
 id = "news"
@@ -101,8 +162,8 @@ tagcache_update_marker = true
 	}
 
 	path := filepath.Join(t.TempDir(), "podsync.toml")
-	if err := Save(path, cfg); err != nil {
-		t.Fatalf("Save() returned error: %v", err)
+	if err := SaveFormatted(path, []byte(input)); err != nil {
+		t.Fatalf("SaveFormatted() returned error: %v", err)
 	}
 	got, err := Load(path)
 	if err != nil {
@@ -114,13 +175,55 @@ tagcache_update_marker = true
 }
 
 func TestExampleConfigsParseAndValidate(t *testing.T) {
-	for _, name := range []string{"podcasts.toml", "daily-briefing.toml"} {
+	for _, name := range []string{"device.template.toml", "daily-briefing.toml"} {
 		t.Run(name, func(t *testing.T) {
-			path := filepath.Join("..", "..", "..", "examples", name)
+			directory := filepath.Join("..", "..", "..", "examples")
+			if name == "device.template.toml" {
+				directory = filepath.Join("..", "..", "..", "configs")
+			}
+			path := filepath.Join(directory, name)
 			if _, err := Load(path); err != nil {
 				t.Fatalf("Load(%q) returned error: %v", path, err)
 			}
 		})
+	}
+}
+
+func TestDeviceTemplateDocumentsEverySupportedConfigurationKey(t *testing.T) {
+	path := filepath.Join("..", "..", "..", "configs", "device.template.toml")
+	config, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load(device template) returned error: %v", err)
+	}
+	if len(config.Sources) != 0 || len(config.Feeds) != 0 || len(config.Briefings) != 0 || config.Trash != nil {
+		t.Fatalf("unmodified template activates configuration: %+v", config)
+	}
+	defaults, err := Parse(strings.NewReader("" +
+		"[[source]]\nid = \"source\"\nurl = \"https://example.com/feed.xml\"\n" +
+		"[[feed]]\nid = \"feed\"\nsource = \"source\"\norder = \"newest_first\"\n"))
+	if err != nil {
+		t.Fatalf("Parse(minimal device config) returned error: %v", err)
+	}
+	if defaults.Feeds[0].Archive || defaults.Feeds[0].Limit != 0 || defaults.Feeds[0].UnplayedOnly || defaults.Feeds[0].Artist != "" || !reflect.DeepEqual(defaults.Feeds[0].Filter, curation.Filter{}) || defaults.Trash != nil || defaults.Integrations.Rockbox.TagCacheUpdateMarker {
+		t.Fatalf("omitted device settings do not match documented defaults: %+v", defaults)
+	}
+	contents, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(contents)
+	for _, key := range []string{
+		"id =", "url =", "title =", "source =", "artist =", "archive =", "order =", "limit =", "unplayed_only =",
+		"title_contains =", "description_contains =", "title_excludes =", "feed =", "tagcache_update_marker =",
+	} {
+		if !strings.Contains(text, key) {
+			t.Errorf("device template does not document %q", key)
+		}
+	}
+	for _, removed := range []string{"title_exclude =", "verify_media", "staging"} {
+		if strings.Contains(text, removed) {
+			t.Errorf("device template contains removed key %q", removed)
+		}
 	}
 }
 

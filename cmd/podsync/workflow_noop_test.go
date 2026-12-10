@@ -17,9 +17,7 @@ func TestNoopSyncDoesNotRewriteUnchangedCatalog(t *testing.T) {
 	root := t.TempDir()
 	layout := devicefs.Layout{Root: root}
 	cfg := curation.Config{Sources: []curation.SourceFeed{{ID: "news", URL: "https://example.com/news.xml"}}}
-	if err := tomlconfig.Save(layout.ConfigPath(), cfg); err != nil {
-		t.Fatal(err)
-	}
+	writeDeviceConfigFixture(t, layout.ConfigPath(), cfg)
 	repository, err := sqlitecatalog.NewSQLiteRepository(layout.DatabasePath())
 	if err != nil {
 		t.Fatal(err)
@@ -63,9 +61,7 @@ func TestNoopSyncConfigurationRecoveryDoesNotRewriteUnchangedCatalog(t *testing.
 	root := t.TempDir()
 	layout := devicefs.Layout{Root: root}
 	cfg := curation.Config{Sources: []curation.SourceFeed{{ID: "news", URL: "https://example.com/news.xml"}}}
-	if err := tomlconfig.Save(layout.PendingSyncConfigPath(), cfg); err != nil {
-		t.Fatal(err)
-	}
+	writeDeviceConfigFixture(t, layout.PendingSyncConfigPath(), cfg)
 	repository := &countingCatalogRepository{state: catalog.Catalog{
 		Feeds: []catalog.Feed{{ID: 1, Name: "news", URL: "https://example.com/news.xml"}},
 	}}
@@ -184,9 +180,7 @@ func (*delayedCatalogRepository) Close() error { return nil }
 func TestRecoverPendingSyncConfigSkipsUnchangedCatalogSave(t *testing.T) {
 	layout := devicefs.Layout{Root: t.TempDir()}
 	cfg := curation.Config{Sources: []curation.SourceFeed{{ID: "news", URL: "https://example.com/news.xml"}}}
-	if err := tomlconfig.Save(layout.PendingSyncConfigPath(), cfg); err != nil {
-		t.Fatal(err)
-	}
+	writeDeviceConfigFixture(t, layout.PendingSyncConfigPath(), cfg)
 	repository := &countingCatalogRepository{state: catalog.Catalog{
 		Feeds: []catalog.Feed{{ID: 1, Name: "news", URL: "https://example.com/news.xml"}},
 	}}

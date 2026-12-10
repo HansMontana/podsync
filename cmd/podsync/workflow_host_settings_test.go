@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/HansMontana/podsync/internal/adapters/hostconfig"
-	"github.com/HansMontana/podsync/internal/adapters/tomlconfig"
 	"github.com/HansMontana/podsync/internal/domain/curation"
 )
 
@@ -35,9 +34,7 @@ func TestUpdateUsesHostDownloadLimitAndCLIOverride(t *testing.T) {
 		Sources: []curation.SourceFeed{{ID: "news", URL: server.URL + "/feed.xml"}},
 		Feeds:   []curation.LogicalFeed{{ID: "news", Title: "News", Source: "news", Order: curation.NewestFirst}},
 	}
-	if err := tomlconfig.Save(configPath, deviceConfig); err != nil {
-		t.Fatal(err)
-	}
+	writeDeviceConfigFixture(t, configPath, deviceConfig)
 
 	tempDirectory := filepath.Join(t.TempDir(), "host-temp")
 	settings := hostconfig.Default()
@@ -45,7 +42,7 @@ func TestUpdateUsesHostDownloadLimitAndCLIOverride(t *testing.T) {
 	settings.Temp.Directory = tempDirectory
 	settings.Downloads.MaxSizeMiB = 1
 
-	if err := runWithSettings([]string{"config", "install", "-c", configPath}, server.Client(), settings); err != nil {
+	if err := runWithSettings([]string{"install-device-config", "-c", configPath}, server.Client(), settings); err != nil {
 		t.Fatalf("install with host device-root default failed: %v", err)
 	}
 	err := runWithSettings([]string{"update"}, server.Client(), settings)
@@ -61,7 +58,7 @@ func TestUpdateUsesHostDownloadLimitAndCLIOverride(t *testing.T) {
 
 	cliDeviceRoot := t.TempDir()
 	cliTempDirectory := filepath.Join(t.TempDir(), "cli-temp")
-	if err := runWithSettings([]string{"config", "install", "-device-root", cliDeviceRoot, "-config", configPath}, server.Client(), settings); err != nil {
+	if err := runWithSettings([]string{"install-device-config", "-device-root", cliDeviceRoot, "-config", configPath}, server.Client(), settings); err != nil {
 		t.Fatalf("install with CLI device-root override failed: %v", err)
 	}
 	if err := runWithSettings([]string{"update", "-d", cliDeviceRoot, "-T", cliTempDirectory, "-m", "2"}, server.Client(), settings); err != nil {

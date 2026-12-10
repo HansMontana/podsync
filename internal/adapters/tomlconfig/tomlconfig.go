@@ -80,15 +80,32 @@ func Load(path string) (curation.Config, error) {
 	return Parse(file)
 }
 
-// Save validates and atomically writes configuration to path.
-func Save(path string, cfg curation.Config) error {
-	if err := cfg.Validate(); err != nil {
-		return fmt.Errorf("validate config: %w", err)
+// Format parses TOML and writes a normalized document without comments. Since
+// it uses the decoded TOML document rather than a runtime config struct, keys
+// omitted by the author remain omitted. Array-of-table order is preserved.
+func Format(input []byte) ([]byte, error) {
+	var document map[string]any
+	if _, err := toml.Decode(string(input), &document); err != nil {
+		return nil, fmt.Errorf("decode TOML document: %w", err)
 	}
-	var encoded bytes.Buffer
-	if err := toml.NewEncoder(&encoded).Encode(toDTO(cfg)); err != nil {
-		return fmt.Errorf("encode config: %w", err)
+	var formatted bytes.Buffer
+	if err := toml.NewEncoder(&formatted).Encode(document); err != nil {
+		return nil, fmt.Errorf("format TOML document: %w", err)
 	}
+	return formatted.Bytes(), nil
+}
+
+// SaveFormatted formats TOML and atomically writes it to path. The caller is
+// responsible for validating the document against its configuration schema.
+func SaveFormatted(path string, input []byte) error {
+	formatted, err := Format(input)
+	if err != nil {
+		return err
+	}
+	return writeAtomic(path, formatted)
+}
+
+func writeAtomic(path string, contents []byte) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return fmt.Errorf("create config directory: %w", err)
 	}
@@ -102,7 +119,7 @@ func Save(path string, cfg curation.Config) error {
 		_ = temporary.Close()
 		return fmt.Errorf("set config permissions: %w", err)
 	}
-	if _, err := temporary.Write(encoded.Bytes()); err != nil {
+	if _, err := temporary.Write(contents); err != nil {
 		_ = temporary.Close()
 		return fmt.Errorf("write temporary config: %w", err)
 	}
@@ -141,46 +158,6 @@ func Parse(r io.Reader) (curation.Config, error) {
 		return curation.Config{}, fmt.Errorf("validate config: %w", err)
 	}
 	return cfg, nil
-}
-
-func toDTO(cfg curation.Config) configDTO {
-	result := configDTO{
-		Sources:   make([]sourceFeedDTO, len(cfg.Sources)),
-		Feeds:     make([]logicalFeedDTO, len(cfg.Feeds)),
-		Briefings: make([]briefingDTO, len(cfg.Briefings)),
-		Integrations: &integrationsDTO{Rockbox: rockboxIntegrationDTO{
-			TagCacheUpdateMarker: cfg.Integrations.Rockbox.TagCacheUpdateMarker,
-		}},
-	}
-	if cfg.Trash != nil {
-		result.Trash = &trashDTO{Title: cfg.Trash.Title, Limit: cfg.Trash.Limit}
-	}
-	if !cfg.Integrations.Rockbox.TagCacheUpdateMarker {
-		result.Integrations = nil
-	}
-	for i, source := range cfg.Sources {
-		result.Sources[i] = sourceFeedDTO{ID: source.ID, URL: source.URL}
-	}
-	for i, feed := range cfg.Feeds {
-		result.Feeds[i] = logicalFeedDTO{
-			ID: feed.ID, Title: feed.Title, Artist: feed.Artist, Source: feed.Source,
-			Archive: feed.Archive, Order: string(feed.Order), Limit: feed.Limit,
-			UnplayedOnly: feed.UnplayedOnly,
-			Filter: filterDTO{
-				TitleContains: feed.Filter.TitleContains, DescriptionContains: feed.Filter.DescriptionContains,
-				TitleExcludes: feed.Filter.TitleExcludes,
-			},
-		}
-	}
-	for i, briefing := range cfg.Briefings {
-		result.Briefings[i] = briefingDTO{ID: briefing.ID, Title: briefing.Title, Sections: make([]briefingSectionDTO, len(briefing.Sections))}
-		for j, section := range briefing.Sections {
-			result.Briefings[i].Sections[j] = briefingSectionDTO{
-				Feed: section.Feed, Order: string(section.Order), Limit: section.Limit, UnplayedOnly: section.UnplayedOnly,
-			}
-		}
-	}
-	return result
 }
 
 func fromDTO(dto configDTO) curation.Config {

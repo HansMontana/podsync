@@ -16,7 +16,7 @@ podsync status --device-root /media/hansmontana/HANSPOD
 ```
 
 Podsync does not mount or eject devices. Mount the iPod before running a
-command; `config install` initializes a new device.
+command; `install-device-config` initializes a new device.
 
 Run a read-only device integrity check with:
 
@@ -30,10 +30,12 @@ Before the first real sync:
 
 1. Mount the iPod normally.
 2. Check the mount path and device contents.
-3. Install a valid device configuration with `config install`.
-4. Run `sync --dry-run` (or `sync --no-action`).
-5. Review the episodes to add or keep, Trash entries, and files to remove.
-6. Run `sync` only after the plan is acceptable.
+3. Edit, validate, and install a device configuration with
+   `install-device-config`.
+4. Run `refresh` to fetch the configured RSS feeds.
+5. Run `sync --dry-run` (or `sync --no-action`).
+6. Review the episodes to add or keep, Trash entries, and files to remove.
+7. Run `sync` only after the plan is acceptable.
 
 Podsync reuses existing podcast audio. Use `--repair-metadata` if you want it to
 inspect existing MP3 tags and repair missing fields; new MP3 downloads are tagged
@@ -56,28 +58,29 @@ go build -o podsync ./cmd/podsync
 
 ## Host Configuration
 
-Optional host settings belong to one computer, not the iPod. Podsync uses the
-operating system's user configuration directory: on Linux,
-`$XDG_CONFIG_HOME/podsync/config.toml` or `~/.config/podsync/config.toml`; on
-macOS, `~/Library/Application Support/podsync/config.toml`. This location does
-not depend on the executable or current working directory. The file is optional;
-if absent, podsync uses built-in defaults and does not create it automatically.
+Optional host settings belong to one computer, not the iPod. Copy
+`host.template.toml` from the release archive (or `configs/host.template.toml`
+from a source checkout) to a working file. Edit it with a text editor, then
+validate and install it explicitly:
 
-Example:
-
-```toml
-[device]
-root = "/media/ipod"
-
-[temp]
-directory = "/mnt/large-disk/podsync-temp"
-
-[downloads]
-max_size_mib = 5120
-
-[cache]
-max_size_mib = 2048
+```bash
+podsync validate-host-config --config ./host.toml
+podsync install-host-config --config ./host.toml
 ```
+
+Podsync uses the operating system's user configuration directory: on Linux,
+`$XDG_CONFIG_HOME/podsync/config.toml` or `~/.config/podsync/config.toml` when
+`XDG_CONFIG_HOME` is unset; on macOS,
+`~/Library/Application Support/podsync/config.toml`. This location does not
+depend on the executable or current working directory. If no host config exists,
+podsync uses built-in defaults and does not create one automatically.
+
+`install-host-config` replaces the persistent host file only when explicitly
+run. Installation formats the TOML and removes comments. Settings omitted from
+the working file remain omitted; podsync applies built-in defaults when loading
+the file. Keep an annotated working copy if you want to retain personal notes.
+You can edit the persistent host file directly and validate that path before
+relying on the changes. Use the installer when applying a validated working copy.
 
 Command-line options override host-config values for settings with a matching
 flag. The temporary directory must be outside the iPod. Downloads are limited to
@@ -87,9 +90,9 @@ contents are disposable.
 
 | Setting | Host TOML key | Command-line override | Built-in default |
 | --- | --- | --- | --- |
-| Device root | `device.root` | `-d`, `--device-root PATH` | Detect one mounted device in a standard location |
-| Temporary directory parent | `temp.directory` | `-T`, `--temp-dir PATH` | System temporary directory |
-| Episode download limit | `downloads.max_size_mib` | `-m`, `--max-download-mib N` | 5120 MiB (5 GiB) |
+| Device root | `device.root` | `-d`, `--device-root PATH` | Detect one initialized mounted device in a standard location |
+| Temporary directory parent | `temp.directory` | `-T`, `--temp-dir PATH` for sync/update | System temporary directory |
+| Episode download limit | `downloads.max_size_mib` | `-m`, `--max-download-mib N` for sync/update | 5120 MiB (5 GiB) |
 | Episode cache limit | `cache.max_size_mib` | — | 2048 MiB (2 GiB); `0` disables caching |
 
 Precedence is command line, host config, then built-in default. Configured host
@@ -118,9 +121,8 @@ Long options use two dashes. The short forms are:
 | `-n` | `--dry-run`, `--no-action` | Preview a sync without applying changes |
 | `-r` | `--repair-metadata` | Check and repair existing MP3 tags |
 | `-e` | `--extract-video-audio` | Extract audio from video responses |
-| `-c` | `--config` | Configuration file path |
+| `-c` | `--config` | Input file for config validation/installation commands |
 | `-i` | `--id` | Feed or briefing ID |
-| `-u` | `--url` | Source feed URL |
 
 For unchanged long options, the previous single-dash spelling remains accepted
 for existing scripts. Renamed options listed above do not accept their old names.
@@ -162,11 +164,19 @@ failures remain fatal.
 
 ## Device Configuration
 
-Validate a device configuration file, then explicitly install it:
+The complete device configuration reference is `device.template.toml` in each
+release archive (or `configs/device.template.toml` in a source checkout). Copy
+it to a working file and edit the TOML with a text editor. The template is fully
+commented, so it has no active subscriptions until you uncomment and customize
+the example blocks. Sources, logical feeds, filters, briefings, Trash, and
+Rockbox settings are all managed in this file; there is no subscription editor
+or interactive configuration interface.
+
+Validate the edited file, then explicitly install it:
 
 ```bash
-podsync validate-config --config ./configs/briefing.toml
-podsync config install --config ./configs/briefing.toml --device-root /media/ipod
+podsync validate-device-config --config ./my-device.toml
+podsync install-device-config --config ./my-device.toml --device-root /media/ipod
 ```
 
 Installation writes the validated configuration to:
@@ -175,47 +185,61 @@ Installation writes the validated configuration to:
 Podsync/podsync.toml
 ```
 
-Device commands read this iPod-local file. `--config` is accepted only by
-`validate-config` and the explicit `config install` command. Ordinary command
-overrides never replace persistent configuration. `feed add` and `feed remove`
-are explicit device-configuration editing operations and persist their changes.
+Installation initializes a new device or explicitly replaces its current
+configuration, then reconciles configured sources into the device database.
+Device commands subsequently read `Podsync/podsync.toml`; command-line overrides
+do not replace persistent configuration. The installer writes standardized TOML
+and strips comments, but preserves which keys were present in the input: omitted
+settings remain omitted and receive their built-in behavior when loaded. Keep a
+working copy if you want to retain comments and notes.
 
-To initialize a device, run `config install` with the desired TOML file. The
-command also reconciles its source feeds into the device database. After
-installation, commands such as `reconcile`, `refresh`, `sync`, and `update` use
-the device-local config.
+Device commands read the installed file on each run, so an externally edited
+device file takes effect once it is complete and valid. Editing a working copy,
+validating it, then installing it is the recommended workflow; do not edit the
+installed file while a podsync operation is running.
 
-Example source and logical-feed configuration:
+The unmodified template is valid but has no sources or feeds. Installing it on
+an existing device replaces that device's configuration with an empty one; it
+does not preserve the previous subscriptions. The catalog records remain, but a
+later sync can remove their now-unselected managed audio. Review the dry-run
+before applying changes after a configuration replacement.
 
-```toml
-[[source]]
-id = "news"
-url = "https://example.com/news.xml"
+Add or remove sources and logical feeds by editing the working TOML. A source
+defines an RSS URL; one or more logical feeds reference that source, and each
+feed can select a different subset through its filters. A briefing section then
+references a logical feed. Before removing a logical feed, remove or update any
+briefing sections that reference it; before removing a source, remove or update
+its logical feeds. Validation rejects dangling references. Validate and install
+after edits. New sources are added to the device catalog; removing a source from
+TOML stops refreshing and selecting it but retains its existing catalog records.
+Previously managed audio may be removed by a later sync unless another feed or
+Trash still selects it.
 
-[[feed]]
-id = "world"
-title = "World News"
-source = "news"
-order = "newest_first"
-limit = 5
-unplayed_only = true
-
-[feed.filter]
-title_contains = "World"
-```
-
-Logical-feed selection is a rolling queue. Played episodes are filtered first,
-then older unplayed episodes fill the configured limit.
+For a regular feed, filters are applied first. If `unplayed_only = true`, played
+episodes are excluded next, and `limit` is applied to the remaining episodes.
+Podsync chooses the most recent eligible episodes for the storage limit; `order`
+controls how that chosen set is arranged in its playlist. For example, with a
+limit of three and `order = "oldest_first"`, it selects the three most recent
+matching episodes and lists those three from oldest to newest. A zero or omitted
+feed limit means no limit. Valid order values are `newest_first` and
+`oldest_first`.
 
 Feed and enclosure URLs must use HTTPS. Local and private network hosts are not
 accepted.
 
-`limit = 0` or an omitted limit means no limit. Valid ordering values are
-`newest_first` and `oldest_first`.
-
 `feed.order`, `briefing.section.order`, and `briefing.section.limit` are
-required. A briefing section uses its referenced logical feed's source and
-filter, but uses its own ordering, limit, and `unplayed_only` setting.
+required. Briefing section limits must be positive. A section uses its
+referenced logical feed's source and filter, but its own order, limit, and
+`unplayed_only` setting. It first chooses the section window, then removes
+consumed episodes when `unplayed_only = true`; older episodes do not replace
+those removed from the window. See the device template for every key and
+constraint.
+
+An archive feed still applies its filters, but ignores its own `limit` and
+`unplayed_only` settings when selecting episodes. If any logical feed for a
+source has `archive = true`, refresh retains that source's previously known
+episodes. Other logical feeds partitioning the same source still apply their
+own selection settings.
 
 ## Trash Playlist
 
@@ -282,18 +306,17 @@ podsync sync
 ```
 
 `sync` uses episodes already stored on the iPod; use `refresh` to fetch feeds
-without syncing, or `update` to do both. To initialize or replace the device
-configuration, explicitly install it:
+without syncing, or `update` to do both. To initialize or replace device
+configuration, edit a working TOML file, validate it, and explicitly install it:
 
 ```bash
-podsync config install --config ./my-podcasts.toml
+podsync validate-device-config --config ./my-device.toml
+podsync install-device-config --config ./my-device.toml
 ```
 
-Check feed and playback counts with `podsync status`. Add a source with
-`podsync feed add`; then add a corresponding logical `[[feed]]` entry to the
-device configuration before refreshing and syncing. Remove a source with
-`podsync feed remove --id ID`; removal is rejected while a logical feed still
-uses it. Previously managed audio is cleaned up by a later sync.
+Check feed and playback counts with `podsync status`. `podsync feed list` lists
+sources in the device catalog, including historical records no longer present in
+the current TOML. Manage the configured source list by editing the TOML file.
 
 Use `podsync playlist --id FEED` or `podsync briefing --id BRIEFING` to regenerate
 one playlist. Run `podsync --help` or `podsync COMMAND --help` for all options.

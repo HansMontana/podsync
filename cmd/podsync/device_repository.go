@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -36,10 +37,10 @@ func (r *lockedRepository) Close() error {
 }
 
 func openDevice(root, configPath string, readOnly, persistConfig bool) (devicefs.Layout, applicationcatalog.Repository, curation.Config, error) {
-	return openDeviceWithLock(root, configPath, readOnly, persistConfig, nil)
+	return openDeviceWithLock(root, configPath, nil, readOnly, persistConfig, nil)
 }
 
-func openDeviceWithLock(root, configPath string, readOnly, persistConfig bool, lock *devicefs.Lock) (devicefs.Layout, applicationcatalog.Repository, curation.Config, error) {
+func openDeviceWithLock(root, configPath string, configContents []byte, readOnly, persistConfig bool, lock *devicefs.Lock) (devicefs.Layout, applicationcatalog.Repository, curation.Config, error) {
 	var verify deviceVerifier
 	if !readOnly {
 		resolvedRoot, identity, err := devicefs.ResolveRootIdentity(root)
@@ -68,23 +69,29 @@ func openDeviceWithLock(root, configPath string, readOnly, persistConfig bool, l
 			return layout, nil, curation.Config{}, err
 		}
 	}
-	cfg, err := tomlconfig.Load(configPath)
+	var cfg curation.Config
+	if configContents == nil {
+		cfg, err = tomlconfig.Load(configPath)
+	} else {
+		cfg, err = tomlconfig.Parse(bytes.NewReader(configContents))
+	}
 	if err != nil {
 		_ = repository.Close()
 		return layout, nil, curation.Config{}, err
 	}
-	if !readOnly {
-		if err := recoverPendingFeedRemoval(layout, repository, cfg, verify); err != nil {
-			_ = repository.Close()
-			return layout, nil, curation.Config{}, err
-		}
-	}
-	if !readOnly && persistConfig && configPath != layout.ConfigPath() {
+	if !readOnly && persistConfig && (configPath != layout.ConfigPath() || configContents != nil) {
 		if err := verify(); err != nil {
 			_ = repository.Close()
 			return layout, nil, curation.Config{}, fmt.Errorf("verify device before saving config: %w", err)
 		}
-		if err := tomlconfig.Save(layout.ConfigPath(), cfg); err != nil {
+		if configContents == nil {
+			configContents, err = os.ReadFile(configPath)
+			if err != nil {
+				_ = repository.Close()
+				return layout, nil, curation.Config{}, fmt.Errorf("read device config for installation: %w", err)
+			}
+		}
+		if err := tomlconfig.SaveFormatted(layout.ConfigPath(), configContents); err != nil {
 			_ = repository.Close()
 			return layout, nil, curation.Config{}, fmt.Errorf("save device config: %w", err)
 		}
@@ -93,11 +100,15 @@ func openDeviceWithLock(root, configPath string, readOnly, persistConfig bool, l
 }
 
 func openMutatingDevice(root, configPath string, persistConfig bool, lock *devicefs.Lock) (devicefs.Layout, applicationcatalog.Repository, curation.Config, deviceVerifier, error) {
+	return openMutatingDeviceWithContents(root, configPath, nil, persistConfig, lock)
+}
+
+func openMutatingDeviceWithContents(root, configPath string, configContents []byte, persistConfig bool, lock *devicefs.Lock) (devicefs.Layout, applicationcatalog.Repository, curation.Config, deviceVerifier, error) {
 	resolvedRoot, identity, err := devicefs.ResolveRootIdentity(root)
 	if err != nil {
 		return devicefs.Layout{}, nil, curation.Config{}, nil, err
 	}
-	layout, repository, cfg, err := openDeviceWithLock(resolvedRoot, configPath, false, persistConfig, lock)
+	layout, repository, cfg, err := openDeviceWithLock(resolvedRoot, configPath, configContents, false, persistConfig, lock)
 	if err != nil {
 		return layout, nil, curation.Config{}, nil, err
 	}
@@ -107,56 +118,6 @@ func openMutatingDevice(root, configPath string, persistConfig bool, lock *devic
 		return layout, nil, curation.Config{}, nil, fmt.Errorf("verify device after opening: %w", err)
 	}
 	return layout, repository, cfg, verify, nil
-}
-
-func recoverPendingFeedRemoval(layout devicefs.Layout, repository applicationcatalog.Repository, cfg curation.Config, verify deviceVerifier) error {
-	pending, err := layout.LoadPendingFeedRemoval()
-	if err != nil {
-		return err
-	}
-	if pending.URL == "" {
-		return nil
-	}
-	pendingURL, err := catalog.NormalizeURL(pending.URL)
-	if err != nil {
-		return fmt.Errorf("normalize pending feed removal URL: %w", err)
-	}
-	for _, source := range cfg.Sources {
-		sourceURL, sourceErr := catalog.NormalizeURL(source.URL)
-		if sourceErr == nil && sourceURL == pendingURL {
-			return layout.ClearPendingFeedRemoval()
-		}
-	}
-	current, err := repository.Load()
-	if err != nil {
-		return fmt.Errorf("load state for pending feed removal: %w", err)
-	}
-	remainingFeeds := current.Feeds[:0]
-	removedIDs := make(map[int64]struct{})
-	for _, feed := range current.Feeds {
-		if feed.SameIdentity(catalog.Feed{URL: pendingURL}) {
-			removedIDs[feed.ID] = struct{}{}
-			continue
-		}
-		remainingFeeds = append(remainingFeeds, feed)
-	}
-	if len(removedIDs) > 0 {
-		remainingEpisodes := current.Episodes[:0]
-		for _, episode := range current.Episodes {
-			if _, removed := removedIDs[episode.FeedID]; !removed {
-				remainingEpisodes = append(remainingEpisodes, episode)
-			}
-		}
-		current.Feeds = remainingFeeds
-		current.Episodes = remainingEpisodes
-		if err := verify(); err != nil {
-			return fmt.Errorf("verify device before completing feed removal: %w", err)
-		}
-		if err := repository.Save(current); err != nil {
-			return fmt.Errorf("complete pending feed removal: %w", err)
-		}
-	}
-	return layout.ClearPendingFeedRemoval()
 }
 
 func recoverPendingSyncConfig(layout devicefs.Layout, repository applicationcatalog.Repository, verify deviceVerifier) error {
@@ -169,7 +130,11 @@ func recoverPendingSyncConfig(layout devicefs.Layout, repository applicationcata
 	} else if err != nil {
 		return fmt.Errorf("inspect pending sync configuration: %w", err)
 	}
-	pending, err := tomlconfig.Load(pendingPath)
+	pendingContents, err := os.ReadFile(pendingPath)
+	if err != nil {
+		return fmt.Errorf("read pending sync configuration: %w", err)
+	}
+	pending, err := tomlconfig.Parse(bytes.NewReader(pendingContents))
 	if err != nil {
 		return fmt.Errorf("load pending sync configuration: %w", err)
 	}
@@ -196,7 +161,7 @@ func recoverPendingSyncConfig(layout devicefs.Layout, repository applicationcata
 			return fmt.Errorf("verify device before recovering sync configuration: %w", err)
 		}
 	}
-	if err := tomlconfig.Save(layout.ConfigPath(), pending); err != nil {
+	if err := tomlconfig.SaveFormatted(layout.ConfigPath(), pendingContents); err != nil {
 		return fmt.Errorf("recover pending sync configuration: %w", err)
 	}
 	if err := layout.ClearPendingSyncConfig(); err != nil {

@@ -84,7 +84,7 @@ func runUpdate(ctx context.Context, options updateOptions) error {
 		defer lock.Close()
 	}
 	logger.Info(fmt.Sprintf("Device access ready in %s", time.Since(deviceSetupStarted).Round(time.Millisecond)))
-	refreshReport, err := reconcileDeviceWithLockContext(ctx, resolvedRoot, "", true, lock)
+	refreshReport, err := reconcileDeviceWithLockContext(ctx, resolvedRoot, "", nil, true, lock)
 	if err != nil {
 		return fmt.Errorf("update refresh: %w", err)
 	}

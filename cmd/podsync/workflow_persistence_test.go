@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -13,81 +12,9 @@ import (
 
 	devicefs "github.com/HansMontana/podsync/internal/adapters/devicefs"
 	"github.com/HansMontana/podsync/internal/adapters/sqlitecatalog"
-	"github.com/HansMontana/podsync/internal/adapters/tomlconfig"
 	"github.com/HansMontana/podsync/internal/domain/catalog"
 	"github.com/HansMontana/podsync/internal/domain/curation"
 )
-
-func TestSaveConfigThenStateDoesNotWriteStateAfterConfigFailure(t *testing.T) {
-	expected := errors.New("config failed")
-	stateCalled := false
-	if err := saveConfigThenState(
-		func() error { return expected },
-		func() error {
-			stateCalled = true
-			return nil
-		},
-	); !errors.Is(err, expected) {
-		t.Fatalf("got error %v, want %v", err, expected)
-	}
-	if stateCalled {
-		t.Fatal("state saver ran after configuration failure")
-	}
-}
-
-func TestSaveConfigThenStateWritesStateAfterConfigSuccess(t *testing.T) {
-	var order []string
-	if err := saveConfigThenState(
-		func() error {
-			order = append(order, "config")
-			return nil
-		},
-		func() error {
-			order = append(order, "state")
-			return errors.New("state failed")
-		},
-	); err == nil {
-		t.Fatal("saveConfigThenState() accepted a state failure")
-	}
-	if strings.Join(order, ",") != "config,state" {
-		t.Fatalf("call order was %v", order)
-	}
-}
-
-func TestSaveStateThenConfigRestoresStateAfterConfigFailure(t *testing.T) {
-	var order []string
-	err := saveStateThenConfig(
-		func() error {
-			order = append(order, "state")
-			return nil
-		},
-		func() error {
-			order = append(order, "config")
-			return errors.New("config failed")
-		},
-		func() error {
-			order = append(order, "restore")
-			return nil
-		},
-	)
-	if err == nil || !strings.Contains(err.Error(), "state restored") {
-		t.Fatalf("got error %v", err)
-	}
-	if strings.Join(order, ",") != "state,config,restore" {
-		t.Fatalf("call order was %v", order)
-	}
-}
-
-func TestSaveStateThenConfigReportsRestoreFailure(t *testing.T) {
-	err := saveStateThenConfig(
-		func() error { return nil },
-		func() error { return errors.New("config failed") },
-		func() error { return errors.New("restore failed") },
-	)
-	if err == nil || !strings.Contains(err.Error(), "restore state") {
-		t.Fatalf("got error %v", err)
-	}
-}
 
 func TestRefreshAndSyncCommandsUseDeviceStateAndStaging(t *testing.T) {
 	var server *httptest.Server
@@ -109,9 +36,7 @@ func TestRefreshAndSyncCommandsUseDeviceStateAndStaging(t *testing.T) {
 		Sources: []curation.SourceFeed{{ID: "news", URL: server.URL + "/feed.xml"}},
 		Feeds:   []curation.LogicalFeed{{ID: "news", Source: "news", Order: curation.NewestFirst}},
 	}
-	if err := tomlconfig.Save(hostConfig, cfg); err != nil {
-		t.Fatal(err)
-	}
+	writeDeviceConfigFixture(t, hostConfig, cfg)
 	installDeviceConfigForTest(t, root, hostConfig)
 	if err := run([]string{"refresh", "-device-root", root}); err != nil {
 		t.Fatalf("refresh command failed: %v", err)
@@ -186,9 +111,7 @@ func TestUpdateSyncsPartialRefreshAndReturnsFailure(t *testing.T) {
 		},
 		Feeds: []curation.LogicalFeed{{ID: "news", Title: "News", Source: "news", Order: curation.NewestFirst}},
 	}
-	if err := tomlconfig.Save(hostConfig, cfg); err != nil {
-		t.Fatal(err)
-	}
+	writeDeviceConfigFixture(t, hostConfig, cfg)
 	installDeviceConfigForTest(t, root, hostConfig)
 
 	err := run([]string{"update", "-device-root", root})
@@ -208,101 +131,15 @@ func TestUpdateSyncsPartialRefreshAndReturnsFailure(t *testing.T) {
 	}
 }
 
-func TestFeedCommandsManageDeviceConfiguration(t *testing.T) {
-	root := t.TempDir()
-	hostConfig := filepath.Join(t.TempDir(), "config.toml")
-	cfg := curation.Config{Sources: []curation.SourceFeed{{ID: "news", URL: "https://example.com/news.xml"}}}
-	if err := tomlconfig.Save(hostConfig, cfg); err != nil {
-		t.Fatal(err)
-	}
-	installDeviceConfigForTest(t, root, hostConfig)
-	if err := run([]string{"feed", "add", "-d", root, "-i", "sports", "-u", "https://example.com/sports.xml"}); err != nil {
-		t.Fatalf("feed add command failed: %v", err)
-	}
-	updated, err := tomlconfig.Load(filepath.Join(root, "Podsync", "podsync.toml"))
-	if err != nil || len(updated.Sources) != 2 {
-		t.Fatalf("got updated config %+v, error %v", updated, err)
-	}
-	if err := run([]string{"feed", "remove", "-d", root, "-i", "sports"}); err != nil {
-		t.Fatalf("feed remove command failed: %v", err)
-	}
-	updated, err = tomlconfig.Load(filepath.Join(root, "Podsync", "podsync.toml"))
-	if err != nil || len(updated.Sources) != 1 {
-		t.Fatalf("got final config %+v, error %v", updated, err)
-	}
-}
-
-func TestPendingFeedRemovalIsCompletedAfterConfigurationWasSaved(t *testing.T) {
-	root := t.TempDir()
-	hostConfig := filepath.Join(t.TempDir(), "config.toml")
-	feedURL := "https://example.com/news.xml"
-	cfg := curation.Config{Sources: []curation.SourceFeed{{ID: "news", URL: feedURL}}}
-	if err := tomlconfig.Save(hostConfig, cfg); err != nil {
-		t.Fatal(err)
-	}
-	installDeviceConfigForTest(t, root, hostConfig)
-	repository, err := sqlitecatalog.NewSQLiteRepository(filepath.Join(root, "Podsync", "podsync.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	current, err := repository.Load()
-	if err != nil {
-		_ = repository.Close()
-		t.Fatal(err)
-	}
-	current.Episodes = append(current.Episodes, catalog.Episode{
-		FeedID: current.Feeds[0].ID,
-		GUID:   "episode-1",
-		Title:  "Episode",
-		Enclosure: catalog.Enclosure{
-			URL:  "https://example.com/episode.mp3",
-			Type: "audio/mpeg",
-		},
-	})
-	if err := repository.Save(current); err != nil {
-		_ = repository.Close()
-		t.Fatal(err)
-	}
-	if err := repository.Close(); err != nil {
-		t.Fatal(err)
-	}
-
-	updated := curation.Config{}
-	layout := devicefs.Layout{Root: root}
-	if err := tomlconfig.Save(layout.ConfigPath(), updated); err != nil {
-		t.Fatal(err)
-	}
-	if err := layout.SavePendingFeedRemoval(feedURL); err != nil {
-		t.Fatal(err)
-	}
-	_, reopened, _, err := openDevice(root, "", false, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer reopened.Close()
-	loaded, err := reopened.Load()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(loaded.Feeds) != 0 || len(loaded.Episodes) != 0 {
-		t.Fatalf("pending removal left state: %+v", loaded)
-	}
-	if _, err := os.Stat(layout.PendingFeedRemovalPath()); !os.IsNotExist(err) {
-		t.Fatalf("pending removal remains, error: %v", err)
-	}
-}
-
 func TestPendingSyncConfigurationIsRecoveredBeforeOpeningDevice(t *testing.T) {
 	root := t.TempDir()
 	layout := devicefs.Layout{Root: root}
 	original := curation.Config{Sources: []curation.SourceFeed{{ID: "news", URL: "https://example.com/news.xml"}}}
-	updated := curation.Config{Sources: []curation.SourceFeed{
-		{ID: "news", URL: "https://example.com/news.xml"},
-		{ID: "sports", URL: "https://example.com/sports.xml"},
-	}}
-	if err := tomlconfig.Save(layout.ConfigPath(), original); err != nil {
-		t.Fatal(err)
-	}
+	updated := []byte("" +
+		"[[source]]\nid = \"news\"\nurl = \"https://example.com/news.xml\"\n\n" +
+		"[[source]]\nid = \"sports\"\nurl = \"https://example.com/sports.xml\"\n\n" +
+		"[[feed]]\nid = \"sports\"\nsource = \"sports\"\norder = \"newest_first\"\n")
+	writeDeviceConfigFixture(t, layout.ConfigPath(), original)
 	repository, err := sqlitecatalog.NewSQLiteRepository(layout.DatabasePath())
 	if err != nil {
 		t.Fatal(err)
@@ -314,7 +151,7 @@ func TestPendingSyncConfigurationIsRecoveredBeforeOpeningDevice(t *testing.T) {
 	if err := repository.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if err := tomlconfig.Save(layout.PendingSyncConfigPath(), updated); err != nil {
+	if err := os.WriteFile(layout.PendingSyncConfigPath(), updated, 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -323,8 +160,8 @@ func TestPendingSyncConfigurationIsRecoveredBeforeOpeningDevice(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer reopened.Close()
-	if len(cfg.Sources) != 2 {
-		t.Fatalf("recovered config has %d sources, want 2", len(cfg.Sources))
+	if len(cfg.Sources) != 2 || len(cfg.Feeds) != 1 {
+		t.Fatalf("recovered config has %d sources and %d feeds, want 2 and 1", len(cfg.Sources), len(cfg.Feeds))
 	}
 	current, err := reopened.Load()
 	if err != nil {
@@ -332,6 +169,15 @@ func TestPendingSyncConfigurationIsRecoveredBeforeOpeningDevice(t *testing.T) {
 	}
 	if len(current.Feeds) != 2 {
 		t.Fatalf("recovered state has %d feeds, want 2", len(current.Feeds))
+	}
+	installed, err := os.ReadFile(layout.ConfigPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, omitted := range []string{"archive =", "limit =", "unplayed_only =", "[feed.filter]", "artist ="} {
+		if strings.Contains(string(installed), omitted) {
+			t.Errorf("recovered configuration added omitted setting %q:\n%s", omitted, installed)
+		}
 	}
 	if _, err := os.Stat(layout.PendingSyncConfigPath()); !os.IsNotExist(err) {
 		t.Fatalf("pending sync configuration remains, error: %v", err)
@@ -345,9 +191,7 @@ func TestStandalonePlaylistDoesNotPromoteUnrelatedPendingOwnership(t *testing.T)
 		Sources: []curation.SourceFeed{{ID: "news", URL: "https://example.com/news.xml"}},
 		Feeds:   []curation.LogicalFeed{{ID: "news", Source: "news", Order: curation.NewestFirst}},
 	}
-	if err := tomlconfig.Save(hostConfig, cfg); err != nil {
-		t.Fatal(err)
-	}
+	writeDeviceConfigFixture(t, hostConfig, cfg)
 	installDeviceConfigForTest(t, root, hostConfig)
 	layout := devicefs.Layout{Root: root}
 	if err := layout.SavePendingManagedPaths([]string{"Podcasts/old/episode.mp3"}); err != nil {
@@ -378,16 +222,12 @@ func TestSyncRejectsExternalConfigWithoutChangingDeviceConfig(t *testing.T) {
 	root := t.TempDir()
 	original := curation.Config{Sources: []curation.SourceFeed{{ID: "news", URL: "https://example.com/news.xml"}}}
 	originalPath := filepath.Join(t.TempDir(), "original.toml")
-	if err := tomlconfig.Save(originalPath, original); err != nil {
-		t.Fatal(err)
-	}
+	writeDeviceConfigFixture(t, originalPath, original)
 	installDeviceConfigForTest(t, root, originalPath)
 
 	updated := curation.Config{Sources: []curation.SourceFeed{{ID: "sports", URL: "https://example.com/sports.xml"}}}
 	updatedPath := filepath.Join(t.TempDir(), "updated.toml")
-	if err := tomlconfig.Save(updatedPath, updated); err != nil {
-		t.Fatal(err)
-	}
+	writeDeviceConfigFixture(t, updatedPath, updated)
 	deviceConfigPath := filepath.Join(root, "Podsync", "podsync.toml")
 	before, err := os.ReadFile(deviceConfigPath)
 	if err != nil {

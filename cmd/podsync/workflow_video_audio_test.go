@@ -11,7 +11,6 @@ import (
 	"testing"
 
 	"github.com/HansMontana/podsync/internal/adapters/hostconfig"
-	"github.com/HansMontana/podsync/internal/adapters/tomlconfig"
 	"github.com/HansMontana/podsync/internal/domain/curation"
 )
 
@@ -35,9 +34,7 @@ func TestUpdateExtractVideoAudioFlagAndReuseWithoutFlag(t *testing.T) {
 		Sources: []curation.SourceFeed{{ID: "news", URL: server.URL + "/feed.xml"}},
 		Feeds:   []curation.LogicalFeed{{ID: "news", Title: "News", Source: "news", Order: curation.NewestFirst}},
 	}
-	if err := tomlconfig.Save(configPath, deviceConfig); err != nil {
-		t.Fatal(err)
-	}
+	writeDeviceConfigFixture(t, configPath, deviceConfig)
 	root := t.TempDir()
 	installDeviceConfigForTest(t, root, configPath)
 	update := func(args ...string) error {

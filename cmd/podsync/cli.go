@@ -40,10 +40,14 @@ func runContext(ctx context.Context, args []string) error {
 		return printCommandHelp(args[1])
 	}
 	switch args[0] {
-	case "config":
-		return configCommand(ctx, args[1:])
-	case "validate-config":
-		return validateConfig(args[1:])
+	case "validate-device-config":
+		return validateDeviceConfig(args[1:])
+	case "validate-host-config":
+		return validateHostConfig(args[1:])
+	case "install-device-config":
+		return installDeviceConfig(ctx, args[1:])
+	case "install-host-config":
+		return installHostConfig(args[1:])
 	case "reconcile":
 		return reconcile(ctx, args[1:], false)
 	case "refresh":
@@ -71,18 +75,20 @@ func usageText() string {
 	return `Usage: podsync <command> [options]
 
 Commands:
-  config           Install a device configuration.
-  validate-config  Validate a TOML configuration file.
-  reconcile        Add configured source feeds to device state.
-  refresh          Reconcile and refresh all configured source feeds.
-  update           Refresh feeds, sync selected media, and verify the device.
-  status           Show device state and playback summary.
-  verify           Verify manifest-managed device files without changing them.
-  feed             List, add, or remove source feeds.
-  playlist         Generate one logical-feed playlist.
-  briefing         Generate one briefing playlist.
-  sync             Download selected audio and apply device files.
-  version          Show the podsync version.
+  validate-device-config  Validate device configuration without changing a device.
+  validate-host-config    Validate host configuration without installing it.
+  install-device-config   Install device configuration and reconcile its sources.
+  install-host-config     Install host configuration in the OS user config directory.
+  reconcile               Add configured source feeds to device state.
+  refresh                 Reconcile and refresh all configured source feeds.
+  update                  Refresh feeds, sync selected media, and verify the device.
+  status                  Show device state and playback summary.
+  verify                  Verify manifest-managed device files without changing them.
+  feed                    List source feeds stored in device state.
+  playlist                Generate one logical-feed playlist.
+  briefing                Generate one briefing playlist.
+  sync                    Download selected audio and apply device files.
+  version                 Show the podsync version.
 
 Options:
   -h, --help       Show help.
@@ -98,10 +104,14 @@ func printUsage(w io.Writer) {
 func printCommandHelp(command string) error {
 	var text string
 	switch command {
-	case "config":
-		text = "Usage: podsync config install -c, --config PATH [-d, --device-root PATH]\n\nInstall a device configuration and reconcile its source feeds."
-	case "validate-config":
-		text = "Usage: podsync validate-config -c, --config PATH\n\nValidate configuration without changing a device."
+	case "validate-device-config":
+		text = "Usage: podsync validate-device-config -c, --config PATH\n\nValidate device configuration without changing a device or fetching feeds."
+	case "validate-host-config":
+		text = "Usage: podsync validate-host-config -c, --config PATH\n\nValidate host configuration without installing it."
+	case "install-device-config":
+		text = "Usage: podsync install-device-config -c, --config PATH [-d, --device-root PATH]\n\nInstall device configuration and reconcile its source feeds."
+	case "install-host-config":
+		text = "Usage: podsync install-host-config -c, --config PATH\n\nInstall host configuration in the OS user configuration directory."
 	case "reconcile":
 		text = "Usage: podsync reconcile [-d, --device-root PATH]\n\nReconcile the installed device configuration's source feeds into the device database."
 	case "refresh":
@@ -113,11 +123,9 @@ func printCommandHelp(command string) error {
 	case "verify":
 		text = "Usage: podsync verify [-d, --device-root PATH]\n\nVerify manifest-managed device files without changing them."
 	case "feed":
-		text = "Usage: podsync feed <list|add|remove> [options]\n\n" +
+		text = "Usage: podsync feed list [options]\n\n" +
 			"  list    Usage: podsync feed list [-d, --device-root PATH]\n" +
-			"  add     Usage: podsync feed add [-d, --device-root PATH] -i, --id ID -u, --url URL\n" +
-			"  remove  Usage: podsync feed remove [-d, --device-root PATH] -i, --id ID\n\n" +
-			"Manage source feeds in device-local configuration."
+			"List source feeds stored in the device catalog. This can include sources no longer configured."
 	case "playlist":
 		text = "Usage: podsync playlist [-d, --device-root PATH] -i, --id FEED\n\nGenerate one logical-feed playlist from the installed device configuration."
 	case "briefing":

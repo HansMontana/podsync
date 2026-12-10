@@ -6,37 +6,52 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/HansMontana/podsync/internal/adapters/hostconfig"
 	"github.com/HansMontana/podsync/internal/adapters/sqlitecatalog"
 	"github.com/HansMontana/podsync/internal/adapters/tomlconfig"
+	"github.com/HansMontana/podsync/internal/domain/catalog"
 	"github.com/HansMontana/podsync/internal/domain/curation"
 )
 
-func TestConfigInstallWritesDeviceConfigAndReconcilesSources(t *testing.T) {
+func TestInstallDeviceConfigFormatsOnlyExplicitValuesAndReconcilesSources(t *testing.T) {
 	root := t.TempDir()
 	configPath := filepath.Join(t.TempDir(), "device.toml")
-	want := curation.Config{
-		Sources: []curation.SourceFeed{{ID: "news", URL: "https://example.com/news.xml"}},
-		Feeds:   []curation.LogicalFeed{{ID: "news", Title: "News", Source: "news", Order: curation.NewestFirst}},
-	}
-	if err := tomlconfig.Save(configPath, want); err != nil {
+	input := []byte("" +
+		"# keep this in the working copy only\n" +
+		"[[source]]\nid = \"news\"\nurl = \"https://example.com/news.xml\"\n\n" +
+		"[[feed]]\nid = \"news\"\ntitle = \"News\"\nsource = \"news\"\norder = \"newest_first\"\narchive = false\nunplayed_only = false\n")
+	if err := os.WriteFile(configPath, input, 0o644); err != nil {
 		t.Fatal(err)
 	}
-
-	if err := run([]string{"config", "install", "-device-root", root, "-config", configPath}); err != nil {
-		t.Fatalf("config install failed: %v", err)
+	if err := run([]string{"install-device-config", "-device-root", root, "-config", configPath}); err != nil {
+		t.Fatalf("install-device-config failed: %v", err)
 	}
 
-	got, err := tomlconfig.Load(filepath.Join(root, "Podsync", "podsync.toml"))
+	installedPath := filepath.Join(root, "Podsync", "podsync.toml")
+	got, err := tomlconfig.Load(installedPath)
 	if err != nil {
 		t.Fatalf("load installed configuration: %v", err)
 	}
-	if len(got.Sources) != 1 || len(got.Feeds) != 1 {
-		t.Fatalf("installed configuration = %+v, want %+v", got, want)
+	if len(got.Sources) != 1 || got.Sources[0].ID != "news" || len(got.Feeds) != 1 || got.Feeds[0].Order != curation.NewestFirst {
+		t.Fatalf("installed configuration = %+v", got)
 	}
-	source, feed := got.Sources[0], got.Feeds[0]
-	wantSource, wantFeed := want.Sources[0], want.Feeds[0]
-	if source.ID != wantSource.ID || source.URL != wantSource.URL || feed.ID != wantFeed.ID || feed.Title != wantFeed.Title || feed.Source != wantFeed.Source || feed.Order != wantFeed.Order {
-		t.Fatalf("installed configuration = %+v, want %+v", got, want)
+	installedBytes, err := os.ReadFile(installedPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	installedText := string(installedBytes)
+	if strings.Contains(installedText, "keep this") {
+		t.Fatal("installation retained comments")
+	}
+	for _, key := range []string{"archive = false", "unplayed_only = false"} {
+		if !strings.Contains(installedText, key) {
+			t.Errorf("installation omitted explicitly set value %q:\n%s", key, installedText)
+		}
+	}
+	for _, key := range []string{"limit =", "[feed.filter]", "artist ="} {
+		if strings.Contains(installedText, key) {
+			t.Errorf("installation added omitted setting %q:\n%s", key, installedText)
+		}
 	}
 
 	repository, err := sqlitecatalog.NewReadOnlySQLiteRepository(filepath.Join(root, "Podsync", "podsync.db"))
@@ -48,29 +63,91 @@ func TestConfigInstallWritesDeviceConfigAndReconcilesSources(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(state.Feeds) != 1 || state.Feeds[0].URL != want.Sources[0].URL {
-		t.Fatalf("reconciled device feeds = %+v, want source %q", state.Feeds, want.Sources[0].URL)
+	if len(state.Feeds) != 1 || state.Feeds[0].URL != "https://example.com/news.xml" {
+		t.Fatalf("reconciled device feeds = %+v", state.Feeds)
 	}
 }
 
-func TestConfigInstallRequiresConfigPath(t *testing.T) {
-	err := run([]string{"config", "install", "-device-root", t.TempDir()})
+func TestInstallDeviceConfigRequiresConfigPath(t *testing.T) {
+	err := run([]string{"install-device-config", "-device-root", t.TempDir()})
 	if err == nil || !strings.Contains(err.Error(), "-config is required") {
-		t.Fatalf("config install error = %v, want required config path", err)
+		t.Fatalf("install-device-config error = %v, want required config path", err)
 	}
 }
 
-func TestConfigInstallValidatesBeforeTouchingDevice(t *testing.T) {
+func TestValidateDeviceTemplateWithoutDeviceOrNetwork(t *testing.T) {
+	path := filepath.Join("..", "..", "configs", "device.template.toml")
+	if err := run([]string{"validate-device-config", "--config", path}); err != nil {
+		t.Fatalf("validate-device-config rejected the offline template: %v", err)
+	}
+}
+
+func TestInstallDeviceConfigValidatesBeforeTouchingDevice(t *testing.T) {
 	root := t.TempDir()
 	configPath := filepath.Join(t.TempDir(), "invalid.toml")
 	if err := os.WriteFile(configPath, []byte("[[source]]\nid = \"news\"\nurl = \"not-a-url\"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := run([]string{"config", "install", "-device-root", root, "-config", configPath}); err == nil {
-		t.Fatal("config install accepted invalid configuration")
+	if err := run([]string{"install-device-config", "-device-root", root, "-config", configPath}); err == nil {
+		t.Fatal("install-device-config accepted invalid configuration")
 	}
 	if _, err := os.Stat(filepath.Join(root, "Podsync")); !os.IsNotExist(err) {
 		t.Fatalf("invalid installation touched device state, stat error = %v", err)
+	}
+}
+
+func TestInstallingConfigWithoutSourceRetainsCatalogHistory(t *testing.T) {
+	root := t.TempDir()
+	initialPath := filepath.Join(t.TempDir(), "initial.toml")
+	initial := curation.Config{Sources: []curation.SourceFeed{{ID: "news", URL: "https://example.com/news.xml"}}}
+	writeDeviceConfigFixture(t, initialPath, initial)
+	installDeviceConfigForTest(t, root, initialPath)
+
+	repository, err := sqlitecatalog.NewSQLiteRepository(filepath.Join(root, "Podsync", "podsync.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err := repository.Load()
+	if err != nil {
+		_ = repository.Close()
+		t.Fatal(err)
+	}
+	state.Episodes = append(state.Episodes, catalog.Episode{
+		FeedID: state.Feeds[0].ID,
+		GUID:   "episode-1",
+		Title:  "Retained episode",
+		Enclosure: catalog.Enclosure{
+			URL:  "https://example.com/episode.mp3",
+			Type: "audio/mpeg",
+		},
+	})
+	if err := repository.Save(state); err != nil {
+		_ = repository.Close()
+		t.Fatal(err)
+	}
+	if err := repository.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	emptyPath := filepath.Join(t.TempDir(), "empty.toml")
+	if err := os.WriteFile(emptyPath, []byte("# no configured sources\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := run([]string{"install-device-config", "-device-root", root, "-config", emptyPath}); err != nil {
+		t.Fatalf("installing configuration without sources failed: %v", err)
+	}
+
+	repository, err = sqlitecatalog.NewReadOnlySQLiteRepository(filepath.Join(root, "Podsync", "podsync.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer repository.Close()
+	state, err = repository.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(state.Feeds) != 1 || len(state.Episodes) != 1 || state.Episodes[0].GUID != "episode-1" {
+		t.Fatalf("installing config pruned catalog history: %+v", state)
 	}
 }
 
@@ -78,18 +155,14 @@ func TestDeviceCommandsRejectExternalConfigOverrides(t *testing.T) {
 	root := t.TempDir()
 	installed := curation.Config{Sources: []curation.SourceFeed{{ID: "news", URL: "https://example.com/news.xml"}}}
 	installedPath := filepath.Join(t.TempDir(), "installed.toml")
-	if err := tomlconfig.Save(installedPath, installed); err != nil {
-		t.Fatal(err)
-	}
-	if err := run([]string{"config", "install", "-device-root", root, "-config", installedPath}); err != nil {
-		t.Fatalf("config install failed: %v", err)
+	writeDeviceConfigFixture(t, installedPath, installed)
+	if err := run([]string{"install-device-config", "-device-root", root, "-config", installedPath}); err != nil {
+		t.Fatalf("install-device-config failed: %v", err)
 	}
 
 	externalPath := filepath.Join(t.TempDir(), "external.toml")
 	external := curation.Config{Sources: []curation.SourceFeed{{ID: "sports", URL: "https://example.com/sports.xml"}}}
-	if err := tomlconfig.Save(externalPath, external); err != nil {
-		t.Fatal(err)
-	}
+	writeDeviceConfigFixture(t, externalPath, external)
 	deviceConfigPath := filepath.Join(root, "Podsync", "podsync.toml")
 	before, err := os.ReadFile(deviceConfigPath)
 	if err != nil {
@@ -98,15 +171,14 @@ func TestDeviceCommandsRejectExternalConfigOverrides(t *testing.T) {
 
 	commands := [][]string{
 		{"reconcile"}, {"refresh"}, {"update"}, {"sync"}, {"status"}, {"verify"},
-		{"playlist", "-id", "news"}, {"briefing", "-id", "daily"},
-		{"feed", "list"}, {"feed", "add", "-id", "sports", "-url", "https://example.com/sports.xml"}, {"feed", "remove", "-id", "news"},
+		{"playlist", "-id", "news"}, {"briefing", "-id", "daily"}, {"feed", "list"},
 	}
 	for _, command := range commands {
 		args := append(append([]string{}, command...), "-device-root", root, "-config", externalPath)
 		t.Run(strings.Join(command, " "), func(t *testing.T) {
 			err := run(args)
 			if err == nil || !strings.Contains(err.Error(), "flag provided but not defined: -config") {
-				t.Fatalf("command error = %v, want unsupported -config option", err)
+				t.Fatalf("command error = %v, want unsupported external config option", err)
 			}
 		})
 	}
@@ -120,9 +192,84 @@ func TestDeviceCommandsRejectExternalConfigOverrides(t *testing.T) {
 	}
 }
 
+func TestInstallHostConfigValidatesAndFormatsAtPersistentPath(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	configPath := filepath.Join(t.TempDir(), "host.toml")
+	input := []byte("# host comment\n[downloads]\nmax_size_mib = 4096\n")
+	if err := os.WriteFile(configPath, input, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := run([]string{"validate-host-config", "--config", configPath}); err != nil {
+		t.Fatalf("validate-host-config failed: %v", err)
+	}
+	if err := run([]string{"install-host-config", "--config", configPath}); err != nil {
+		t.Fatalf("install-host-config failed: %v", err)
+	}
+	destination, err := hostconfig.DefaultPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	installed, err := os.ReadFile(destination)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(installed)
+	if strings.Contains(text, "host comment") || strings.Contains(text, "max_size_mib = 2048") || strings.Contains(text, "root =") {
+		t.Fatalf("installed host config contains comments or omitted defaults:\n%s", text)
+	}
+	config, err := hostconfig.Load(destination)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if config.Downloads.MaxSizeMiB != 4096 || config.Cache.MaxSizeMiB != 2048 {
+		t.Fatalf("installed host config = %+v", config)
+	}
+	invalidInput := filepath.Join(t.TempDir(), "invalid-host.toml")
+	if err := os.WriteFile(invalidInput, []byte("[downloads]\nmax_size_mib = 0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := run([]string{"install-host-config", "--config", invalidInput}); err == nil {
+		t.Fatal("install-host-config accepted an invalid host configuration")
+	}
+	afterFailure, err := os.ReadFile(destination)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(afterFailure) != string(installed) {
+		t.Fatal("invalid host config changed the installed configuration")
+	}
+}
+
+func TestInstallHostConfigCanReplaceInvalidExistingConfig(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	destination, err := hostconfig.DefaultPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(destination), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(destination, []byte("[unknown]\nkey = true\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	validInput := filepath.Join(t.TempDir(), "host.toml")
+	if err := os.WriteFile(validInput, []byte("[cache]\nmax_size_mib = 0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := run([]string{"install-host-config", "--config", validInput}); err != nil {
+		t.Fatalf("install-host-config could not replace invalid current config: %v", err)
+	}
+	config, err := hostconfig.Load(destination)
+	if err != nil || config.Cache.MaxSizeMiB != 0 {
+		t.Fatalf("installed config = %+v, error %v", config, err)
+	}
+}
+
 func installDeviceConfigForTest(t *testing.T, root, configPath string) {
 	t.Helper()
-	if err := run([]string{"config", "install", "-device-root", root, "-config", configPath}); err != nil {
+	if err := run([]string{"install-device-config", "-device-root", root, "-config", configPath}); err != nil {
 		t.Fatalf("install device config: %v", err)
 	}
 }

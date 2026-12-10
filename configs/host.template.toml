@@ -1,0 +1,45 @@
+# podsync host configuration reference.
+#
+# This optional file contains settings for this computer only. To activate it,
+# validate it, then install it with:
+#   podsync validate-host-config --config ./host.toml
+#   podsync install-host-config --config ./host.toml
+#
+# Persistent location:
+#   Linux: $XDG_CONFIG_HOME/podsync/config.toml, or
+#          ~/.config/podsync/config.toml when XDG_CONFIG_HOME is unset.
+#   macOS: ~/Library/Application Support/podsync/config.toml.
+#
+# podsync does not create this file automatically. Uncomment and edit only the
+# settings you need. Paths must be absolute. Command-line values override these
+# settings for one invocation where a matching option exists.
+
+# Optional mounted iPod root. By default, podsync detects one initialized iPod
+# mounted in a standard user mount location. Pass --device-root PATH or -d PATH
+# to override for one command. A new device must be initialized with an explicit
+# mount root.
+# [device]
+# root = "/absolute/path/to/mounted-ipod"
+
+# Optional parent directory for temporary downloads and work files. Default:
+# the operating system temporary directory. It must be outside the iPod.
+# Pass --temp-dir PATH or -T PATH to override for sync or update.
+# [temp]
+# directory = "/absolute/path/to/temporary-directory"
+
+# Optional maximum size for each downloaded episode, integer MiB
+# (1 MiB = 1,048,576 bytes). Default: 5120 MiB (5 GiB). Must be positive and
+# small enough to convert to bytes without int64 overflow. Pass
+# --max-download-mib / -m to override for sync or update.
+# [downloads]
+# max_size_mib = 5120
+
+# Optional maximum size of the disposable original-episode cache, integer MiB.
+# Default: 2048 MiB (2 GiB). Set to 0 to disable the cache; negative values are
+# invalid, and the value must fit in an int64 byte count. The cache is kept in
+# the operating system's user cache directory at podsync/episode-cache-v1, not
+# beside the executable or on the iPod. There is no command-line override.
+# Episodes larger than the cache limit are downloaded normally but not retained
+# in the cache.
+# [cache]
+# max_size_mib = 2048

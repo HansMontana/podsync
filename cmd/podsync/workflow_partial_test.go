@@ -13,7 +13,6 @@ import (
 	devicefs "github.com/HansMontana/podsync/internal/adapters/devicefs"
 	"github.com/HansMontana/podsync/internal/adapters/hostconfig"
 	"github.com/HansMontana/podsync/internal/adapters/media"
-	"github.com/HansMontana/podsync/internal/adapters/tomlconfig"
 	"github.com/HansMontana/podsync/internal/domain/catalog"
 	"github.com/HansMontana/podsync/internal/domain/curation"
 )
@@ -42,9 +41,7 @@ func TestUpdateUsesPersistedCatalogWhenAllFeedsFail(t *testing.T) {
 		Sources: []curation.SourceFeed{{ID: "news", URL: server.URL + "/feed.xml"}},
 		Feeds:   []curation.LogicalFeed{{ID: "news", Title: "News", Source: "news", Order: curation.NewestFirst}},
 	}
-	if err := tomlconfig.Save(hostConfig, cfg); err != nil {
-		t.Fatal(err)
-	}
+	writeDeviceConfigFixture(t, hostConfig, cfg)
 	installDeviceConfigForTest(t, root, hostConfig)
 	if err := run([]string{"update", "-device-root", root}); err != nil {
 		t.Fatalf("initial update failed: %v", err)
@@ -92,9 +89,7 @@ func TestUpdateUsesHostCacheWhenFeedAndDeviceMediaAreUnavailable(t *testing.T) {
 		Sources: []curation.SourceFeed{{ID: "news", URL: server.URL + "/feed.xml"}},
 		Feeds:   []curation.LogicalFeed{{ID: "news", Title: "News", Source: "news", Order: curation.NewestFirst}},
 	}
-	if err := tomlconfig.Save(configPath, cfg); err != nil {
-		t.Fatal(err)
-	}
+	writeDeviceConfigFixture(t, configPath, cfg)
 	installDeviceConfigForTest(t, root, configPath)
 	settings := hostconfig.Default()
 	run := func() error {
@@ -135,9 +130,7 @@ func TestUpdatePreservesDeviceFilesWhenFailedFeedsHaveNoPersistedEpisodes(t *tes
 		Sources: []curation.SourceFeed{{ID: "news", URL: server.URL + "/feed.xml"}},
 		Feeds:   []curation.LogicalFeed{{ID: "news", Title: "News", Source: "news", Order: curation.NewestFirst}},
 	}
-	if err := tomlconfig.Save(configPath, cfg); err != nil {
-		t.Fatal(err)
-	}
+	writeDeviceConfigFixture(t, configPath, cfg)
 	installDeviceConfigForTest(t, root, configPath)
 	mediaPath := "Podcasts/news/legacy.ogg"
 	playlistPath := "Playlists/News.m3u8"
@@ -200,9 +193,7 @@ func TestUpdatePreservesUnavailableFeedPlaylistWhileSyncingSuccessfulFeeds(t *te
 			{Feed: "b", Order: curation.NewestFirst, Limit: 2},
 		}}},
 	}
-	if err := tomlconfig.Save(configPath, cfg); err != nil {
-		t.Fatal(err)
-	}
+	writeDeviceConfigFixture(t, configPath, cfg)
 	installDeviceConfigForTest(t, root, configPath)
 	legacyMedia := "Podcasts/a/legacy.ogg"
 	unlistedMedia := "Podcasts/a/unlisted.ogg"
@@ -295,9 +286,7 @@ func TestUpdateKeepsPriorPlayablePlaylistEntriesAfterTemporaryFailure(t *testing
 		Briefings: []curation.Briefing{{ID: "daily", Title: "Daily", Sections: []curation.BriefingSection{{Feed: "news", Order: curation.NewestFirst, Limit: 2}}}},
 		Trash:     &curation.TrashConfig{Limit: 2},
 	}
-	if err := tomlconfig.Save(configPath, cfg); err != nil {
-		t.Fatal(err)
-	}
+	writeDeviceConfigFixture(t, configPath, cfg)
 	installDeviceConfigForTest(t, root, configPath)
 	update := func() error { return runWithHTTPClient([]string{"update", "-device-root", root}, server.Client()) }
 	if err := update(); err != nil {
