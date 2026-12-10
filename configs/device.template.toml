@@ -1,0 +1,119 @@
+# podsync device configuration reference.
+#
+# This file is a template, not an active subscription list. Copy it to a working
+# file, uncomment complete example blocks, and replace the placeholder values.
+# Validate and explicitly install the edited file with:
+#   podsync validate-device-config --config ./device.toml
+#   podsync install-device-config --device-root /media/ipod --config ./device.toml
+#
+# The installed configuration and durable podcast state live on the iPod at
+# Podsync/podsync.toml and Podsync/podsync.db. Changes should be made in a
+# working copy, validated, and explicitly installed. Installation normalizes
+# TOML formatting and removes comments; omitted keys remain omitted.
+# Configuration validation is offline and does not fetch podcast URLs.
+# Source URLs must use HTTPS and contain no embedded credentials. Device fetches
+# also reject local/private destinations.
+#
+# An identifier starts with an ASCII letter or digit and may then contain
+# letters, digits, dot, underscore, or hyphen. Source IDs and logical feed IDs
+# must be unique within their respective lists. Briefing IDs must not conflict
+# with logical feed IDs. Playlist filenames must be distinct (case-insensitive
+# after filename sanitization).
+
+# A source is one RSS URL. Repeat [[source]] for each source. Its id is required
+# and is referenced by logical feeds. Replace this placeholder URL before use.
+# [[source]]
+# id = "example-source"
+# url = "https://example.invalid/podcast.xml"
+
+# A logical feed selects episodes from one source. Repeat [[feed]] for each
+# logical feed. Required: id, source, order. title and artist are optional
+# strings; blank/missing title falls back to the ID. artist is an optional
+# media-tag override. If several logical feeds use one source, the first feed
+# in this file owns its media path. A nonempty artist on that first feed is used
+# for its media; artist values on later partitions do not override it.
+#
+# order must be "newest_first" or "oldest_first". It controls playlist order.
+# limit is an optional nonnegative integer; missing or 0 means no limit.
+# unplayed_only is an optional boolean, default false. For ordinary feeds,
+# filters and playback eligibility are applied before the limit: played
+# episodes are excluded first, and older unplayed episodes can fill the limit.
+# Unknown playback state is treated as unplayed. If fewer than the limit match,
+# fewer are selected.
+#
+# archive is an optional boolean, default false. When true, podsync retains
+# previously known episodes even when they disappear from the current RSS
+# response. An archive feed ignores its limit and unplayed_only settings.
+# If any logical feed for a source has archive = true, that source's refresh
+# retains historical episodes.
+#
+# Example: the 5 most recent matching, unplayed episodes are selected, then
+# ordered oldest-to-newest in the playlist.
+# [[feed]]
+# id = "example-feed"
+# title = "Example Podcast"
+# source = "example-source"
+# artist = "Example Artist"
+# archive = false
+# order = "oldest_first"
+# limit = 5
+# unplayed_only = true
+
+# Optional filters for the immediately preceding feed. Text matching is a
+# case-insensitive substring match. Nonempty title_contains and
+# description_contains values must both match. An episode is excluded if its
+# title contains any string in title_excludes. Empty contains strings impose no
+# condition; an omitted filter has the same effect.
+# [feed.filter]
+# title_contains = ""
+# description_contains = ""
+# title_excludes = ["trailer", "bonus"]
+
+# One source may have multiple logical feeds with independent filters. For
+# example, a second partition can select a subset of the same RSS source:
+# [[feed]]
+# id = "example-interviews"
+# title = "Example Interviews"
+# source = "example-source"
+# order = "newest_first"
+# limit = 0
+#
+# [feed.filter]
+# title_contains = "Interview"
+
+# Briefings are ordered playlists made from logical feeds. Each briefing needs
+# an id and at least one section. title is optional; a blank/missing title uses
+# the id. Repeat [[briefing]] to define more than one briefing.
+# [[briefing]]
+# id = "morning"
+# title = "Morning Briefing"
+
+# Each section requires a configured logical feed, order, and positive limit.
+# It reuses that feed's source and filters, but defines its own order and limit;
+# it does not inherit the logical feed's limit. unplayed_only defaults false.
+# When true, podsync chooses the newest/oldest section window first, then omits
+# consumed episodes from that window. Older episodes do NOT fill those gaps.
+# Sections are appended in configuration order. Repeat [[briefing.section]].
+# [[briefing.section]]
+# feed = "example-feed"
+# order = "newest_first"
+# limit = 1
+# unplayed_only = true
+
+# Optional Trash playlist. Omit this table to disable Trash management.
+# limit is a required positive integer. title is optional and defaults to
+# "Trash". It retains already-present episodes no longer selected by any feed
+# or briefing, up to the shared limit; overflow can be deleted on sync.
+# Removing [trash] leaves the last generated Trash playlist and audio in place.
+# Review `podsync sync --dry-run` after changing Trash settings.
+# [trash]
+# title = "Trash"
+# limit = 100
+
+# Optional Rockbox integration. The default is false. When true, podsync
+# requests a TagCache/database update after media changes for the supported
+# HansMontana Rockbox fork. Standard Rockbox ignores the marker; use its manual
+# Database update option instead. Playback-log and TagCache playback importing
+# work independently of this setting.
+# [integrations.rockbox]
+# tagcache_update_marker = true

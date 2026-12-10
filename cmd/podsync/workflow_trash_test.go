@@ -12,7 +12,6 @@ import (
 	devicefs "github.com/HansMontana/podsync/internal/adapters/devicefs"
 	"github.com/HansMontana/podsync/internal/adapters/media"
 	"github.com/HansMontana/podsync/internal/adapters/sqlitecatalog"
-	"github.com/HansMontana/podsync/internal/adapters/tomlconfig"
 	"github.com/HansMontana/podsync/internal/domain/catalog"
 	"github.com/HansMontana/podsync/internal/domain/curation"
 )
@@ -22,9 +21,7 @@ func TestSyncTrashDryRunAndInterruptedRenameRecovery(t *testing.T) {
 	newConfig := oldConfig
 	newConfig.Trash = &curation.TrashConfig{Title: "New Trash", Limit: 1}
 	configPath := filepath.Join(t.TempDir(), "updated.toml")
-	if err := tomlconfig.Save(configPath, newConfig); err != nil {
-		t.Fatal(err)
-	}
+	writeDeviceConfigFixture(t, configPath, newConfig)
 	installDeviceConfigForTest(t, root, configPath)
 
 	manifestBefore, err := os.ReadFile(layout.ManifestPath())
@@ -160,9 +157,7 @@ func TestSyncTrashDryRunAndInterruptedRenameRecovery(t *testing.T) {
 	}
 	configWithoutTrash := newConfig
 	configWithoutTrash.Trash = nil
-	if err := tomlconfig.Save(layout.ConfigPath(), configWithoutTrash); err != nil {
-		t.Fatal(err)
-	}
+	writeDeviceConfigFixture(t, layout.ConfigPath(), configWithoutTrash)
 	if err := run([]string{"sync", "-device-root", root}); err != nil {
 		t.Fatalf("sync after disabling Trash failed: %v", err)
 	}
@@ -177,9 +172,7 @@ func TestSyncTrashDryRunAndInterruptedRenameRecovery(t *testing.T) {
 
 	conflictingConfig := configWithoutTrash
 	conflictingConfig.Feeds[0].Title = "New Trash"
-	if err := tomlconfig.Save(layout.ConfigPath(), conflictingConfig); err != nil {
-		t.Fatal(err)
-	}
+	writeDeviceConfigFixture(t, layout.ConfigPath(), conflictingConfig)
 	if err := run([]string{"sync", "-device-root", root}); err == nil || !strings.Contains(err.Error(), "conflicts with the preserved Trash playlist") {
 		t.Fatalf("sync accepted a playlist collision with disabled Trash: %v", err)
 	}
@@ -193,9 +186,7 @@ func TestSyncPreservesConfiguredBriefingAndTrashPlaylistNames(t *testing.T) {
 	root, layout, config, _, _ := prepareTrashSyncFixture(t)
 	config.Briefings[0].Title = "# Morning"
 	config.Trash.Title = "× Old Trash"
-	if err := tomlconfig.Save(layout.ConfigPath(), config); err != nil {
-		t.Fatal(err)
-	}
+	writeDeviceConfigFixture(t, layout.ConfigPath(), config)
 
 	staleManaged := []string{"Playlists/Morning.m3u8", "Playlists/TRASH.m3u8"}
 	managed, err := layout.LoadManagedPaths()
@@ -278,9 +269,7 @@ func prepareTrashSyncFixture(t *testing.T) (string, devicefs.Layout, curation.Co
 		}},
 		Trash: &curation.TrashConfig{Title: "Old Trash", Limit: 1},
 	}
-	if err := tomlconfig.Save(layout.ConfigPath(), config); err != nil {
-		t.Fatal(err)
-	}
+	writeDeviceConfigFixture(t, layout.ConfigPath(), config)
 	episodes := []catalog.Episode{
 		trashWorkflowEpisode("one", "Episode 1", time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)),
 		trashWorkflowEpisode("two", "Episode 2", time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC)),

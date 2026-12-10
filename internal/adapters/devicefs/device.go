@@ -17,10 +17,6 @@ type Layout struct {
 	Root string
 }
 
-type PendingFeedRemoval struct {
-	URL string `json:"url"`
-}
-
 const (
 	maxDeviceJSONSize = 1 << 20
 	maxManagedPaths   = 100_000
@@ -218,56 +214,6 @@ func (l Layout) SaveMediaSignatures(signatures map[string]string) error {
 		return fmt.Errorf("encode media signatures: %w", err)
 	}
 	return writeAtomicIfChanged(l.MediaSignaturesPath(), content, 0o600, "media signatures")
-}
-
-func (l Layout) PendingFeedRemovalPath() string {
-	return filepath.Join(l.StateDirectory(), "pending-feed-removal.json")
-}
-
-func (l Layout) SavePendingFeedRemoval(url string) error {
-	if strings.TrimSpace(url) == "" {
-		return fmt.Errorf("pending feed removal URL cannot be empty")
-	}
-	content, err := json.Marshal(PendingFeedRemoval{URL: url})
-	if err != nil {
-		return fmt.Errorf("encode pending feed removal: %w", err)
-	}
-	return writeAtomic(l.PendingFeedRemovalPath(), content, 0o600, "pending feed removal")
-}
-
-func (l Layout) LoadPendingFeedRemoval() (PendingFeedRemoval, error) {
-	if err := RejectSymlink(l.PendingFeedRemovalPath()); err != nil {
-		return PendingFeedRemoval{}, err
-	}
-	if err := checkRegularFileSize(l.PendingFeedRemovalPath(), maxDeviceJSONSize); err != nil && !os.IsNotExist(err) {
-		return PendingFeedRemoval{}, fmt.Errorf("inspect pending feed removal: %w", err)
-	}
-	content, err := os.ReadFile(l.PendingFeedRemovalPath())
-	if os.IsNotExist(err) {
-		return PendingFeedRemoval{}, nil
-	}
-	if err != nil {
-		return PendingFeedRemoval{}, fmt.Errorf("read pending feed removal: %w", err)
-	}
-	var pending PendingFeedRemoval
-	if err := json.Unmarshal(content, &pending); err != nil {
-		return PendingFeedRemoval{}, fmt.Errorf("decode pending feed removal: %w", err)
-	}
-	if strings.TrimSpace(pending.URL) == "" {
-		return PendingFeedRemoval{}, fmt.Errorf("pending feed removal URL is empty")
-	}
-	return pending, nil
-}
-
-func (l Layout) ClearPendingFeedRemoval() error {
-	err := os.Remove(l.PendingFeedRemovalPath())
-	if os.IsNotExist(err) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	return syncDirectory(filepath.Dir(l.PendingFeedRemovalPath()))
 }
 
 func (l Layout) ManifestRelativePath() string {

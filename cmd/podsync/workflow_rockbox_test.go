@@ -36,9 +36,7 @@ func TestSyncRetriesUnavailableRockboxMarkerWithoutFailingSync(t *testing.T) {
 			TagCacheUpdateMarker: true,
 		}},
 	}
-	if err := tomlconfig.Save(hostConfig, cfg); err != nil {
-		t.Fatal(err)
-	}
+	writeDeviceConfigFixture(t, hostConfig, cfg)
 	installDeviceConfigForTest(t, root, hostConfig)
 	if err := run([]string{"refresh", "-device-root", root}); err != nil {
 		t.Fatalf("refresh command failed: %v", err)

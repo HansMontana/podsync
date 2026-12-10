@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/HansMontana/podsync/internal/adapters/metadata"
-	"github.com/HansMontana/podsync/internal/adapters/tomlconfig"
 	"github.com/HansMontana/podsync/internal/domain/catalog"
 	"github.com/HansMontana/podsync/internal/domain/curation"
 	"github.com/bogem/id3v2/v2"
@@ -34,9 +33,7 @@ func TestMetadataRepairIsOptInForSyncAndUpdate(t *testing.T) {
 		Sources: []curation.SourceFeed{{ID: "news", URL: server.URL + "/feed.xml"}},
 		Feeds:   []curation.LogicalFeed{{ID: "news", Title: "News", Source: "news", Order: curation.NewestFirst}},
 	}
-	if err := tomlconfig.Save(hostConfig, cfg); err != nil {
-		t.Fatal(err)
-	}
+	writeDeviceConfigFixture(t, hostConfig, cfg)
 
 	installDeviceConfigForTest(t, root, hostConfig)
 	if err := run([]string{"update", "-device-root", root}); err != nil {

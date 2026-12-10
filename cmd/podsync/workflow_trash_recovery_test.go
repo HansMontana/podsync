@@ -6,7 +6,6 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/HansMontana/podsync/internal/adapters/tomlconfig"
 	"github.com/HansMontana/podsync/internal/domain/curation"
 )
 
@@ -32,9 +31,7 @@ func TestDisablingTrashDuringInterruptedRenamePreservesCommittedPlaylist(t *test
 	renamedConfig := currentConfig
 	renamedConfig.Trash = &curation.TrashConfig{Title: "Pending Trash Rename", Limit: 1}
 	configPath := filepath.Join(t.TempDir(), "renamed.toml")
-	if err := tomlconfig.Save(configPath, renamedConfig); err != nil {
-		t.Fatal(err)
-	}
+	writeDeviceConfigFixture(t, configPath, renamedConfig)
 	installDeviceConfigForTest(t, root, configPath)
 	newPlaylistPath := "Playlists/Pending Trash Rename.m3u8"
 	newPlaylistFullPath := filepath.Join(root, filepath.FromSlash(newPlaylistPath))
@@ -52,9 +49,7 @@ func TestDisablingTrashDuringInterruptedRenamePreservesCommittedPlaylist(t *test
 	}
 	disabledConfig := renamedConfig
 	disabledConfig.Trash = nil
-	if err := tomlconfig.Save(layout.ConfigPath(), disabledConfig); err != nil {
-		t.Fatal(err)
-	}
+	writeDeviceConfigFixture(t, layout.ConfigPath(), disabledConfig)
 	if err := os.Remove(newPlaylistFullPath); err != nil {
 		t.Fatal(err)
 	}
@@ -102,9 +97,7 @@ func TestDisablingTrashAfterNewPlaylistInstallPreservesPendingPlaylist(t *testin
 	renamedConfig := currentConfig
 	renamedConfig.Trash = &curation.TrashConfig{Title: "Installed Trash Rename", Limit: 1}
 	configPath := filepath.Join(t.TempDir(), "renamed.toml")
-	if err := tomlconfig.Save(configPath, renamedConfig); err != nil {
-		t.Fatal(err)
-	}
+	writeDeviceConfigFixture(t, configPath, renamedConfig)
 	installDeviceConfigForTest(t, root, configPath)
 	newPlaylistPath := "Playlists/Installed Trash Rename.m3u8"
 	newPlaylistFullPath := filepath.Join(root, filepath.FromSlash(newPlaylistPath))
@@ -122,9 +115,7 @@ func TestDisablingTrashAfterNewPlaylistInstallPreservesPendingPlaylist(t *testin
 
 	disabledConfig := renamedConfig
 	disabledConfig.Trash = nil
-	if err := tomlconfig.Save(layout.ConfigPath(), disabledConfig); err != nil {
-		t.Fatal(err)
-	}
+	writeDeviceConfigFixture(t, layout.ConfigPath(), disabledConfig)
 	if err := os.Remove(sentinel); err != nil {
 		t.Fatal(err)
 	}

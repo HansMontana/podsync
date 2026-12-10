@@ -3,6 +3,8 @@ package hostconfig
 import (
 	"os"
 	"path/filepath"
+	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -34,6 +36,45 @@ func TestLoadDefaultUsesDefaultsWhenConfigIsMissing(t *testing.T) {
 	}
 	if got, err := config.DownloadLimitBytes(); err != nil || got != 5<<30 {
 		t.Fatalf("DownloadLimitBytes() = %d, %v; want %d", got, err, int64(5<<30))
+	}
+}
+
+func TestParseUsesDefaultsForOmittedHostSettings(t *testing.T) {
+	config, err := Parse(strings.NewReader("[downloads]\nmax_size_mib = 4096\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if config.Device.Root != "" || config.Temp.Directory != "" {
+		t.Fatalf("omitted host paths = device %q, temp %q", config.Device.Root, config.Temp.Directory)
+	}
+	if config.Downloads.MaxSizeMiB != 4096 || config.Cache.MaxSizeMiB != defaultMaxCacheMiB {
+		t.Fatalf("parsed host config = %+v", config)
+	}
+}
+
+func TestHostTemplateLoadsToBuiltInDefaults(t *testing.T) {
+	path := filepath.Join("..", "..", "..", "configs", "host.template.toml")
+	got, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load(host template) returned error: %v", err)
+	}
+	if !reflect.DeepEqual(got, Default()) {
+		t.Fatalf("host template settings = %+v, want built-in defaults %+v", got, Default())
+	}
+	contents, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(contents)
+	for _, key := range []string{"root =", "directory =", "max_size_mib = 5120", "max_size_mib = 2048"} {
+		if !strings.Contains(text, key) {
+			t.Errorf("host template does not document %q", key)
+		}
+	}
+	for _, oldKey := range []string{"[staging]", "staging =", "verify-media"} {
+		if strings.Contains(text, oldKey) {
+			t.Errorf("host template documents removed setting %q", oldKey)
+		}
 	}
 }
 

@@ -33,9 +33,13 @@ tar -xzf "$artifact"
 ./podsync --version
 ```
 
-Archives contain the executable and a copy of the GPL license. macOS binaries
-are experimental, unsigned, and not notarized; verify the checksum before
-opening one.
+Each archive contains the executable, `host.template.toml`,
+`device.template.toml`, and a copy of the GPL license. The two templates are also
+published as standalone, checksummed release assets. `checksums.txt` covers the
+archives and both standalone templates; verify a downloaded template using the
+same `expected`/`actual` comparison above with its filename (without extracting
+it). macOS binaries are experimental, unsigned, and not notarized; verify the
+checksum before opening one.
 
 Alternatively, build from source with Go 1.26.0 or later:
 
@@ -47,19 +51,21 @@ go build -o podsync ./cmd/podsync
 
 1. Mount the iPod normally and identify its mount root (for example,
    `/media/ipod`). Podsync does not mount or eject devices.
-2. Copy `configs/briefing.toml` to a working location and replace its example
-   RSS URL and feed settings with your own. The checked-in file is a template,
-   not a working podcast subscription.
-3. Validate the adapted configuration:
+2. Copy `device.template.toml` from the extracted release archive to a working
+   location. Edit the copy with a text editor: uncomment the source and feed
+   blocks you need, replace the placeholder URL and metadata, and add or remove
+   feeds and sections directly in TOML. The unmodified template contains no
+   active subscriptions.
+3. Validate the edited device configuration:
 
    ```bash
-   ./podsync validate-config --config ./my-podcasts.toml
+   ./podsync validate-device-config --config ./my-device.toml
    ```
 
 4. Install the device configuration, then fetch feed data:
 
    ```bash
-   ./podsync config install --device-root /media/ipod --config ./my-podcasts.toml
+   ./podsync install-device-config --device-root /media/ipod --config ./my-device.toml
    ./podsync refresh --device-root /media/ipod
    ```
 
@@ -85,11 +91,16 @@ enclosure URLs return video. It is not support for subscribing to video feeds.
 See [video-audio fallback](docs/user-guide.md#video-audio-fallback) for the
 FFmpeg requirement and `--extract-video-audio` flag.
 
-Optional per-computer defaults for the device root, temporary directory, download
-limit, and cache are described in the [user guide](docs/user-guide.md#host-configuration).
-See the [user guide](docs/user-guide.md) for configuration, commands, playback,
-and limitations. See [examples](examples/) for configuration patterns. Build
-and development checks are in [CONTRIBUTING.md](CONTRIBUTING.md).
+Optional per-computer defaults can be configured by copying `host.template.toml`
+from the release archive, editing the copy, and running
+`./podsync validate-host-config --config ./host.toml` followed by
+`./podsync install-host-config --config ./host.toml`. Host configuration is
+stored in the operating system's user configuration directory; see the
+[user guide](docs/user-guide.md#host-configuration). See
+[examples](examples/) for the populated daily-briefing example, and the
+[user guide](docs/user-guide.md) for configuration workflows, commands,
+playback, and limitations. Build and development checks are in
+[CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Architecture
 

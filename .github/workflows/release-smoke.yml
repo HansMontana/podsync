@@ -45,7 +45,7 @@ jobs:
       TAG: ${{ inputs.tag }}
 
     steps:
-      - name: Check out release examples
+      - name: Check out release source
         uses: actions/checkout@v7
         with:
           # Manual checks use current tests against the selected release assets.
@@ -66,6 +66,7 @@ jobs:
           go vet ./...
 
       - name: Download release asset
+        id: templates
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -76,6 +77,19 @@ jobs:
             --repo "$GITHUB_REPOSITORY" \
             --pattern "$asset" \
             --dir dist
+          case "$TAG" in
+            v0.1.*|v0.2.*)
+              echo "available=false" >> "$GITHUB_OUTPUT"
+              ;;
+            *)
+              gh release download "$TAG" \
+                --repo "$GITHUB_REPOSITORY" \
+                --pattern host.template.toml \
+                --pattern device.template.toml \
+                --dir dist
+              echo "available=true" >> "$GITHUB_OUTPUT"
+              ;;
+          esac
           gh release download "$TAG" \
             --repo "$GITHUB_REPOSITORY" \
             --pattern checksums.txt \
@@ -88,15 +102,21 @@ jobs:
           EXPECTED_ARCHITECTURE: ${{ matrix.architecture }}
         run: |
           set -euo pipefail
-          asset="podsync_${TAG#v}_${TARGET}.tar.gz"
-          expected="$(awk -v asset="$asset" '$2 == asset {print $1}' dist/checksums.txt)"
-          if command -v sha256sum >/dev/null 2>&1; then
-            actual="$(sha256sum "dist/$asset" | awk '{print $1}')"
-          else
-            actual="$(shasum -a 256 "dist/$asset" | awk '{print $1}')"
+          archive="podsync_${TAG#v}_${TARGET}.tar.gz"
+          assets=("$archive")
+          if [[ "${{ steps.templates.outputs.available }}" == "true" ]]; then
+            assets+=(host.template.toml device.template.toml)
           fi
-          test -n "$expected"
-          test "$actual" = "$expected"
+          for asset in "${assets[@]}"; do
+            expected="$(awk -v asset="$asset" '$2 == asset {print $1}' dist/checksums.txt)"
+            if command -v sha256sum >/dev/null 2>&1; then
+              actual="$(sha256sum "dist/$asset" | awk '{print $1}')"
+            else
+              actual="$(shasum -a 256 "dist/$asset" | awk '{print $1}')"
+            fi
+            test -n "$expected"
+            test "$actual" = "$expected"
+          done
           test "$(uname -s)" = "$EXPECTED_OS"
           test "$(uname -m)" = "$EXPECTED_ARCHITECTURE"
 
@@ -104,9 +124,17 @@ jobs:
         run: |
           set -euo pipefail
           asset="podsync_${TAG#v}_${{ matrix.target }}.tar.gz"
-          tar -xzf "dist/$asset" -C dist
-          test -x dist/podsync
-          test -s dist/LICENSE
-          test "$(dist/podsync --version)" = "podsync $TAG"
-          dist/podsync help >/dev/null
-          dist/podsync validate-config -config examples/podcasts.toml
+          mkdir -p dist/extracted
+          tar -xzf "dist/$asset" -C dist/extracted
+          test -x dist/extracted/podsync
+          test -s dist/extracted/LICENSE
+          test "$(dist/extracted/podsync --version)" = "podsync $TAG"
+          dist/extracted/podsync help >/dev/null
+          if [[ "${{ steps.templates.outputs.available }}" == "true" ]]; then
+            test -s dist/extracted/host.template.toml
+            test -s dist/extracted/device.template.toml
+            cmp dist/extracted/host.template.toml dist/host.template.toml
+            cmp dist/extracted/device.template.toml dist/device.template.toml
+            dist/extracted/podsync validate-host-config --config dist/extracted/host.template.toml
+            dist/extracted/podsync validate-device-config --config dist/extracted/device.template.toml
+          fi

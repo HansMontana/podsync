@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -151,21 +152,70 @@ func TestUsageTextUsesConsistentSpaceIndentation(t *testing.T) {
 			t.Fatalf("usage line starts with a tab: %q", line)
 		}
 	}
-	for _, command := range []string{"config", "validate-config", "reconcile", "refresh", "update", "status", "verify", "feed", "playlist", "briefing", "sync", "version"} {
+	for _, command := range []string{"validate-device-config", "validate-host-config", "install-device-config", "install-host-config", "reconcile", "refresh", "update", "status", "verify", "feed", "playlist", "briefing", "sync", "version"} {
 		if !strings.Contains(text, "  "+command) {
 			t.Fatalf("usage text does not contain consistently indented command %q", command)
 		}
 	}
+	if strings.Contains(text, "feed add") || strings.Contains(text, "feed remove") || strings.Contains(text, "validate-config") {
+		t.Fatalf("usage text contains removed configuration commands:\n%s", text)
+	}
 }
 
-func TestConfigInstallUsesHostConfigUnlessShowingHelp(t *testing.T) {
-	if !commandUsesHostConfig([]string{"config", "install", "-config", "device.toml"}) {
-		t.Fatal("config install does not load host configuration")
+func TestDeviceConfigCommandsUseHostSettingsOnlyWhenNeeded(t *testing.T) {
+	if commandUsesHostConfig([]string{"feed"}) {
+		t.Fatal("feed help unexpectedly loads host configuration")
 	}
-	if commandUsesHostConfig([]string{"config", "install", "-h"}) {
-		t.Fatal("config install help unexpectedly loads host configuration")
+	if !commandUsesHostConfig([]string{"feed", "list"}) {
+		t.Fatal("feed list does not load the host device-root setting")
 	}
-	if commandUsesHostConfig([]string{"config"}) {
-		t.Fatal("config help unexpectedly loads host configuration")
+	if !commandUsesHostConfig([]string{"install-device-config", "-config", "device.toml"}) {
+		t.Fatal("install-device-config does not load host configuration")
 	}
+	if commandUsesHostConfig([]string{"install-device-config", "-h"}) {
+		t.Fatal("install-device-config help unexpectedly loads host configuration")
+	}
+	if commandUsesHostConfig([]string{"validate-host-config", "-config", "host.toml"}) || commandUsesHostConfig([]string{"install-host-config", "-config", "host.toml"}) {
+		t.Fatal("host config commands unexpectedly load the existing host configuration")
+	}
+}
+
+func TestFeedEditingCommandsAreRemoved(t *testing.T) {
+	if err := run([]string{"feed", "add", "-i", "news", "-u", "https://example.com/feed.xml"}); err == nil {
+		t.Fatal("feed add command was accepted")
+	}
+	if err := run([]string{"feed", "remove", "-i", "news"}); err == nil {
+		t.Fatal("feed remove command was accepted")
+	}
+	for _, command := range [][]string{{"validate-config", "--config", "device.toml"}, {"config", "install", "--config", "device.toml"}} {
+		if err := run(command); err == nil {
+			t.Errorf("removed configuration command %q was accepted", command[0])
+		}
+	}
+	help := captureStdout(t, func() error { return run([]string{"help", "feed"}) })
+	if strings.Contains(help, "add") || strings.Contains(help, "remove") || !strings.Contains(help, "list") {
+		t.Fatalf("feed help = %q, want list only", help)
+	}
+}
+
+func captureStdout(t *testing.T, run func() error) string {
+	t.Helper()
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous := os.Stdout
+	os.Stdout = writer
+	runErr := run()
+	_ = writer.Close()
+	os.Stdout = previous
+	output, readErr := io.ReadAll(reader)
+	_ = reader.Close()
+	if runErr != nil {
+		t.Fatal(runErr)
+	}
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	return string(output)
 }
