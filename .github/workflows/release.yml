@@ -80,7 +80,7 @@ jobs:
   smoke:
     needs: release
     permissions:
-      contents: read
+      contents: write
     uses: ./.github/workflows/release-smoke.yml
     with:
       tag: ${{ github.ref_name }}
