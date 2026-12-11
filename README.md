@@ -22,7 +22,7 @@ release. Verify the archive before extracting it:
 
 ```bash
 set -eu
-artifact=podsync_0.3.0_linux-amd64.tar.gz # replace with your release and platform
+artifact=podsync_0.3.1_linux-amd64.tar.gz # replace with your release and platform
 expected="$(awk -v name="$artifact" '$2 == name {print $1}' checksums.txt)"
 if command -v sha256sum >/dev/null 2>&1; then
   actual="$(sha256sum "$artifact" | awk '{print $1}')"
