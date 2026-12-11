@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/HansMontana/podsync/internal/application/deviceport"
 	"github.com/HansMontana/podsync/internal/domain/catalog"
 	"golang.org/x/sys/unix"
 )
@@ -128,6 +129,7 @@ func TestStaleCandidateDoesNotInvalidateReplacedEntry(t *testing.T) {
 	if err != nil || !found {
 		t.Fatalf("initial Probe() = %+v, found=%v, error=%v", stale, found, err)
 	}
+	cache.ReleaseCandidate(episode)
 	storeTestMedia(t, cache, episode, "other")
 	current, found, err := cache.Probe(context.Background(), episode)
 	if err != nil || !found {
@@ -201,6 +203,45 @@ func TestCacheEvictsLeastRecentlyUsedMediaToStayWithinLimit(t *testing.T) {
 	}
 	if got := cacheMediaSize(t, cache.directory); got > cache.maxBytes {
 		t.Fatalf("cached media size = %d, exceeds limit %d", got, cache.maxBytes)
+	}
+}
+
+func TestStorePreservesPreviouslyProbedCandidateDuringEviction(t *testing.T) {
+	cache := New(t.TempDir(), 10)
+	candidateEpisodes := []catalog.Episode{
+		testEpisode("https://example.com/first-candidate", "audio/ogg", 5),
+		testEpisode("https://example.com/second-candidate", "audio/ogg", 6),
+	}
+	candidates := make([]deviceport.CachedMediaCandidate, len(candidateEpisodes))
+	for index, episode := range candidateEpisodes {
+		contents := []string{"first", "other"}[index]
+		storeTestMedia(t, cache, episode, contents)
+		candidate, found, err := cache.Probe(context.Background(), episode)
+		if err != nil || !found {
+			t.Fatalf("Probe(%q) found=%v error=%v; want candidate", episode.Enclosure.URL, found, err)
+		}
+		candidates[index] = candidate
+	}
+
+	newEpisode := testEpisode("https://example.com/new", "audio/ogg", 5)
+	source := filepath.Join(t.TempDir(), "source")
+	if err := os.WriteFile(source, []byte("other"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cache.Store(context.Background(), newEpisode, source, false); err == nil {
+		t.Fatal("Store() succeeded by evicting the probed candidate")
+	}
+
+	for index, episode := range candidateEpisodes {
+		path, _, err := cache.LoadCandidate(context.Background(), episode, candidates[index], t.TempDir())
+		if err != nil {
+			t.Fatalf("LoadCandidate(%q) lost the protected entry: %v", episode.Enclosure.URL, err)
+		}
+		data, err := os.ReadFile(path)
+		want := []string{"first", "other"}[index]
+		if err != nil || string(data) != want {
+			t.Fatalf("retrieved candidate = %q, error=%v; want %q", data, err, want)
+		}
 	}
 }
 

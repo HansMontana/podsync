@@ -17,8 +17,10 @@ import (
 	"github.com/HansMontana/podsync/internal/domain/catalog"
 )
 
+const testMaxDownloadSize = chunkTargetBytes / chunkEpisodeLimit
+
 func realMediaOperations() MediaOperations {
-	return mediaops.New()
+	return mediaops.NewWithMaxDownloadSize(testMaxDownloadSize)
 }
 
 func realDeviceFiles() DeviceFiles {

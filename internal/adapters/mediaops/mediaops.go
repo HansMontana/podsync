@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"os"
 	"sync"
-	"syscall"
 
 	"github.com/HansMontana/podsync/internal/adapters/download"
 	"github.com/HansMontana/podsync/internal/adapters/downloadcache"
@@ -53,6 +52,13 @@ func NewWithHostCache(maxDownloadSize int64, extractVideoAudio bool, cacheDirect
 	return operations
 }
 
+func (operations Operations) MaxDownloadSize() int64 {
+	if operations.maxDownloadSize <= 0 {
+		return download.DefaultMaxEpisodeDownloadSize
+	}
+	return operations.maxDownloadSize
+}
+
 func (operations Operations) ProbeCache(ctx context.Context, episode catalog.Episode) (deviceport.CachedMediaCandidate, bool, error) {
 	if operations.cache == nil {
 		return deviceport.CachedMediaCandidate{}, false, nil
@@ -66,6 +72,7 @@ func (operations Operations) ProbeCache(ctx context.Context, episode catalog.Epi
 		return deviceport.CachedMediaCandidate{}, false, nil
 	}
 	if found && candidate.VideoCandidate && !operations.extractVideoAudio {
+		operations.cache.ReleaseCandidate(episode)
 		return deviceport.CachedMediaCandidate{}, false, nil
 	}
 	return candidate, found, nil
@@ -121,17 +128,14 @@ func (operations Operations) AcquireEpisode(ctx context.Context, client *http.Cl
 		if ctx.Err() != nil {
 			return deviceport.DownloadedMedia{}, false, ctx.Err()
 		}
-		if isHostCacheFailure(err) {
+		var stagingError *downloadcache.StagingError
+		if errors.As(err, &stagingError) {
 			return deviceport.DownloadedMedia{}, false, fmt.Errorf("retrieve cached media for %q: %w", episode.Title, err)
 		}
 		operations.warnCache(fmt.Sprintf("episode cache candidate unavailable for %q: %v; downloading fresh", episode.Title, err))
 	}
-	maxDownloadSize := operations.maxDownloadSize
-	if maxDownloadSize <= 0 {
-		maxDownloadSize = download.DefaultMaxEpisodeDownloadSize
-	}
 	reportMediaAcquisition(progress, deviceport.MediaAcquisitionEvent{Stage: deviceport.MediaAcquisitionDownloadStarted})
-	path, videoCandidate, err := download.EpisodeWithVideoCandidate(ctx, client, episode, stagingDir, maxDownloadSize, operations.extractVideoAudio)
+	path, videoCandidate, err := download.EpisodeWithVideoCandidate(ctx, client, episode, stagingDir, operations.MaxDownloadSize(), operations.extractVideoAudio)
 	if err != nil {
 		reportMediaAcquisition(progress, deviceport.MediaAcquisitionEvent{Stage: deviceport.MediaAcquisitionDownloadCompleted, Err: err})
 		return deviceport.DownloadedMedia{}, errors.Is(err, download.ErrUnsupportedMedia), err
@@ -199,22 +203,6 @@ func (operations Operations) warnCache(message string) {
 		return
 	}
 	operations.cacheWarning.once.Do(func() { operations.cacheWarning.warn(message) })
-}
-
-func isHostCacheFailure(err error) bool {
-	if errors.Is(err, os.ErrPermission) {
-		return true
-	}
-	var pathError *os.PathError
-	if errors.As(err, &pathError) && !errors.Is(err, os.ErrNotExist) {
-		return true
-	}
-	for _, target := range []error{syscall.ENOSPC, syscall.EDQUOT, syscall.EROFS, syscall.EMFILE, syscall.ENFILE} {
-		if errors.Is(err, target) {
-			return true
-		}
-	}
-	return false
 }
 
 func (Operations) NeedsNormalization(path string, episode catalog.Episode) (bool, error) {

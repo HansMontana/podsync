@@ -143,7 +143,7 @@ func EpisodesWithResolverAndProgressAndWarningsWithOptionsResult(ctx context.Con
 			Duration: time.Since(revalidationStarted),
 		})
 	}
-	lateChunks := episodePreparationChunks(late)
+	lateChunks := episodePreparationChunks(late, options.MediaOps.MaxDownloadSize())
 	for index, chunk := range lateChunks {
 		batchNumber := 0
 		if len(plan.chunks)+len(lateChunks) > 1 {

@@ -103,7 +103,7 @@ func TestEpisodePreparationChunksUsesEpisodeFallbackLimit(t *testing.T) {
 		}
 	}
 
-	chunks := episodePreparationChunks(episodes)
+	chunks := episodePreparationChunks(episodes, testMaxDownloadSize)
 	if len(chunks) != 2 || len(chunks[0]) != chunkEpisodeLimit || len(chunks[1]) != 1 {
 		t.Fatalf("got chunk sizes %v", []int{len(chunks[0]), len(chunks[1])})
 	}
@@ -122,10 +122,100 @@ func TestEpisodePreparationChunksUsesExistingAndCachedMediaSizes(t *testing.T) {
 			cacheCandidate: &deviceport.CachedMediaCandidate{Size: 2},
 		},
 	}
-	chunks := episodePreparationChunks(episodes)
+	chunks := episodePreparationChunks(episodes, testMaxDownloadSize)
 	if len(chunks) != 2 || len(chunks[0]) != 1 || len(chunks[1]) != 1 {
 		t.Fatalf("chunk sizes = %v, want one planned media item per chunk", []int{len(chunks[0]), len(chunks[1])})
 	}
+}
+
+func TestEpisodePreparationChunksTrustsPlausiblePositiveEnclosureLengths(t *testing.T) {
+	items := []*episodePreparation{
+		{episode: catalog.Episode{Enclosure: catalog.Enclosure{Length: 3 << 30 / 2}}, action: PreparationDownload},
+		{episode: catalog.Episode{Enclosure: catalog.Enclosure{Length: 3 << 30 / 2}}, action: PreparationDownload},
+	}
+
+	chunks := episodePreparationChunks(items, 3<<30)
+	if len(chunks) != 1 || len(chunks[0]) != 2 {
+		t.Fatalf("plausible enclosure lengths produced chunks %v, want both episodes together", chunkSizes(chunks))
+	}
+}
+
+func TestEpisodePreparationChunksUsesDownloadLimitForMissingAndSuspiciousLengths(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		length int64
+	}{
+		{name: "missing", length: 0},
+		{name: "zero", length: 0},
+		{name: "suspiciously small", length: minimumPlausibleEnclosureLength},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			item := &episodePreparation{
+				episode: catalog.Episode{Enclosure: catalog.Enclosure{Length: test.length}},
+				action:  PreparationDownload,
+			}
+			if got := preparationEstimatedSize(item, chunkTargetBytes); got != chunkTargetBytes {
+				t.Fatalf("estimated size = %d, want download limit %d", got, chunkTargetBytes)
+			}
+		})
+	}
+
+	item := &episodePreparation{
+		episode: catalog.Episode{Enclosure: catalog.Enclosure{Length: minimumPlausibleEnclosureLength + 1}},
+		action:  PreparationDownload,
+	}
+	if got := preparationEstimatedSize(item, chunkTargetBytes); got != minimumPlausibleEnclosureLength+1 {
+		t.Fatalf("ordinary positive enclosure estimate = %d, want %d", got, minimumPlausibleEnclosureLength+1)
+	}
+
+	items := []*episodePreparation{
+		{episode: catalog.Episode{Enclosure: catalog.Enclosure{Length: 0}}, action: PreparationDownload},
+		{episode: catalog.Episode{Enclosure: catalog.Enclosure{Length: minimumPlausibleEnclosureLength}}, action: PreparationDownload},
+		item,
+	}
+	chunks := episodePreparationChunks(items, chunkTargetBytes)
+	if len(chunks) != 3 || len(chunks[0]) != 1 || len(chunks[1]) != 1 || len(chunks[2]) != 1 {
+		t.Fatalf("missing/suspicious length chunks = %v, want conservative singleton chunks", chunkSizes(chunks))
+	}
+}
+
+func TestEpisodePreparationChunksAllowsOversizedDownloadAsSingleton(t *testing.T) {
+	maxDownloadSize := chunkTargetBytes + 1
+	items := []*episodePreparation{
+		{episode: catalog.Episode{Enclosure: catalog.Enclosure{Length: 0}}, action: PreparationDownload},
+		{episode: catalog.Episode{Enclosure: catalog.Enclosure{Length: 0}}, action: PreparationDownload},
+	}
+
+	chunks := episodePreparationChunks(items, maxDownloadSize)
+	if len(chunks) != 2 || len(chunks[0]) != 1 || len(chunks[1]) != 1 {
+		t.Fatalf("oversized download chunks = %v, want two singleton chunks", chunkSizes(chunks))
+	}
+}
+
+func TestChunkedSyncAllowsConfiguredDownloadAboveChunkBudget(t *testing.T) {
+	root, staging := t.TempDir(), t.TempDir()
+	resolver := media.Resolver{1: "podcast"}
+	episode := preparationEpisode("oversized-limit")
+	episode.Enclosure.Length = 0
+	operations := &classifiedMediaOperations{maxDownloadSize: chunkTargetBytes + 1}
+
+	if err := Episodes(context.Background(), &http.Client{}, staging, root, []catalog.Episode{episode}, nil, nil, resolver, EpisodeSyncOptions{MediaOps: operations, Files: realDeviceFiles()}); err != nil {
+		t.Fatalf("sync rejected a download limit above the chunk budget: %v", err)
+	}
+	if len(operations.acquisitions) != 1 {
+		t.Fatalf("acquisitions = %d, want the oversized episode to download", len(operations.acquisitions))
+	}
+	if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(resolver.RelativePathFor(episode)))); err != nil {
+		t.Fatalf("oversized-limit episode was not transferred: %v", err)
+	}
+}
+
+func chunkSizes(chunks [][]*episodePreparation) []int {
+	sizes := make([]int, len(chunks))
+	for index := range chunks {
+		sizes[index] = len(chunks[index])
+	}
+	return sizes
 }
 
 func TestPreparationProgressCountsEpisodesOnceAcrossBatches(t *testing.T) {

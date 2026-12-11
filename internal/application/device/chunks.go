@@ -24,6 +24,8 @@ type episodePreparation struct {
 	actualRelative    string
 }
 
+const minimumPlausibleEnclosureLength = int64(1024)
+
 type episodePreparationState uint8
 
 const (
@@ -104,7 +106,7 @@ func planEpisodePreparation(ctx context.Context, deviceRoot string, episodes []c
 			Stage: PreparationComparing, Completed: index + 1, Total: len(episodes), Episode: current, Action: item.action,
 		})
 	}
-	plan.chunks = episodePreparationChunks(plan.episodes)
+	plan.chunks = episodePreparationChunks(plan.episodes, options.MediaOps.MaxDownloadSize())
 	reportPreparation(options.ReportPreparation, PreparationEvent{
 		Stage: PreparationCompared, Total: len(episodes), Summary: plan.summary,
 		Duration: time.Since(comparisonStarted),
@@ -112,7 +114,7 @@ func planEpisodePreparation(ctx context.Context, deviceRoot string, episodes []c
 	return plan, nil
 }
 
-func episodePreparationChunks(episodes []*episodePreparation) [][]*episodePreparation {
+func episodePreparationChunks(episodes []*episodePreparation, maxDownloadSize int64) [][]*episodePreparation {
 	var chunks [][]*episodePreparation
 	var chunk []*episodePreparation
 	var chunkBytes int64
@@ -134,15 +136,8 @@ func episodePreparationChunks(episodes []*episodePreparation) [][]*episodePrepar
 		}
 	}
 	for _, item := range preparing {
-		size := item.episode.Enclosure.Length
-		if item.action == PreparationRepair {
-			size = item.existingSize
-		} else if item.action == PreparationCache && item.cacheCandidate != nil {
-			if item.cacheCandidate.Size > size {
-				size = item.cacheCandidate.Size
-			}
-		}
-		if len(chunk) >= chunkEpisodeLimit || (size > 0 && chunkBytes > 0 && chunkBytes+size > chunkTargetBytes) {
+		size := preparationEstimatedSize(item, maxDownloadSize)
+		if len(chunk) >= chunkEpisodeLimit || (size > 0 && len(chunk) > 0 && (chunkBytes >= chunkTargetBytes || size > chunkTargetBytes-chunkBytes)) {
 			flush()
 		}
 		chunk = append(chunk, item)
@@ -152,6 +147,29 @@ func episodePreparationChunks(episodes []*episodePreparation) [][]*episodePrepar
 	}
 	flush()
 	return chunks
+}
+
+func preparationEstimatedSize(item *episodePreparation, maxDownloadSize int64) int64 {
+	if maxDownloadSize <= 0 {
+		maxDownloadSize = chunkTargetBytes
+	}
+
+	estimate := item.episode.Enclosure.Length
+	if estimate <= minimumPlausibleEnclosureLength || estimate > maxDownloadSize {
+		estimate = maxDownloadSize
+	}
+
+	switch item.action {
+	case PreparationRepair:
+		if item.existingSize > estimate {
+			estimate = item.existingSize
+		}
+	case PreparationCache:
+		if item.cacheCandidate != nil && item.cacheCandidate.Size > estimate {
+			estimate = item.cacheCandidate.Size
+		}
+	}
+	return estimate
 }
 
 func preparationOrder(action PreparationAction) int {

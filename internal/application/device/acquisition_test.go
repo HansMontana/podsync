@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"sync/atomic"
@@ -13,6 +15,7 @@ import (
 	"time"
 
 	"github.com/HansMontana/podsync/internal/adapters/media"
+	"github.com/HansMontana/podsync/internal/application/deviceport"
 	"github.com/HansMontana/podsync/internal/domain/catalog"
 )
 
@@ -126,6 +129,33 @@ func TestAcquisitionBatchDownloadsIdenticalMediaOnceAndKeepsEpisodeCopiesIndepen
 	}
 	if len(first.paths) != 1 || len(second.paths) != 1 || first.paths[0] == second.paths[0] {
 		t.Fatalf("staged episode copies = %v / %v, want independent files", first.paths, second.paths)
+	}
+	removeAcquisitionTestFiles(batch)
+}
+
+func TestSharedAcquisitionStagesOnlyOneCopyPerEpisode(t *testing.T) {
+	resolver := media.Resolver{1: "podcast"}
+	items := acquisitionTestItems(2, resolver, func(int) string { return "https://shared.example/episode.mp3" })
+	for _, item := range items {
+		item.episode.Enclosure.Type = "audio/mpeg"
+		item.episode.Enclosure.Length = 3 << 30 / 2
+	}
+	chunks := episodePreparationChunks(items, 3<<30)
+	if len(chunks) != 1 || len(chunks[0]) != 2 {
+		t.Fatalf("shared episode chunk sizes = %v, want both episodes together", chunkSizes(chunks))
+	}
+
+	operations := &stagingSizeMediaOperations{mediaBytes: 64 * 1024}
+	staging := t.TempDir()
+	batch := acquireEpisodeBatch(context.Background(), &http.Client{}, staging, chunks[0], nil, resolver, EpisodeSyncOptions{MediaOps: operations})
+	if batch.fatal != nil || len(batch.outcomes) != len(items) {
+		t.Fatalf("shared acquisition result fatal=%v outcomes=%d", batch.fatal, len(batch.outcomes))
+	}
+	if operations.acquisitions != 1 {
+		t.Fatalf("identical media acquisitions = %d, want one", operations.acquisitions)
+	}
+	if operations.peakFiles != len(items) || operations.peakBytes != int64(len(items))*operations.mediaBytes {
+		t.Fatalf("peak staged copies = %d files/%d bytes, want %d files/%d bytes", operations.peakFiles, operations.peakBytes, len(items), int64(len(items))*operations.mediaBytes)
 	}
 	removeAcquisitionTestFiles(batch)
 }
@@ -356,4 +386,70 @@ func BenchmarkEpisodeAcquisitionLatency(b *testing.B) {
 			}
 		})
 	}
+}
+
+type stagingSizeMediaOperations struct {
+	mediaBytes   int64
+	acquisitions int
+	peakFiles    int
+	peakBytes    int64
+}
+
+func (*stagingSizeMediaOperations) MaxDownloadSize() int64 { return chunkTargetBytes }
+
+func (*stagingSizeMediaOperations) ProbeCache(context.Context, catalog.Episode) (deviceport.CachedMediaCandidate, bool, error) {
+	return deviceport.CachedMediaCandidate{}, false, nil
+}
+
+func (operations *stagingSizeMediaOperations) AcquireEpisode(_ context.Context, _ *http.Client, _ catalog.Episode, staging string, _ *deviceport.CachedMediaCandidate, _ deviceport.MediaAcquisitionReporter) (deviceport.DownloadedMedia, bool, error) {
+	operations.acquisitions++
+	file, err := os.CreateTemp(staging, "shared-acquisition-test-*")
+	if err != nil {
+		return deviceport.DownloadedMedia{}, false, err
+	}
+	if err := file.Truncate(operations.mediaBytes); err != nil {
+		_ = file.Close()
+		_ = os.Remove(file.Name())
+		return deviceport.DownloadedMedia{}, false, err
+	}
+	if err := file.Close(); err != nil {
+		_ = os.Remove(file.Name())
+		return deviceport.DownloadedMedia{}, false, err
+	}
+	return deviceport.DownloadedMedia{Path: file.Name(), Source: deviceport.MediaSourceNetwork}, false, nil
+}
+
+func (*stagingSizeMediaOperations) PrepareEpisode(_ context.Context, _ catalog.Episode, _ string, acquired deviceport.DownloadedMedia) (deviceport.DownloadedMedia, bool, error) {
+	return acquired, false, nil
+}
+
+func (*stagingSizeMediaOperations) NeedsNormalization(string, catalog.Episode) (bool, error) {
+	return false, nil
+}
+
+func (operations *stagingSizeMediaOperations) NormalizeMP3(_ context.Context, path, _ string, _ catalog.Episode) (bool, error) {
+	entries, err := os.ReadDir(filepath.Dir(path))
+	if err != nil {
+		return false, err
+	}
+	var files int
+	var bytes int64
+	for _, entry := range entries {
+		info, err := entry.Info()
+		if err != nil {
+			return false, err
+		}
+		if !info.Mode().IsRegular() {
+			continue
+		}
+		files++
+		bytes += info.Size()
+	}
+	if files > operations.peakFiles {
+		operations.peakFiles = files
+	}
+	if bytes > operations.peakBytes {
+		operations.peakBytes = bytes
+	}
+	return false, nil
 }

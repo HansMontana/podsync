@@ -12,6 +12,8 @@ import (
 // Implementations own the technical details of cache, download, conversion,
 // and metadata operations.
 type MediaOperations interface {
+	// MaxDownloadSize reports the configured per-episode network download limit.
+	MaxDownloadSize() int64
 	// ProbeCache returns a provisional candidate without retrieving media.
 	ProbeCache(context.Context, catalog.Episode) (deviceport.CachedMediaCandidate, bool, error)
 	// AcquireEpisode retrieves original media from a candidate or downloads it.

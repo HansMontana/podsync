@@ -35,9 +35,11 @@ var ErrCandidateUnavailable = errors.New("episode cache candidate is unavailable
 
 // Cache stores verified copies of original downloaded media on the host.
 type Cache struct {
-	directory string
-	maxBytes  int64
-	operation chan struct{}
+	directory     string
+	maxBytes      int64
+	operation     chan struct{}
+	protectedMu   sync.Mutex
+	protectedKeys map[string]struct{}
 
 	prepareMu sync.Mutex
 	prepared  bool
@@ -58,7 +60,10 @@ type mediaEntry struct {
 }
 
 func New(directory string, maxBytes int64) *Cache {
-	return &Cache{directory: directory, maxBytes: maxBytes, operation: make(chan struct{}, 1)}
+	return &Cache{
+		directory: directory, maxBytes: maxBytes, operation: make(chan struct{}, 1),
+		protectedKeys: make(map[string]struct{}),
+	}
 }
 
 // Store publishes a copy of the original media when it fits the configured
@@ -88,6 +93,9 @@ func (cache *Cache) Store(ctx context.Context, episode catalog.Episode, sourcePa
 	}
 
 	key := cache.key(episode)
+	if cache.candidateProtected(key) {
+		return false, nil
+	}
 	mediaPath, metaPath := cache.entryPathsForKey(key)
 	if err := removePaths(mediaPath, metaPath); err != nil {
 		return false, fmt.Errorf("replace existing cache entry: %w", err)
@@ -167,6 +175,34 @@ func (cache *Cache) key(episode catalog.Episode) string {
 	writeKeyPart(h, episode.Enclosure.Type)
 	writeKeyPart(h, strconv.FormatInt(episode.Enclosure.Length, 10))
 	return hex.EncodeToString(h.Sum(nil))
+}
+
+func (cache *Cache) protectCandidate(key string) {
+	cache.protectedMu.Lock()
+	cache.protectedKeys[key] = struct{}{}
+	cache.protectedMu.Unlock()
+}
+
+func (cache *Cache) releaseCandidate(episode catalog.Episode) {
+	cache.protectedMu.Lock()
+	delete(cache.protectedKeys, cache.key(episode))
+	cache.protectedMu.Unlock()
+}
+
+// ReleaseCandidate stops protecting a candidate that was probed but won't be
+// retrieved, allowing later cache stores to evict its entry when necessary.
+func (cache *Cache) ReleaseCandidate(episode catalog.Episode) {
+	if cache == nil {
+		return
+	}
+	cache.releaseCandidate(episode)
+}
+
+func (cache *Cache) candidateProtected(key string) bool {
+	cache.protectedMu.Lock()
+	defer cache.protectedMu.Unlock()
+	_, protected := cache.protectedKeys[key]
+	return protected
 }
 
 func writeKeyPart(destination io.Writer, value string) {
@@ -316,7 +352,9 @@ func (cache *Cache) evictFor(incoming int64, protectedKey string) error {
 			return fmt.Errorf("cached media size overflows bytes")
 		}
 		total += info.Size()
-		media = append(media, mediaEntry{key: key, size: info.Size(), modTime: info.ModTime()})
+		if !cache.candidateProtected(key) {
+			media = append(media, mediaEntry{key: key, size: info.Size(), modTime: info.ModTime()})
+		}
 	}
 	if incoming > cache.maxBytes {
 		incoming = cache.maxBytes

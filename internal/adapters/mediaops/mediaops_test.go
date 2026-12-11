@@ -222,6 +222,53 @@ func TestCacheStagingInfrastructureFailureDoesNotTriggerRedownload(t *testing.T)
 	}
 }
 
+func TestCachePathFailureFallsBackToNetworkDownload(t *testing.T) {
+	var requests atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		w.Header().Set("Content-Type", "audio/ogg")
+		_, _ = w.Write([]byte("fresh"))
+	}))
+	defer server.Close()
+
+	episode := catalog.Episode{Title: "Episode", Enclosure: catalog.Enclosure{URL: server.URL, Type: "audio/ogg", Length: 5}}
+	cacheDirectory := filepath.Join(t.TempDir(), "cache")
+	var warnings []string
+	operations := NewWithHostCache(1024, false, cacheDirectory, 1024, func(message string) {
+		warnings = append(warnings, message)
+	})
+	first, unsupported, err := operations.DownloadEpisode(context.Background(), server.Client(), episode, t.TempDir())
+	if err != nil || unsupported {
+		t.Fatalf("initial download = %+v, unsupported=%v, error=%v", first, unsupported, err)
+	}
+	candidate, found, err := operations.ProbeCache(context.Background(), episode)
+	if err != nil || !found {
+		t.Fatalf("ProbeCache() found=%v error=%v; want candidate", found, err)
+	}
+	if err := os.Rename(cacheDirectory, cacheDirectory+"-moved"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cacheDirectory, []byte("not a directory"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	staging := t.TempDir()
+	result, unsupported, err := operations.AcquireEpisode(context.Background(), server.Client(), episode, staging, &candidate, nil)
+	if err != nil || unsupported || result.Source != deviceport.MediaSourceNetwork {
+		t.Fatalf("cache path fallback = %+v, unsupported=%v, error=%v", result, unsupported, err)
+	}
+	if requests.Load() != 2 {
+		t.Fatalf("network requests = %d, want initial request and fallback", requests.Load())
+	}
+	entries, err := os.ReadDir(staging)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("staging after fallback = %v, error=%v; want one fresh media file", entries, err)
+	}
+	if len(warnings) != 1 || !strings.Contains(warnings[0], "downloading fresh") {
+		t.Fatalf("cache warnings = %v, want one recoverable cache warning", warnings)
+	}
+}
+
 func TestCorruptHostCacheFallsBackToFreshDownload(t *testing.T) {
 	var requests atomic.Int32
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
