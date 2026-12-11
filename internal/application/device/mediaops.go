@@ -16,7 +16,10 @@ type MediaOperations interface {
 	MaxDownloadSize() int64
 	// ProbeCache returns a provisional candidate without retrieving media.
 	ProbeCache(context.Context, catalog.Episode) (deviceport.CachedMediaCandidate, bool, error)
-	// AcquireEpisode retrieves original media from a candidate or downloads it.
+	// ReleaseCacheCandidate consumes a candidate lease that won't be retrieved.
+	ReleaseCacheCandidate(catalog.Episode, deviceport.CachedMediaCandidate)
+	// AcquireEpisode retrieves original media from a candidate or downloads it,
+	// consuming the candidate lease when one is provided.
 	AcquireEpisode(context.Context, *http.Client, catalog.Episode, string, *deviceport.CachedMediaCandidate, deviceport.MediaAcquisitionReporter) (deviceport.DownloadedMedia, bool, error)
 	// PrepareEpisode converts an acquired video candidate into audio when enabled.
 	PrepareEpisode(context.Context, catalog.Episode, string, deviceport.DownloadedMedia) (deviceport.DownloadedMedia, bool, error)

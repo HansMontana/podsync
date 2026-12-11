@@ -49,9 +49,8 @@ func (writer stagingWriter) Write(contents []byte) (int, error) {
 }
 
 // Probe checks whether a structurally valid cache entry is available without
-// copying or hashing its media. The returned candidate is provisional until
-// LoadCandidate verifies the media checksum during retrieval and is protected
-// from eviction until it is loaded or explicitly released.
+// copying or hashing its media. Each returned candidate owns a separate lease
+// and is protected from eviction until it is loaded or explicitly released.
 func (cache *Cache) Probe(ctx context.Context, episode catalog.Episode) (deviceport.CachedMediaCandidate, bool, error) {
 	if cache == nil || cache.maxBytes <= 0 {
 		return deviceport.CachedMediaCandidate{}, false, nil
@@ -72,8 +71,8 @@ func (cache *Cache) Probe(ctx context.Context, episode catalog.Episode) (devicep
 	if err != nil || !hit {
 		return deviceport.CachedMediaCandidate{}, hit, err
 	}
-	cache.protectCandidate(cache.key(episode))
-	return deviceport.CachedMediaCandidate{Size: info.Size, Token: string(contents), VideoCandidate: info.VideoCandidate}, true, nil
+	leaseID := cache.protectCandidate(cache.key(episode))
+	return deviceport.CachedMediaCandidate{Size: info.Size, Token: string(contents), LeaseID: leaseID, VideoCandidate: info.VideoCandidate}, true, nil
 }
 
 // Load retrieves a verified original media file into staging. A normal cache
@@ -93,10 +92,13 @@ func (cache *Cache) Load(ctx context.Context, episode catalog.Episode, stagingDi
 // LoadCandidate retrieves a previously probed entry, revalidating its current
 // file state and verifying its checksum while copying into staging.
 func (cache *Cache) LoadCandidate(ctx context.Context, episode catalog.Episode, candidate deviceport.CachedMediaCandidate, stagingDir string) (path string, videoCandidate bool, err error) {
-	if cache == nil || cache.maxBytes <= 0 {
+	if cache == nil {
 		return "", false, ErrCandidateUnavailable
 	}
-	defer cache.releaseCandidate(episode)
+	defer cache.releaseCandidate(episode, candidate.LeaseID)
+	if cache.maxBytes <= 0 {
+		return "", false, ErrCandidateUnavailable
+	}
 	if err := ctx.Err(); err != nil {
 		return "", false, err
 	}
@@ -108,6 +110,9 @@ func (cache *Cache) LoadCandidate(ctx context.Context, episode catalog.Episode, 
 		return "", false, err
 	}
 	defer cache.releaseContext(lock)
+	if !cache.candidateLeaseActive(cache.key(episode), candidate.LeaseID) {
+		return "", false, fmt.Errorf("%w: probe lease is no longer active", ErrCandidateUnavailable)
+	}
 
 	info, err := cache.candidateMetadata(episode, candidate)
 	if err != nil {

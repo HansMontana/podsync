@@ -7,6 +7,7 @@ import "context"
 type CachedMediaCandidate struct {
 	Size           int64
 	Token          string
+	LeaseID        uint64 // Opaque ID for this probe's cache-protection lease.
 	VideoCandidate bool
 }
 

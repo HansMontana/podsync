@@ -370,6 +370,9 @@ func (*fixedM4AMediaOperations) MaxDownloadSize() int64 {
 	return testMaxDownloadSize
 }
 
+func (*fixedM4AMediaOperations) ReleaseCacheCandidate(catalog.Episode, deviceport.CachedMediaCandidate) {
+}
+
 func (*fixedM4AMediaOperations) ProbeCache(context.Context, catalog.Episode) (deviceport.CachedMediaCandidate, bool, error) {
 	return deviceport.CachedMediaCandidate{}, false, nil
 }

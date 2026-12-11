@@ -98,6 +98,7 @@ func EpisodesWithResolverAndProgressAndWarningsWithOptionsResult(ctx context.Con
 	if err != nil {
 		return result, fmt.Errorf("compare selected episodes: %w", err)
 	}
+	defer releaseCacheCandidates(options.MediaOps, plan.episodes)
 	pending, err := options.Files.LoadPendingManagedPaths(deviceRoot)
 	if err != nil {
 		return result, fmt.Errorf("load pending episode ownership: %w", err)

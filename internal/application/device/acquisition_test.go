@@ -397,6 +397,9 @@ type stagingSizeMediaOperations struct {
 
 func (*stagingSizeMediaOperations) MaxDownloadSize() int64 { return chunkTargetBytes }
 
+func (*stagingSizeMediaOperations) ReleaseCacheCandidate(catalog.Episode, deviceport.CachedMediaCandidate) {
+}
+
 func (*stagingSizeMediaOperations) ProbeCache(context.Context, catalog.Episode) (deviceport.CachedMediaCandidate, bool, error) {
 	return deviceport.CachedMediaCandidate{}, false, nil
 }

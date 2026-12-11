@@ -21,6 +21,12 @@ func (orderedMediaOperations) MaxDownloadSize() int64 {
 	return testMaxDownloadSize
 }
 
+func (*classifiedMediaOperations) ReleaseCacheCandidate(catalog.Episode, deviceport.CachedMediaCandidate) {
+}
+
+func (orderedMediaOperations) ReleaseCacheCandidate(catalog.Episode, deviceport.CachedMediaCandidate) {
+}
+
 func TestCacheCandidatesAreRetrievedBeforeNewDownloads(t *testing.T) {
 	root, staging := t.TempDir(), t.TempDir()
 	resolver := media.Resolver{1: "podcast"}
