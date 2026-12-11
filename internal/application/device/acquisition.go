@@ -202,12 +202,14 @@ func acquireEpisodeBatchWithWorkers(ctx context.Context, client *http.Client, st
 
 func acquirePreparedEpisode(ctx context.Context, client *http.Client, stagingDir string, item *episodePreparation, feedNames map[int64]string, resolver PathResolver, operations MediaOperations, processing chan struct{}, emit PreparationReporter) acquisitionOutcome {
 	networkAttempted := false
-	media, _, err := operations.AcquireEpisode(ctx, client, item.episode, stagingDir, item.cacheCandidate, func(event deviceport.MediaAcquisitionEvent) {
+	candidate := item.cacheCandidate
+	media, _, err := operations.AcquireEpisode(ctx, client, item.episode, stagingDir, candidate, func(event deviceport.MediaAcquisitionEvent) {
 		if event.Stage == deviceport.MediaAcquisitionDownloadStarted {
 			networkAttempted = true
 		}
 		emitAcquisitionProgress(emit, item, event)
 	})
+	item.cacheCandidate = nil
 	source := media.Source
 	if source == "" && (networkAttempted || err == nil) {
 		source = deviceport.MediaSourceNetwork
@@ -227,13 +229,21 @@ func acquirePreparedEpisode(ctx context.Context, client *http.Client, stagingDir
 func acquirePreparedGroup(ctx context.Context, client *http.Client, stagingDir string, group *acquisitionGroup, feedNames map[int64]string, resolver PathResolver, operations MediaOperations, processing chan struct{}, emit PreparationReporter) acquisitionGroupResult {
 	result := acquisitionGroupResult{outcomes: make(map[*episodePreparation]acquisitionOutcome, len(group.items))}
 	leader := group.items[0]
+	leaderCandidate := leader.cacheCandidate
+	for _, item := range group.items[1:] {
+		if item.cacheCandidate != nil {
+			operations.ReleaseCacheCandidate(item.episode, *item.cacheCandidate)
+			item.cacheCandidate = nil
+		}
+	}
 	networkAttempted := false
-	original, _, acquireErr := operations.AcquireEpisode(ctx, client, leader.episode, stagingDir, leader.cacheCandidate, func(event deviceport.MediaAcquisitionEvent) {
+	original, _, acquireErr := operations.AcquireEpisode(ctx, client, leader.episode, stagingDir, leaderCandidate, func(event deviceport.MediaAcquisitionEvent) {
 		if event.Stage == deviceport.MediaAcquisitionDownloadStarted {
 			networkAttempted = true
 		}
 		emitAcquisitionProgress(emit, leader, event)
 	})
+	leader.cacheCandidate = nil
 	source := original.Source
 	if source == "" && (networkAttempted || acquireErr == nil) {
 		source = deviceport.MediaSourceNetwork

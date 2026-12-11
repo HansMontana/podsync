@@ -44,6 +44,9 @@ func (*gatedMediaOperations) MaxDownloadSize() int64 {
 	return testMaxDownloadSize
 }
 
+func (*gatedMediaOperations) ReleaseCacheCandidate(catalog.Episode, deviceport.CachedMediaCandidate) {
+}
+
 func (operations *gatedMediaOperations) ProbeCache(context.Context, catalog.Episode) (deviceport.CachedMediaCandidate, bool, error) {
 	return deviceport.CachedMediaCandidate{}, false, nil
 }
@@ -104,6 +107,9 @@ func (*latencyMediaOperations) MaxDownloadSize() int64 {
 	return testMaxDownloadSize
 }
 
+func (*latencyMediaOperations) ReleaseCacheCandidate(catalog.Episode, deviceport.CachedMediaCandidate) {
+}
+
 func (*latencyMediaOperations) ProbeCache(context.Context, catalog.Episode) (deviceport.CachedMediaCandidate, bool, error) {
 	return deviceport.CachedMediaCandidate{}, false, nil
 }
@@ -151,6 +157,9 @@ type orderedAcquisitionOperations struct {
 
 func (*orderedAcquisitionOperations) MaxDownloadSize() int64 {
 	return testMaxDownloadSize
+}
+
+func (*orderedAcquisitionOperations) ReleaseCacheCandidate(catalog.Episode, deviceport.CachedMediaCandidate) {
 }
 
 func (*orderedAcquisitionOperations) ProbeCache(context.Context, catalog.Episode) (deviceport.CachedMediaCandidate, bool, error) {
@@ -214,6 +223,9 @@ type gatedProcessingMediaOperations struct {
 
 func (*gatedProcessingMediaOperations) MaxDownloadSize() int64 {
 	return testMaxDownloadSize
+}
+
+func (*gatedProcessingMediaOperations) ReleaseCacheCandidate(catalog.Episode, deviceport.CachedMediaCandidate) {
 }
 
 func newGatedProcessingMediaOperations(items []*episodePreparation) *gatedProcessingMediaOperations {

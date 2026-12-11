@@ -50,17 +50,21 @@ func TestConcurrentCandidateLoadsSerializeWithinOneCacheInstance(t *testing.T) {
 	cache := New(t.TempDir(), 1024)
 	episode := testEpisode("https://example.com/concurrent", "audio/ogg", 5)
 	storeTestMedia(t, cache, episode, "audio")
-	candidate, found, err := cache.Probe(context.Background(), episode)
-	if err != nil || !found {
-		t.Fatalf("Probe() found=%v error=%v", found, err)
+	candidates := make([]deviceport.CachedMediaCandidate, 2)
+	for index := range candidates {
+		candidate, found, err := cache.Probe(context.Background(), episode)
+		if err != nil || !found {
+			t.Fatalf("Probe() found=%v error=%v", found, err)
+		}
+		candidates[index] = candidate
 	}
 
 	staging := t.TempDir()
 	var workers sync.WaitGroup
 	results := make(chan error, 2)
-	for range 2 {
+	for index := range 2 {
 		workers.Add(1)
-		go func() {
+		go func(candidate deviceport.CachedMediaCandidate) {
 			defer workers.Done()
 			path, _, err := cache.LoadCandidate(context.Background(), episode, candidate, staging)
 			if err != nil {
@@ -75,7 +79,7 @@ func TestConcurrentCandidateLoadsSerializeWithinOneCacheInstance(t *testing.T) {
 				err = removeErr
 			}
 			results <- err
-		}()
+		}(candidates[index])
 	}
 	workers.Wait()
 	close(results)
@@ -129,7 +133,7 @@ func TestStaleCandidateDoesNotInvalidateReplacedEntry(t *testing.T) {
 	if err != nil || !found {
 		t.Fatalf("initial Probe() = %+v, found=%v, error=%v", stale, found, err)
 	}
-	cache.ReleaseCandidate(episode)
+	cache.ReleaseCandidate(episode, stale.LeaseID)
 	storeTestMedia(t, cache, episode, "other")
 	current, found, err := cache.Probe(context.Background(), episode)
 	if err != nil || !found {
@@ -139,6 +143,13 @@ func TestStaleCandidateDoesNotInvalidateReplacedEntry(t *testing.T) {
 	if _, _, err := cache.LoadCandidate(context.Background(), episode, stale, t.TempDir()); err == nil {
 		t.Fatal("LoadCandidate() accepted a stale candidate after entry replacement")
 	}
+	pressure := filepath.Join(t.TempDir(), "pressure")
+	if err := os.WriteFile(pressure, make([]byte, 1024), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cache.Store(context.Background(), testEpisode("https://example.com/pressure", "audio/ogg", 1024), pressure, false); err == nil {
+		t.Fatal("stale candidate load released the replacement candidate's protection")
+	}
 	path, _, err := cache.LoadCandidate(context.Background(), episode, current, t.TempDir())
 	if err != nil {
 		t.Fatalf("replacement candidate was invalidated by stale retrieval: %v", err)
@@ -146,6 +157,9 @@ func TestStaleCandidateDoesNotInvalidateReplacedEntry(t *testing.T) {
 	data, err := os.ReadFile(path)
 	if err != nil || string(data) != "other" {
 		t.Fatalf("replacement media = %q, error=%v; want current entry", data, err)
+	}
+	if stored, err := cache.Store(context.Background(), testEpisode("https://example.com/pressure", "audio/ogg", 1024), pressure, false); err != nil || !stored {
+		t.Fatalf("Store() after replacement candidate use = %v, %v; want stored", stored, err)
 	}
 }
 
@@ -242,6 +256,46 @@ func TestStorePreservesPreviouslyProbedCandidateDuringEviction(t *testing.T) {
 		if err != nil || string(data) != want {
 			t.Fatalf("retrieved candidate = %q, error=%v; want %q", data, err, want)
 		}
+	}
+}
+
+func TestCandidateRemainsProtectedUntilEveryProbeIsConsumed(t *testing.T) {
+	cache := New(t.TempDir(), 10)
+	episode := testEpisode("https://example.com/repeated-candidate", "audio/ogg", 5)
+	storeTestMedia(t, cache, episode, "first")
+	first, found, err := cache.Probe(context.Background(), episode)
+	if err != nil || !found {
+		t.Fatalf("first Probe() found=%v error=%v", found, err)
+	}
+	second, found, err := cache.Probe(context.Background(), episode)
+	if err != nil || !found {
+		t.Fatalf("second Probe() found=%v error=%v", found, err)
+	}
+	if _, _, err := cache.LoadCandidate(context.Background(), episode, first, t.TempDir()); err != nil {
+		t.Fatalf("first LoadCandidate() failed: %v", err)
+	}
+	if _, _, err := cache.LoadCandidate(context.Background(), episode, first, t.TempDir()); !errors.Is(err, ErrCandidateUnavailable) {
+		t.Fatalf("reused probe lease error = %v, want ErrCandidateUnavailable", err)
+	}
+
+	newEpisode := testEpisode("https://example.com/pressure", "audio/ogg", 6)
+	source := filepath.Join(t.TempDir(), "source")
+	if err := os.WriteFile(source, []byte("other!"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cache.Store(context.Background(), newEpisode, source, false); err == nil {
+		t.Fatal("Store() evicted an entry with one outstanding candidate use")
+	}
+
+	path, _, err := cache.LoadCandidate(context.Background(), episode, second, t.TempDir())
+	if err != nil {
+		t.Fatalf("second LoadCandidate() lost the protected entry: %v", err)
+	}
+	if data, err := os.ReadFile(path); err != nil || string(data) != "first" {
+		t.Fatalf("second candidate = %q, error=%v; want original contents", data, err)
+	}
+	if stored, err := cache.Store(context.Background(), newEpisode, source, false); err != nil || !stored {
+		t.Fatalf("Store() after candidate uses were consumed = %v, %v; want stored", stored, err)
 	}
 }
 

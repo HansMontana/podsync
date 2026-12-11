@@ -39,7 +39,9 @@ type Cache struct {
 	maxBytes      int64
 	operation     chan struct{}
 	protectedMu   sync.Mutex
-	protectedKeys map[string]struct{}
+	protectedKeys map[string]int
+	candidateUses map[uint64]string
+	nextLeaseID   uint64
 
 	prepareMu sync.Mutex
 	prepared  bool
@@ -62,7 +64,7 @@ type mediaEntry struct {
 func New(directory string, maxBytes int64) *Cache {
 	return &Cache{
 		directory: directory, maxBytes: maxBytes, operation: make(chan struct{}, 1),
-		protectedKeys: make(map[string]struct{}),
+		protectedKeys: make(map[string]int), candidateUses: make(map[uint64]string),
 	}
 }
 
@@ -177,32 +179,61 @@ func (cache *Cache) key(episode catalog.Episode) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-func (cache *Cache) protectCandidate(key string) {
+func (cache *Cache) protectCandidate(key string) uint64 {
 	cache.protectedMu.Lock()
-	cache.protectedKeys[key] = struct{}{}
+	for {
+		cache.nextLeaseID++
+		if cache.nextLeaseID == 0 {
+			continue
+		}
+		if _, exists := cache.candidateUses[cache.nextLeaseID]; exists {
+			continue
+		}
+		break
+	}
+	leaseID := cache.nextLeaseID
+	cache.candidateUses[leaseID] = key
+	cache.protectedKeys[key]++
+	cache.protectedMu.Unlock()
+	return leaseID
+}
+
+func (cache *Cache) releaseCandidate(episode catalog.Episode, leaseID uint64) {
+	if leaseID == 0 {
+		return
+	}
+	cache.protectedMu.Lock()
+	key := cache.key(episode)
+	if leasedKey, exists := cache.candidateUses[leaseID]; exists && leasedKey == key {
+		delete(cache.candidateUses, leaseID)
+		if cache.protectedKeys[key] <= 1 {
+			delete(cache.protectedKeys, key)
+		} else {
+			cache.protectedKeys[key]--
+		}
+	}
 	cache.protectedMu.Unlock()
 }
 
-func (cache *Cache) releaseCandidate(episode catalog.Episode) {
-	cache.protectedMu.Lock()
-	delete(cache.protectedKeys, cache.key(episode))
-	cache.protectedMu.Unlock()
-}
-
-// ReleaseCandidate stops protecting a candidate that was probed but won't be
-// retrieved, allowing later cache stores to evict its entry when necessary.
-func (cache *Cache) ReleaseCandidate(episode catalog.Episode) {
+// ReleaseCandidate consumes an outstanding probe lease when the candidate
+// won't be retrieved, allowing later cache stores to evict its entry.
+func (cache *Cache) ReleaseCandidate(episode catalog.Episode, leaseID uint64) {
 	if cache == nil {
 		return
 	}
-	cache.releaseCandidate(episode)
+	cache.releaseCandidate(episode, leaseID)
 }
 
 func (cache *Cache) candidateProtected(key string) bool {
 	cache.protectedMu.Lock()
 	defer cache.protectedMu.Unlock()
-	_, protected := cache.protectedKeys[key]
-	return protected
+	return cache.protectedKeys[key] > 0
+}
+
+func (cache *Cache) candidateLeaseActive(key string, leaseID uint64) bool {
+	cache.protectedMu.Lock()
+	defer cache.protectedMu.Unlock()
+	return cache.candidateUses[leaseID] == key && leaseID != 0
 }
 
 func writeKeyPart(destination io.Writer, value string) {

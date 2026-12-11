@@ -59,6 +59,12 @@ func (operations Operations) MaxDownloadSize() int64 {
 	return operations.maxDownloadSize
 }
 
+func (operations Operations) ReleaseCacheCandidate(episode catalog.Episode, candidate deviceport.CachedMediaCandidate) {
+	if operations.cache != nil {
+		operations.cache.ReleaseCandidate(episode, candidate.LeaseID)
+	}
+}
+
 func (operations Operations) ProbeCache(ctx context.Context, episode catalog.Episode) (deviceport.CachedMediaCandidate, bool, error) {
 	if operations.cache == nil {
 		return deviceport.CachedMediaCandidate{}, false, nil
@@ -72,7 +78,7 @@ func (operations Operations) ProbeCache(ctx context.Context, episode catalog.Epi
 		return deviceport.CachedMediaCandidate{}, false, nil
 	}
 	if found && candidate.VideoCandidate && !operations.extractVideoAudio {
-		operations.cache.ReleaseCandidate(episode)
+		operations.cache.ReleaseCandidate(episode, candidate.LeaseID)
 		return deviceport.CachedMediaCandidate{}, false, nil
 	}
 	return candidate, found, nil

@@ -40,8 +40,13 @@ type episodePreparationPlan struct {
 	summary  PreparationSummary
 }
 
-func planEpisodePreparation(ctx context.Context, deviceRoot string, episodes []catalog.Episode, resolver PathResolver, signatures map[string]string, options EpisodeSyncOptions, warning WarningFunc) (*episodePreparationPlan, error) {
+func planEpisodePreparation(ctx context.Context, deviceRoot string, episodes []catalog.Episode, resolver PathResolver, signatures map[string]string, options EpisodeSyncOptions, warning WarningFunc) (planned *episodePreparationPlan, planErr error) {
 	plan := &episodePreparationPlan{episodes: make([]*episodePreparation, 0, len(episodes))}
+	defer func() {
+		if planErr != nil {
+			releaseCacheCandidates(options.MediaOps, plan.episodes)
+		}
+	}()
 	comparisonStarted := time.Now()
 	reportPreparation(options.ReportPreparation, PreparationEvent{Stage: PreparationComparing, Total: len(episodes)})
 	for index, current := range episodes {
@@ -112,6 +117,16 @@ func planEpisodePreparation(ctx context.Context, deviceRoot string, episodes []c
 		Duration: time.Since(comparisonStarted),
 	})
 	return plan, nil
+}
+
+func releaseCacheCandidates(operations MediaOperations, episodes []*episodePreparation) {
+	for _, item := range episodes {
+		if item.cacheCandidate == nil {
+			continue
+		}
+		operations.ReleaseCacheCandidate(item.episode, *item.cacheCandidate)
+		item.cacheCandidate = nil
+	}
 }
 
 func episodePreparationChunks(episodes []*episodePreparation, maxDownloadSize int64) [][]*episodePreparation {
