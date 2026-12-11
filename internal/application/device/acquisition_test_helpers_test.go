@@ -40,6 +40,10 @@ type gatedMediaOperations struct {
 	maximum  atomic.Int32
 }
 
+func (*gatedMediaOperations) MaxDownloadSize() int64 {
+	return testMaxDownloadSize
+}
+
 func (operations *gatedMediaOperations) ProbeCache(context.Context, catalog.Episode) (deviceport.CachedMediaCandidate, bool, error) {
 	return deviceport.CachedMediaCandidate{}, false, nil
 }
@@ -96,6 +100,10 @@ type latencyMediaOperations struct {
 	delay time.Duration
 }
 
+func (*latencyMediaOperations) MaxDownloadSize() int64 {
+	return testMaxDownloadSize
+}
+
 func (*latencyMediaOperations) ProbeCache(context.Context, catalog.Episode) (deviceport.CachedMediaCandidate, bool, error) {
 	return deviceport.CachedMediaCandidate{}, false, nil
 }
@@ -139,6 +147,10 @@ func (*latencyMediaOperations) NormalizeMP3(context.Context, string, string, cat
 type orderedAcquisitionOperations struct {
 	started chan string
 	release map[string]chan struct{}
+}
+
+func (*orderedAcquisitionOperations) MaxDownloadSize() int64 {
+	return testMaxDownloadSize
 }
 
 func (*orderedAcquisitionOperations) ProbeCache(context.Context, catalog.Episode) (deviceport.CachedMediaCandidate, bool, error) {
@@ -198,6 +210,10 @@ type gatedProcessingMediaOperations struct {
 	activeDownloads   atomic.Int32
 	activeProcessing  atomic.Int32
 	maximumProcessing atomic.Int32
+}
+
+func (*gatedProcessingMediaOperations) MaxDownloadSize() int64 {
+	return testMaxDownloadSize
 }
 
 func newGatedProcessingMediaOperations(items []*episodePreparation) *gatedProcessingMediaOperations {

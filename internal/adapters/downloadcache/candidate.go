@@ -16,9 +16,42 @@ import (
 	"github.com/HansMontana/podsync/internal/domain/catalog"
 )
 
+// StagingError identifies failures writing a cache copy to the caller's
+// staging directory. Cache-source failures remain recoverable cache misses.
+type StagingError struct {
+	err error
+}
+
+func (err *StagingError) Error() string { return err.err.Error() }
+
+func (err *StagingError) Unwrap() error { return err.err }
+
+func newStagingError(operation string, err error) error {
+	if err == nil {
+		return nil
+	}
+	return &StagingError{err: fmt.Errorf("%s: %w", operation, err)}
+}
+
+type stagingWriter struct {
+	file *os.File
+}
+
+func (writer stagingWriter) Write(contents []byte) (int, error) {
+	written, err := writer.file.Write(contents)
+	if err != nil {
+		return written, newStagingError("write staged cache copy", err)
+	}
+	if written != len(contents) {
+		return written, newStagingError("write staged cache copy", io.ErrShortWrite)
+	}
+	return written, nil
+}
+
 // Probe checks whether a structurally valid cache entry is available without
 // copying or hashing its media. The returned candidate is provisional until
-// LoadCandidate verifies the media checksum during retrieval.
+// LoadCandidate verifies the media checksum during retrieval and is protected
+// from eviction until it is loaded or explicitly released.
 func (cache *Cache) Probe(ctx context.Context, episode catalog.Episode) (deviceport.CachedMediaCandidate, bool, error) {
 	if cache == nil || cache.maxBytes <= 0 {
 		return deviceport.CachedMediaCandidate{}, false, nil
@@ -39,6 +72,7 @@ func (cache *Cache) Probe(ctx context.Context, episode catalog.Episode) (devicep
 	if err != nil || !hit {
 		return deviceport.CachedMediaCandidate{}, hit, err
 	}
+	cache.protectCandidate(cache.key(episode))
 	return deviceport.CachedMediaCandidate{Size: info.Size, Token: string(contents), VideoCandidate: info.VideoCandidate}, true, nil
 }
 
@@ -62,6 +96,7 @@ func (cache *Cache) LoadCandidate(ctx context.Context, episode catalog.Episode, 
 	if cache == nil || cache.maxBytes <= 0 {
 		return "", false, ErrCandidateUnavailable
 	}
+	defer cache.releaseCandidate(episode)
 	if err := ctx.Err(); err != nil {
 		return "", false, err
 	}
@@ -107,11 +142,11 @@ func (cache *Cache) LoadCandidate(ctx context.Context, episode catalog.Episode, 
 		return "", false, cache.invalidate(episode, "cache candidate media changed after comparison")
 	}
 	if err := os.MkdirAll(stagingDir, 0o755); err != nil {
-		return "", false, fmt.Errorf("create staging directory for cache hit: %w", err)
+		return "", false, newStagingError("create staging directory for cache hit", err)
 	}
 	staged, err := os.CreateTemp(stagingDir, "podsync-cache-hit-*")
 	if err != nil {
-		return "", false, fmt.Errorf("create staged cache copy: %w", err)
+		return "", false, newStagingError("create staged cache copy", err)
 	}
 	stagedPath := staged.Name()
 	removeStaged := true
@@ -123,11 +158,14 @@ func (cache *Cache) LoadCandidate(ctx context.Context, episode catalog.Episode, 
 
 	source, err := os.Open(mediaPath)
 	if err != nil {
-		_ = staged.Close()
-		return "", false, cache.invalidate(episode, fmt.Sprintf("open cached media: %v", err))
+		closeErr := staged.Close()
+		return "", false, errors.Join(
+			cache.invalidate(episode, fmt.Sprintf("open cached media: %v", err)),
+			newStagingError("close staged cache copy", closeErr),
+		)
 	}
 	digest := sha256.New()
-	size, copyErr := copyContext(ctx, io.MultiWriter(staged, digest), source)
+	size, copyErr := copyContext(ctx, io.MultiWriter(stagingWriter{file: staged}, digest), source)
 	sourceCloseErr := source.Close()
 	syncErr := staged.Sync()
 	stagedCloseErr := staged.Close()
@@ -135,8 +173,8 @@ func (cache *Cache) LoadCandidate(ctx context.Context, episode catalog.Episode, 
 		return "", false, errors.Join(
 			wrapError("copy cached media", copyErr),
 			wrapError("close cached media", sourceCloseErr),
-			wrapError("sync staged cache copy", syncErr),
-			wrapError("close staged cache copy", stagedCloseErr),
+			newStagingError("sync staged cache copy", syncErr),
+			newStagingError("close staged cache copy", stagedCloseErr),
 		)
 	}
 	if size != info.Size || hex.EncodeToString(digest.Sum(nil)) != info.SHA256 {

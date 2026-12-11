@@ -255,45 +255,42 @@ func acquirePreparedGroup(ctx context.Context, client *http.Client, stagingDir s
 		emitAcquired(emit, item, source, index > 0)
 	}
 
+	paths := make([]string, len(group.items))
+	paths[0] = original.Path
+	for index := 1; index < len(group.items); index++ {
+		clonePath, cloneErr := cloneAcquiredMedia(ctx, original.Path, stagingDir)
+		if cloneErr != nil {
+			result.fatal = cloneErr
+			result.fatalEpisode = group.items[index].episode
+			for itemIndex, item := range group.items {
+				outcome := acquisitionOutcome{media: original, source: source, err: cloneErr}
+				if paths[itemIndex] != "" {
+					outcome.media.Path = paths[itemIndex]
+					outcome.paths = append(outcome.paths, paths[itemIndex])
+				}
+				result.outcomes[item] = outcome
+			}
+			return result
+		}
+		paths[index] = clonePath
+	}
+
 	cacheOriginal := original.CacheOriginal
 	for index, item := range group.items {
+		media := original
+		media.Path = paths[index]
+		if index > 0 {
+			media.CacheOriginal = cacheOriginal
+		}
 		if err := ctx.Err(); err != nil {
-			outcome := acquisitionOutcome{media: original, source: source, err: err}
-			if len(group.items) == 1 && original.Path != "" {
-				outcome.paths = append(outcome.paths, original.Path)
-			}
+			outcome := acquisitionOutcome{media: media, source: source, paths: []string{paths[index]}, err: err}
 			result.outcomes[item] = outcome
 			continue
-		}
-		media := original
-		if len(group.items) > 1 {
-			clonePath, cloneErr := cloneAcquiredMedia(ctx, original.Path, stagingDir)
-			if cloneErr != nil {
-				result.outcomes[item] = acquisitionOutcome{source: source, err: cloneErr}
-				result.fatal = cloneErr
-				result.fatalEpisode = item.episode
-				for _, remaining := range group.items[index+1:] {
-					result.outcomes[remaining] = acquisitionOutcome{source: source, err: cloneErr}
-				}
-				break
-			}
-			media.Path = clonePath
-			media.CacheOriginal = cacheOriginal
 		}
 		outcome := prepareAcquiredEpisode(ctx, stagingDir, item, feedNames, resolver, operations, media, source, processing, emit)
 		result.outcomes[item] = outcome
 		if !outcome.media.CacheOriginal {
 			cacheOriginal = false
-		}
-	}
-
-	if len(group.items) > 1 && original.Path != "" {
-		if err := os.Remove(original.Path); err != nil && !errors.Is(err, os.ErrNotExist) {
-			result.fatal = fmt.Errorf("remove shared staged media for %q: %w", leader.episode.Title, err)
-			result.fatalEpisode = leader.episode
-			outcome := result.outcomes[leader]
-			outcome.paths = append(outcome.paths, original.Path)
-			result.outcomes[leader] = outcome
 		}
 	}
 	return result
