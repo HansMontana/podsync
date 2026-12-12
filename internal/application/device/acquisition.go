@@ -339,15 +339,16 @@ func prepareAcquiredEpisode(ctx context.Context, stagingDir string, item *episod
 		return outcome
 	}
 	if media.VideoCandidate {
-		emit(PreparationEvent{Stage: PreparationProcessingQueued, Episode: item.episode, Action: item.action, Source: source})
+		emit(PreparationEvent{Stage: PreparationProcessingQueued, Episode: item.episode, Action: item.action, Operation: ProcessingExtractAudio, Source: source})
 		if err := acquireProcessingSlot(ctx, processing); err != nil {
+			emit(PreparationEvent{Stage: PreparationProcessingCancelled, Episode: item.episode, Action: item.action, Operation: ProcessingExtractAudio, Source: source, Err: err})
 			outcome.err = err
 			return outcome
 		}
-		emit(PreparationEvent{Stage: PreparationProcessingStarted, Episode: item.episode, Action: item.action, Source: source})
+		emit(PreparationEvent{Stage: PreparationProcessingStarted, Episode: item.episode, Action: item.action, Operation: ProcessingExtractAudio, Source: source})
 		prepared, _, prepareErr := operations.PrepareEpisode(ctx, item.episode, stagingDir, media)
+		emit(PreparationEvent{Stage: PreparationProcessingCompleted, Episode: item.episode, Action: item.action, Operation: ProcessingExtractAudio, Source: source, Err: prepareErr})
 		releaseProcessingSlot(processing)
-		emit(PreparationEvent{Stage: PreparationProcessingCompleted, Episode: item.episode, Action: item.action, Source: source, Err: prepareErr})
 		if prepared.Path != "" && prepared.Path != media.Path {
 			outcome.paths = append(outcome.paths, prepared.Path)
 		}
@@ -378,15 +379,16 @@ func prepareAcquiredEpisode(ctx context.Context, stagingDir string, item *episod
 	}
 	outcome.target = target
 	if isMP3(item.episode, target) {
-		emit(PreparationEvent{Stage: PreparationProcessingQueued, Episode: item.episode, Action: item.action, Source: source})
+		emit(PreparationEvent{Stage: PreparationProcessingQueued, Episode: item.episode, Action: item.action, Operation: ProcessingNormalizeMP3, Source: source})
 		if err := acquireProcessingSlot(ctx, processing); err != nil {
+			emit(PreparationEvent{Stage: PreparationProcessingCancelled, Episode: item.episode, Action: item.action, Operation: ProcessingNormalizeMP3, Source: source, Err: err})
 			outcome.err = err
 			return outcome
 		}
-		emit(PreparationEvent{Stage: PreparationProcessingStarted, Episode: item.episode, Action: item.action, Source: source})
+		emit(PreparationEvent{Stage: PreparationProcessingStarted, Episode: item.episode, Action: item.action, Operation: ProcessingNormalizeMP3, Source: source})
 		_, err = operations.NormalizeMP3(ctx, media.Path, feedNames[item.episode.FeedID], item.episode)
+		emit(PreparationEvent{Stage: PreparationProcessingCompleted, Episode: item.episode, Action: item.action, Operation: ProcessingNormalizeMP3, Source: source, Err: err})
 		releaseProcessingSlot(processing)
-		emit(PreparationEvent{Stage: PreparationProcessingCompleted, Episode: item.episode, Action: item.action, Source: source, Err: err})
 		if err != nil {
 			outcome.err = err
 		}

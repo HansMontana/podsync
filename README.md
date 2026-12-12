@@ -105,8 +105,17 @@ stored in the operating system's user configuration directory; see the
 [user guide](docs/user-guide.md#host-configuration). See
 [examples](examples/) for the populated daily-briefing example, and the
 [user guide](docs/user-guide.md) for configuration workflows, commands,
-playback, and limitations. Build and development checks are in
+playback, diagnostic logs, terminal output, and limitations. Build and
+development checks are in
 [CONTRIBUTING.md](CONTRIBUTING.md).
+
+Interactive `podsync update` shows inline progress when stderr is a suitable
+terminal. Use `podsync update --dumb-terminal` to force append-only output, or
+`--quiet` to suppress podsync diagnostics on stderr while preserving explicit
+stdout results. Every invocation writes a host-side diagnostic log when the
+platform log directory is available. See
+[diagnostics and terminal output](docs/user-guide.md#diagnostics-and-terminal-output)
+for log locations, retention, and troubleshooting.
 
 ## Architecture
 

@@ -1,12 +1,18 @@
 package logging
 
 import (
+	"bufio"
 	"bytes"
+	"context"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 func TestLogDirectoryUsesPlatformConventions(t *testing.T) {
@@ -267,6 +273,84 @@ func TestInvocationLogRetentionSkipsActiveFiles(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+}
+
+func TestInvocationLogRetentionRespectsLockHeldByOtherProcess(t *testing.T) {
+	if os.Getenv("PODSYNC_LOG_LOCK_HELPER") == "1" {
+		invocationLogLockHelper(t)
+		return
+	}
+	directory := filepath.Join(t.TempDir(), "logs")
+	if err := os.MkdirAll(directory, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	base := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	for index := 0; index < retainedInvocationLogs+1; index++ {
+		name := base.Add(time.Duration(index)*time.Second).Format("2006-01-02_150405.000000000Z") + fmt.Sprintf("_update_%08d.log", index)
+		if err := os.WriteFile(filepath.Join(directory, name), []byte("diagnostic"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	oldest := filepath.Join(directory, base.Format("2006-01-02_150405.000000000Z")+"_update_00000000.log")
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	command := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestInvocationLogRetentionRespectsLockHeldByOtherProcess$")
+	command.Env = append(os.Environ(), "PODSYNC_LOG_LOCK_HELPER=1", "PODSYNC_LOG_LOCK_PATH="+oldest)
+	stdin, err := command.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout, err := command.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := command.Start(); err != nil {
+		t.Fatal(err)
+	}
+	ready, err := bufio.NewReader(stdout).ReadString('\n')
+	if err != nil || ready != "ready\n" {
+		_ = command.Process.Kill()
+		t.Fatalf("lock helper readiness = %q, error %v", ready, err)
+	}
+	if err := withDirectoryLock(directory, func() error { return pruneInvocationLogs(directory) }); err != nil {
+		_ = command.Process.Kill()
+		t.Fatal(err)
+	}
+	if got := countInvocationLogs(t, directory); got != retainedInvocationLogs+1 {
+		_ = command.Process.Kill()
+		t.Fatalf("retained count with old active file = %d, want temporary %d", got, retainedInvocationLogs+1)
+	}
+	_, _ = fmt.Fprintln(stdin, "release")
+	_ = stdin.Close()
+	if err := command.Wait(); err != nil {
+		t.Fatal(err)
+	}
+	if err := withDirectoryLock(directory, func() error { return pruneInvocationLogs(directory) }); err != nil {
+		t.Fatal(err)
+	}
+	if got := countInvocationLogs(t, directory); got != retainedInvocationLogs {
+		t.Fatalf("retained count after helper exits = %d, want %d", got, retainedInvocationLogs)
+	}
+	if _, err := os.Stat(oldest); !os.IsNotExist(err) {
+		t.Fatalf("oldest log still exists after cleanup: %v", err)
+	}
+}
+
+func invocationLogLockHelper(t *testing.T) {
+	t.Helper()
+	path := os.Getenv("PODSYNC_LOG_LOCK_PATH")
+	file, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	if err := unix.Flock(int(file.Fd()), unix.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Flock(int(file.Fd()), unix.LOCK_UN)
+	_, _ = fmt.Fprintln(os.Stdout, "ready")
+	_, _ = bufio.NewReader(os.Stdin).ReadString('\n')
 }
 
 func countInvocationLogs(t *testing.T, directory string) int {

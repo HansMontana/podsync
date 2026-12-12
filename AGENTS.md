@@ -639,6 +639,39 @@ existing MP3 may be reused without rejecting it because its file size differs
 from the publisher's reported length. Preparation progress must count each
 selected episode once across chunked preparation and finalization.
 
+## CLI diagnostics and progress
+
+- Every CLI invocation writes a streaming, timestamped diagnostic log to the
+  host user's platform state/log directory. Logs are host-only: reject a log
+  directory on the selected iPod before creating it. Never place logs in the
+  iPod state directory, episode cache, or temporary staging area.
+- Retain ten recent invocation logs globally per user, protecting files held by
+  active invocations. Logging failure must not block synchronization; fall back
+  to stderr unless the user requested `--quiet`.
+- Preserve command stdout contracts. `--quiet` suppresses podsync diagnostics
+  and progress on stderr while retaining explicit command output on stdout and
+  exit status. `podsync update --dumb-terminal` disables its inline renderer
+  and uses append-only output even when stderr is a capable terminal.
+- Interactive progress styling uses semantic colors from the terminal's ANSI
+  palette, never sets a background or forces RGB, and respects `NO_COLOR`.
+- The animated update display is CLI presentation only. Application and domain
+  packages report typed progress and never import a terminal UI library. Keep
+  normal terminal scrollback; do not use the alternate screen or keyboard
+  interaction. Select animation only when stderr is a suitable TTY; redirected,
+  CI, and systemd runs remain append-only. Respect `NO_COLOR` and terminal
+  width/capability detection.
+- Keep full timestamped diagnostic detail in the persistent log. In interactive
+  `update`, render concise summaries and aggregate warnings instead of writing
+  per-episode INFO messages over the live display. Noninteractive stderr remains
+  available to the systemd journal. Do not recover progress state by parsing log
+  messages.
+- Progress callbacks may come from concurrent acquisition workers. Make state
+  reduction thread-safe and fast; never block synchronization on terminal
+  rendering. Report physical cache/download operations, shared-media reuse,
+  distinct episode outcomes, processing operations/episodes, and completed
+  device copies as separate units. Preserve the global comparison followed by
+  sequential bounded chunk application.
+
 ## Dependency and Go-version discipline
 
 Dependencies are welcome when they reduce complexity.

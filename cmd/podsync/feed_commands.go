@@ -74,6 +74,10 @@ func reconcile(ctx context.Context, args []string, refresh bool) error {
 
 func reconcileDeviceWithLockContext(ctx context.Context, deviceRoot, configPath string, configContents []byte, refresh bool, lock *devicefs.Lock) (applicationcatalog.RefreshReport, error) {
 	logger := commandLogger("feed")
+	progressState := updateProgressFromContext(ctx)
+	if progressState != nil {
+		progressState.SetStage("Loading device configuration")
+	}
 	logger.Info("Opening device state")
 	openStarted := time.Now()
 	_, repository, cfg, verify, err := openMutatingDeviceWithContents(deviceRoot, configPath, configContents, true, lock)
@@ -81,6 +85,10 @@ func reconcileDeviceWithLockContext(ctx context.Context, deviceRoot, configPath 
 		return applicationcatalog.RefreshReport{}, err
 	}
 	defer repository.Close()
+	if progressState != nil {
+		progressState.SetDeviceConfigReady()
+		progressState.SetStage("Reconciling configured feeds")
+	}
 	logger.Info(fmt.Sprintf("Device state opened in %s", time.Since(openStarted).Round(time.Millisecond)))
 	reconcileStarted := time.Now()
 	logger.Info("Reconciling feeds")
@@ -128,7 +136,13 @@ func reconcileDeviceWithLockContext(ctx context.Context, deviceRoot, configPath 
 			sourceIDs[request.FeedID] = cfg.Sources[index].ID
 		}
 	}
-	progress := newFeedRefreshProgress(logger, len(requests), sourceIDs)
+	var observe applicationcatalog.RefreshProgressFunc
+	if progressState != nil {
+		observe = func(event applicationcatalog.RefreshProgress) {
+			progressState.HandleRefresh(event, sourceIDs)
+		}
+	}
+	progress := newFeedRefreshProgress(logger, len(requests), sourceIDs, observe)
 	progress.Start()
 	report, err := applicationcatalog.RefreshFeedsWithProgress(ctx, repository, rss.NewReader(httpClientFromContext(ctx)), requests, progress.Handle)
 	if err != nil {

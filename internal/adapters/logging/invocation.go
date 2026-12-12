@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/user"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -198,6 +200,27 @@ func (invocation *InvocationLog) SetOutputMode(mode OutputMode) {
 	invocation.writer.mu.Unlock()
 }
 
+func (invocation *InvocationLog) OutputMode() OutputMode {
+	invocation.writer.mu.Lock()
+	defer invocation.writer.mu.Unlock()
+	return invocation.writer.mode
+}
+
+// FileFailureWarning returns the persistent sink failure warning once when
+// console diagnostics are enabled.
+func (invocation *InvocationLog) FileFailureWarning() string {
+	invocation.writer.mu.Lock()
+	defer invocation.writer.mu.Unlock()
+	if invocation.writer.fileError == nil || invocation.writer.mode == OutputQuiet {
+		return ""
+	}
+	var warning string
+	invocation.writer.warningOnce.Do(func() {
+		warning = SanitizeTerminalText("podsync: warning: persistent invocation log write failed: " + invocation.writer.fileError.Error() + "\n")
+	})
+	return warning
+}
+
 // Finish records the command outcome and duration, closes the file, and retries
 // retention. It must run before the process calls os.Exit.
 func (invocation *InvocationLog) Finish(outcome string, duration time.Duration) error {
@@ -211,6 +234,9 @@ func (invocation *InvocationLog) Finish(outcome string, duration time.Duration) 
 	invocation.file = nil
 	invocation.writer.file = nil
 	var fileErr error
+	if invocation.writer.fileError != nil {
+		fileErr = fmt.Errorf("write invocation log: %w", invocation.writer.fileError)
+	}
 	if file != nil {
 		if err := file.Sync(); err != nil {
 			fileErr = fmt.Errorf("sync invocation log: %w", err)
@@ -247,16 +273,19 @@ func (writer *invocationWriter) Write(data []byte) (int, error) {
 			writer.failedOnce.Do(func() { close(writer.fileFailed) })
 		}
 	}
+	if writer.fileError != nil {
+		fileError = writer.fileError
+	}
 	writer.mu.Unlock()
 
 	if mode == OutputMirror {
 		_, _ = writer.console.Write(data)
-	}
-	if fileError != nil && mode == OutputMirror {
-		writer.warningOnce.Do(func() {
-			message := SanitizeTerminalText("podsync: warning: persistent invocation log write failed: " + fileError.Error() + "\n")
-			_, _ = io.WriteString(writer.console, message)
-		})
+		if fileError != nil {
+			writer.warningOnce.Do(func() {
+				message := SanitizeTerminalText("podsync: warning: persistent invocation log write failed: " + fileError.Error() + "\n")
+				_, _ = io.WriteString(writer.console, message)
+			})
+		}
 	}
 	// The application must keep running if a diagnostic sink fails.
 	return len(data), nil
@@ -397,9 +426,31 @@ func mountedDeviceAncestor(path string) bool {
 		if info, err := os.Stat(database); err == nil && info.Mode().IsRegular() && isMountPoint(current) {
 			return true
 		}
+		if isStandardMountedVolume(current) {
+			return true
+		}
 		parent := filepath.Dir(current)
 		if parent == current {
 			return false
 		}
+	}
+}
+
+func isStandardMountedVolume(path string) bool {
+	if !isMountPoint(path) {
+		return false
+	}
+	parent := filepath.Dir(path)
+	switch runtime.GOOS {
+	case "linux":
+		currentUser, err := user.Current()
+		if err != nil {
+			return false
+		}
+		return parent == filepath.Join("/media", currentUser.Username) || parent == filepath.Join("/run/media", currentUser.Username)
+	case "darwin":
+		return parent == "/Volumes"
+	default:
+		return false
 	}
 }

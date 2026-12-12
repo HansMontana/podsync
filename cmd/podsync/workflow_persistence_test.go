@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	devicefs "github.com/HansMontana/podsync/internal/adapters/devicefs"
+	"github.com/HansMontana/podsync/internal/adapters/logging"
 	"github.com/HansMontana/podsync/internal/adapters/sqlitecatalog"
 	"github.com/HansMontana/podsync/internal/domain/catalog"
 	"github.com/HansMontana/podsync/internal/domain/curation"
@@ -66,8 +67,15 @@ func TestRefreshAndSyncCommandsUseDeviceStateAndStaging(t *testing.T) {
 	if files, err := filepath.Glob(filepath.Join(root, "Podcasts", "news", "*")); err != nil || len(files) != 0 {
 		t.Fatalf("dry-run changed device audio: %v, error %v", files, err)
 	}
-	if err := run([]string{"sync", "-device-root", root}); err != nil {
-		t.Fatalf("sync command failed: %v", err)
+	var syncOutput bytes.Buffer
+	restoreRuntime := setCommandRuntime(logging.New(&syncOutput), &syncOutput, false, nil, false)
+	syncErr := run([]string{"sync", "-device-root", root})
+	restoreRuntime()
+	if syncErr != nil {
+		t.Fatalf("sync command failed: %v", syncErr)
+	}
+	if !strings.Contains(syncOutput.String(), "Playlists written: 1") {
+		t.Fatalf("sync counted the playlist progress-start event as a write:\n%s", syncOutput.String())
 	}
 	if err := run([]string{"status", "-device-root", root}); err != nil {
 		t.Fatalf("status command failed without config: %v", err)

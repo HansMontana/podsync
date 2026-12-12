@@ -160,14 +160,20 @@ func TestApplyFilePlanReportsCopyAndPlaylistProgress(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if len(progress) != 2 {
+	if len(progress) != 4 {
 		t.Fatalf("got progress %+v", progress)
 	}
-	if progress[0].Phase != "copy" || progress[0].Completed != 1 || progress[0].Total != 1 {
-		t.Fatalf("got copy progress %+v", progress[0])
+	if progress[0].Phase != "copy" || progress[0].Completed != 0 || progress[0].Total != 1 {
+		t.Fatalf("got copy start progress %+v", progress[0])
 	}
-	if progress[1].Phase != "playlist" || progress[1].Completed != 1 || progress[1].Total != 1 {
-		t.Fatalf("got playlist progress %+v", progress[1])
+	if progress[1].Phase != "copy" || progress[1].Completed != 1 || progress[1].Total != 1 {
+		t.Fatalf("got copy progress %+v", progress[1])
+	}
+	if progress[2].Phase != "playlist" || progress[2].Completed != 0 || progress[2].Total != 1 {
+		t.Fatalf("got playlist start progress %+v", progress[2])
+	}
+	if progress[3].Phase != "playlist" || progress[3].Completed != 1 || progress[3].Total != 1 {
+		t.Fatalf("got playlist progress %+v", progress[3])
 	}
 }
 
@@ -238,7 +244,7 @@ func TestApplyFilePlanLeavesIdenticalFilesUntouchedAndReplacesChangedPlaylist(t 
 	if data, err := os.ReadFile(changedPlaylistFullPath); err != nil || string(data) != string(changedPlaylistContent) {
 		t.Fatalf("changed playlist content = %q, error %v", data, err)
 	}
-	if len(progress) != 1 || progress[0].Phase != "playlist" || progress[0].Completed != 1 || progress[0].Total != 1 || progress[0].Relative != changedPlaylistPath {
+	if len(progress) != 2 || progress[0].Phase != "playlist" || progress[0].Completed != 0 || progress[0].Total != 1 || progress[1].Phase != "playlist" || progress[1].Completed != 1 || progress[1].Total != 1 || progress[1].Relative != changedPlaylistPath {
 		t.Fatalf("playlist progress = %+v, want one changed playlist", progress)
 	}
 }

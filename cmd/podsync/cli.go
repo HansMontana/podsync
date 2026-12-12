@@ -93,7 +93,7 @@ Commands:
 Options:
   -h, --help       Show help.
   -V, --version    Show the podsync version.
-      --quiet      Suppress diagnostics and progress output.
+      --quiet      Suppress podsync diagnostics and progress on stderr.
 
 Use "podsync help <command>" or "podsync <command> --help" for details.`
 }
@@ -118,7 +118,7 @@ func printCommandHelp(command string) error {
 	case "refresh":
 		text = "Usage: podsync refresh [-d, --device-root PATH]\n\nReconcile and refresh all source feeds in the installed device configuration."
 	case "update":
-		text = "Usage: podsync update [-d, --device-root PATH] [-T, --temp-dir PATH] [-m, --max-download-mib N] [-r, --repair-metadata] [-e, --extract-video-audio]\n\nRefresh feeds, sync selected media, and verify the device."
+		text = "Usage: podsync update [-d, --device-root PATH] [-T, --temp-dir PATH] [-m, --max-download-mib N] [-r, --repair-metadata] [-e, --extract-video-audio] [--dumb-terminal]\n\nRefresh feeds, sync selected media, and verify the device."
 	case "status":
 		text = "Usage: podsync status [-d, --device-root PATH]\n\nShow feed, episode, and playback counts."
 	case "verify":
@@ -138,7 +138,7 @@ func printCommandHelp(command string) error {
 	default:
 		return fmt.Errorf("unknown help topic\n\n%s", usageText())
 	}
-	text += "\n\nGlobal options:\n  --quiet  Suppress diagnostics and progress output."
+	text += "\n\nGlobal options:\n  --quiet  Suppress podsync diagnostics and progress on stderr."
 	fmt.Println(text)
 	return nil
 }
@@ -195,7 +195,7 @@ func newFlagSet(name, usage string) *commandFlags {
 		fmt.Fprintf(flags.Output(), "%s\n\nOptions:\n", usage)
 		flags.printDefaults()
 		fmt.Fprintf(flags.Output(), "  %-48s %s\n", "-h, --help", "show this help")
-		fmt.Fprintf(flags.Output(), "  %-48s %s\n", "--quiet", "suppress diagnostics and progress output")
+		fmt.Fprintf(flags.Output(), "  %-48s %s\n", "--quiet", "suppress podsync diagnostics and progress on stderr")
 	}
 	return flags
 }

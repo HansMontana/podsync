@@ -14,6 +14,7 @@ var commandRuntime = struct {
 	diagnosticOutput io.Writer
 	quiet            bool
 	invocation       *logging.InvocationLog
+	interactive      bool
 }{}
 
 func commandLogger(component string) *logging.Logger {
@@ -50,6 +51,28 @@ func commandInvocation() *logging.InvocationLog {
 	return invocation
 }
 
+func commandInteractive() bool {
+	commandRuntime.RLock()
+	interactive := commandRuntime.interactive
+	commandRuntime.RUnlock()
+	return interactive
+}
+
+func setCommandInteractive(interactive bool) {
+	commandRuntime.Lock()
+	commandRuntime.interactive = interactive
+	commandRuntime.Unlock()
+}
+
+func setCommandOutputMode(mode logging.OutputMode) {
+	commandRuntime.RLock()
+	invocation := commandRuntime.invocation
+	commandRuntime.RUnlock()
+	if invocation != nil {
+		invocation.SetOutputMode(mode)
+	}
+}
+
 type sanitizedDiagnosticWriter struct {
 	output io.Writer
 }
@@ -66,16 +89,18 @@ func (writer sanitizedDiagnosticWriter) Write(data []byte) (int, error) {
 	return len(data), nil
 }
 
-func setCommandRuntime(logger *logging.Logger, diagnosticOutput io.Writer, quiet bool, invocation *logging.InvocationLog) func() {
+func setCommandRuntime(logger *logging.Logger, diagnosticOutput io.Writer, quiet bool, invocation *logging.InvocationLog, interactive bool) func() {
 	commandRuntime.Lock()
 	previousLogger := commandRuntime.logger
 	previousOutput := commandRuntime.diagnosticOutput
 	previousQuiet := commandRuntime.quiet
 	previousInvocation := commandRuntime.invocation
+	previousInteractive := commandRuntime.interactive
 	commandRuntime.logger = logger
 	commandRuntime.diagnosticOutput = diagnosticOutput
 	commandRuntime.quiet = quiet
 	commandRuntime.invocation = invocation
+	commandRuntime.interactive = interactive
 	commandRuntime.Unlock()
 	return func() {
 		commandRuntime.Lock()
@@ -83,6 +108,7 @@ func setCommandRuntime(logger *logging.Logger, diagnosticOutput io.Writer, quiet
 		commandRuntime.diagnosticOutput = previousOutput
 		commandRuntime.quiet = previousQuiet
 		commandRuntime.invocation = previousInvocation
+		commandRuntime.interactive = previousInteractive
 		commandRuntime.Unlock()
 	}
 }

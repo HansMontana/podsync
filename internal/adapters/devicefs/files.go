@@ -118,6 +118,9 @@ func ApplyFilePlanWithProgress(ctx context.Context, deviceRoot string, plan File
 		return err
 	}
 	copyTotal := len(plan.Copies)
+	if progress != nil && copyTotal > 0 {
+		progress(FileProgress{Phase: "copy", Total: copyTotal})
+	}
 	for i, copy := range plan.Copies {
 		if err := copyFile(ctx, deviceRoot, copy, plan.VerifyDevice); err != nil {
 			return err
@@ -146,6 +149,9 @@ func ApplyFilePlanWithProgress(ctx context.Context, deviceRoot string, plan File
 			playlistTotal++
 		}
 	}
+	if progress != nil && playlistTotal > 0 {
+		progress(FileProgress{Phase: "playlist", Total: playlistTotal})
+	}
 	for i := range plan.Playlists {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -165,6 +171,9 @@ func ApplyFilePlanWithProgress(ctx context.Context, deviceRoot string, plan File
 		if progress != nil {
 			progress(FileProgress{Phase: "playlist", Completed: playlistCompleted, Total: playlistTotal, Relative: playlist.Relative})
 		}
+	}
+	if progress != nil && len(plan.Deletes) > 0 {
+		progress(FileProgress{Phase: "delete", Total: len(plan.Deletes)})
 	}
 	for i, relative := range plan.Deletes {
 		select {

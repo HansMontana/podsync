@@ -136,6 +136,15 @@ func TestCLIRejectsUnexpectedArguments(t *testing.T) {
 	}
 }
 
+func TestUpdateHelpIncludesDumbTerminalOverride(t *testing.T) {
+	help := captureStdout(t, func() error {
+		return run([]string{"help", "update"})
+	})
+	if !strings.Contains(help, "--dumb-terminal") || !strings.Contains(help, "--quiet") {
+		t.Fatalf("update help omits terminal output options: %s", help)
+	}
+}
+
 func TestCLIRenamedFlagsDoNotAcceptOldNames(t *testing.T) {
 	for _, option := range []string{"-staging", "--staging", "-verify-media", "--verify-media"} {
 		err := runWithSettings([]string{"sync", option, t.TempDir()}, nil, hostconfig.Default())

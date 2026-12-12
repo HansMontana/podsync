@@ -18,6 +18,7 @@ import (
 	"github.com/HansMontana/podsync/internal/adapters/httpclient"
 	"github.com/HansMontana/podsync/internal/adapters/logging"
 	"github.com/HansMontana/podsync/internal/version"
+	"github.com/mattn/go-isatty"
 )
 
 type httpClientContextKey struct{}
@@ -68,9 +69,12 @@ func runCLI(rawArgs []string) int {
 	if rootsErr != nil {
 		logDirectoryErr = errors.Join(logDirectoryErr, rootsErr)
 	}
+	interactive := updateRendererEnabled(args, quiet, configErr == nil && logDirectoryErr == nil, isatty.IsTerminal(os.Stderr.Fd()), os.Getenv("TERM"))
 	mode := logging.OutputMirror
 	if quiet {
 		mode = logging.OutputQuiet
+	} else if interactive {
+		mode = logging.OutputFileOnly
 	}
 	var invocation *logging.InvocationLog
 	var logErr error
@@ -97,9 +101,11 @@ func runCLI(rawArgs []string) int {
 	} else {
 		logger = logging.New(diagnosticOutput)
 	}
-	restoreRuntime := setCommandRuntime(logger, diagnosticOutput, quiet, invocation)
+	restoreRuntime := setCommandRuntime(logger, diagnosticOutput, quiet, invocation, interactive)
 	defer restoreRuntime()
 	if logErr != nil {
+		interactive = false
+		setCommandInteractive(false)
 		logger.Warn("Persistent invocation logging unavailable: " + logErr.Error())
 		logger.WithComponent("cli").Info("Starting podsync command " + command)
 	}
@@ -128,8 +134,15 @@ func runCLI(rawArgs []string) int {
 	}
 	if invocation != nil {
 		if err := invocation.Finish(outcome, time.Since(started)); err != nil && !quiet {
-			message := logging.SanitizeTerminalText("podsync: warning: finalize invocation log: " + err.Error() + "\n")
-			_, _ = io.WriteString(os.Stderr, message)
+			if invocation.FileError() != nil {
+				invocation.SetOutputMode(logging.OutputMirror)
+				if warning := invocation.FileFailureWarning(); warning != "" {
+					_, _ = io.WriteString(os.Stderr, warning)
+				}
+			} else {
+				message := logging.SanitizeTerminalText("podsync: warning: finalize invocation log: " + err.Error() + "\n")
+				_, _ = io.WriteString(os.Stderr, message)
+			}
 		}
 	} else {
 		logger.WithComponent("cli").Info("Command outcome: " + outcome)
