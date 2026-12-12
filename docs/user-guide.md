@@ -127,6 +127,8 @@ Long options use two dashes. The short forms are:
 | `-e` | `--extract-video-audio` | Extract audio from video responses |
 | `-c` | `--config` | Input file for config validation/installation commands |
 | `-i` | `--id` | Feed or briefing ID |
+| — | `--quiet` | Suppress podsync diagnostics and progress on stderr; preserve explicit stdout output |
+| — | `--dumb-terminal` | `update` only: force append-only output instead of the inline progress display |
 
 For unchanged long options, the previous single-dash spelling remains accepted
 for existing scripts. Renamed options listed above do not accept their old names.
@@ -145,6 +147,61 @@ feeds or episodes failed. A partial `update` continues from the device's
 persisted catalog, cache, and existing media where possible. If a failed feed
 has no persisted episodes, podsync preserves its previous playlist and media
 rather than treating the failure as an empty feed.
+
+## Diagnostics and Terminal Output
+
+`podsync update` automatically uses a compact inline progress display when
+stderr is attached to a suitable terminal and `TERM` is not empty or `dumb`.
+It uses the normal terminal buffer, so scrollback remains available. `NO_COLOR`
+disables color without disabling progress. `podsync update --dumb-terminal`
+forces conventional append-only diagnostic output even when terminal
+capabilities are detected. Colors use the terminal's ANSI palette without
+setting a background or forcing RGB, so the terminal theme controls their
+appearance. Other commands do not use the animated display.
+
+Use the global `--quiet` option to suppress podsync diagnostic and progress
+output on stderr. Explicit command output on stdout—such as help, version, or a
+feed list—remains available, and exit statuses are unchanged. Diagnostic logs
+are still written when the host log directory is available.
+
+Each command invocation writes a separate host-side diagnostic log, including
+short-lived and unsuccessful commands. Logs are independent of the episode
+cache and are never stored on the iPod. Locations are:
+
+- Linux: `$XDG_STATE_HOME/podsync/logs/`, or
+  `~/.local/state/podsync/logs/` when `XDG_STATE_HOME` is unset or relative.
+- macOS: `~/Library/Logs/podsync/`.
+
+Podsync retains the ten most recent invocation logs globally across commands.
+Active logs are not deleted; concurrent runs can temporarily leave more than
+ten files. There is no secondary size limit. If a configured log location is
+on the selected iPod, podsync rejects it and falls back to stderr rather than
+writing diagnostics to the device.
+
+For a failed update, use the `Log:` path in the interactive final summary or
+the stderr failure output. With `--quiet`, inspect the most recent log directly,
+for example:
+
+```bash
+case "${XDG_STATE_HOME:-}" in
+  /*) state_home="$XDG_STATE_HOME" ;;
+  *) state_home="$HOME/.local/state" ;;
+esac
+ls -lt "$state_home/podsync/logs"
+```
+
+The log preserves detailed timestamped component diagnostics and redacts URL
+credentials, query strings, and fragments. If persistent logging cannot be
+created or written, podsync warns and continues without changing synchronization
+exit-status behavior. Interrupted invocations retain records written before
+termination; a hard kill may leave no final outcome record.
+
+In unattended systemd use, stderr remains append-only and is captured by the
+journal, while the same diagnostics are also written to the invocation log.
+Logs belong to the service user, so configure its `HOME` and, if needed,
+absolute `XDG_STATE_HOME`. `--quiet` suppresses diagnostic stderr output and
+therefore also suppresses those messages in the journal; the persistent log
+continues to be written.
 
 ## Video-audio fallback
 

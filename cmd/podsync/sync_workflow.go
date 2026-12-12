@@ -3,15 +3,12 @@ package main
 import (
 	"context"
 	"fmt"
-	"io/fs"
 	"os"
 	"path"
 	"sort"
 	"time"
 
 	devicefs "github.com/HansMontana/podsync/internal/adapters/devicefs"
-	"github.com/HansMontana/podsync/internal/adapters/hostconfig"
-	"github.com/HansMontana/podsync/internal/adapters/logging"
 	"github.com/HansMontana/podsync/internal/adapters/media"
 	"github.com/HansMontana/podsync/internal/adapters/mediaops"
 	"github.com/HansMontana/podsync/internal/adapters/playlists"
@@ -19,51 +16,6 @@ import (
 	"github.com/HansMontana/podsync/internal/domain/catalog"
 	"github.com/HansMontana/podsync/internal/domain/curation"
 )
-
-type syncOptions struct {
-	deviceRoot         string
-	tempDir            string
-	maxDownloadSize    int64
-	cacheDirectory     string
-	cacheMaxBytes      int64
-	extractVideoAudio  bool
-	dryRun             bool
-	repairMetadata     bool
-	refreshHadFailures bool
-	failedFeedIDs      []int64
-	lock               *devicefs.Lock
-	identity           fs.FileInfo
-}
-
-func sync(ctx context.Context, args []string) error {
-	settings := hostConfigFromContext(ctx)
-	flags := newFlagSet("sync", "Usage: podsync sync [-d, --device-root PATH] [-T, --temp-dir PATH] [-m, --max-download-mib N] [-n, --dry-run, --no-action] [-r, --repair-metadata] [-e, --extract-video-audio]")
-	deviceRoot := flags.StringOption("device-root", "d", settings.Device.Root, "mounted iPod root (auto-detected if omitted)")
-	tempDir := flags.StringOption("temp-dir", "T", settings.Temp.Directory, "host-side temporary directory parent")
-	maxDownloadMiB := flags.Int64Option("max-download-mib", "m", settings.Downloads.MaxSizeMiB, "maximum download size in MiB")
-	dryRun := flags.BoolOption("dry-run", "n", false, "show the sync plan without downloading or changing the device")
-	flags.AddAlias("no-action", "dry-run")
-	repairMetadata := flags.BoolOption("repair-metadata", "r", false, "inspect existing MP3 tags and repair missing fields")
-	extractVideoAudio := flags.BoolOption("extract-video-audio", "e", false, "extract audio from video responses for audio-declared feeds")
-	if help, err := parseFlags(flags, args); err != nil {
-		return err
-	} else if help {
-		return nil
-	}
-	maxDownloadSize, err := hostconfig.BytesFromMiB(*maxDownloadMiB)
-	if err != nil {
-		return err
-	}
-	cacheDirectory, cacheMaxBytes, err := hostCacheFromSettings(settings, commandLogger("sync").Warn)
-	if err != nil {
-		return err
-	}
-	return syncDeviceContext(ctx, syncOptions{deviceRoot: *deviceRoot, tempDir: *tempDir, maxDownloadSize: maxDownloadSize, cacheDirectory: cacheDirectory, cacheMaxBytes: cacheMaxBytes, extractVideoAudio: *extractVideoAudio, dryRun: *dryRun, repairMetadata: *repairMetadata})
-}
-
-func syncDevice(options syncOptions) error {
-	return syncDeviceContext(context.Background(), options)
-}
 
 func syncDeviceContext(ctx context.Context, options syncOptions) error {
 	if err := ctx.Err(); err != nil {
@@ -82,11 +34,18 @@ func syncDeviceContext(ctx context.Context, options syncOptions) error {
 	tempDir := options.tempDir
 	maxDownloadSize := options.maxDownloadSize
 	dryRun := options.dryRun
-	logger := logging.New(os.Stderr).WithComponent("sync")
+	logger := commandLogger("sync")
+	progressState := updateProgressFromContext(ctx)
+	if progressState != nil {
+		progressState.SetStage("Opening device catalog")
+	}
 	logger.Info("Starting sync")
 	if options.cacheMaxBytes > 0 {
 		if err := validateCacheDirectory(deviceRoot, options.cacheDirectory); err != nil {
 			logger.Warn("episode cache disabled: " + err.Error())
+			if progressState != nil {
+				progressState.AddWarning("episode cache disabled: " + err.Error())
+			}
 			options.cacheMaxBytes = 0
 		}
 	}
@@ -103,8 +62,15 @@ func syncDeviceContext(ctx context.Context, options syncOptions) error {
 	if err != nil {
 		return err
 	}
+	if progressState != nil {
+		progressState.SetDeviceConfigReady()
+		progressState.SetStage("Loading Rockbox playback state")
+	}
 	if options.refreshHadFailures && len(current.Episodes) == 0 {
 		logger.Warn("No persisted episodes are available after feed failures; preserving existing media and playlists")
+		if progressState != nil {
+			progressState.AddWarning("No persisted episodes are available after feed failures; preserving existing media and playlists")
+		}
 		return partialCompletion(fmt.Errorf("sync deferred because the failed feeds have no persisted episode catalog"))
 	}
 	logger.Info(fmt.Sprintf("Loaded device catalog in %s", time.Since(stateLoadStarted).Round(time.Millisecond)))
@@ -155,6 +121,13 @@ func syncDeviceContext(ctx context.Context, options syncOptions) error {
 	}
 	for _, warning := range warnings {
 		logger.Warn(warning.Error())
+		if progressState != nil {
+			progressState.AddWarning(warning.Error())
+		}
+	}
+	if progressState != nil {
+		progressState.SetPlaybackReady()
+		progressState.SetStage("Selecting episodes and playlists")
 	}
 	selected := make(map[string]catalog.Episode)
 	var playlistFiles []applicationdevice.PlaylistFile
@@ -277,6 +250,9 @@ func syncDeviceContext(ctx context.Context, options syncOptions) error {
 		return resolver.RelativePathFor(episodes[i]) < resolver.RelativePathFor(episodes[j])
 	})
 	logger.Info(fmt.Sprintf("Selected episodes: %d", len(episodes)))
+	if progressState != nil {
+		progressState.SetSelected(len(episodes))
+	}
 	newManaged := make([]string, 0, len(episodes)+len(playlistFiles)+len(trash.preserve))
 	for _, currentEpisode := range episodes {
 		newManaged = append(newManaged, resolver.RelativePathFor(currentEpisode))
@@ -318,6 +294,9 @@ func syncDeviceContext(ctx context.Context, options syncOptions) error {
 		return nil
 	}
 	preparationReport := newSyncPreparationReport(logger, len(episodes), feedNames, options.repairMetadata)
+	if progressState != nil {
+		progressState.SetStage("Preparing media")
+	}
 	retainedPaths := pathSet(trash.audioPaths)
 	for _, relative := range protectedPaths {
 		retainedPaths[relative] = struct{}{}
@@ -327,9 +306,19 @@ func syncDeviceContext(ctx context.Context, options syncOptions) error {
 		preservePaths = appendUnique(preservePaths, relative)
 	}
 	episodeOptions := applicationdevice.EpisodeSyncOptions{
-		VerifyMedia:         options.repairMetadata,
-		ReportPreparation:   preparationReport.Handle,
-		MediaOps:            mediaops.NewWithHostCache(maxDownloadSize, options.extractVideoAudio, options.cacheDirectory, options.cacheMaxBytes, logger.Warn),
+		VerifyMedia: options.repairMetadata,
+		ReportPreparation: func(event applicationdevice.PreparationEvent) {
+			preparationReport.Handle(event)
+			if progressState != nil {
+				progressState.HandlePreparation(event, feedNames)
+			}
+		},
+		MediaOps: mediaops.NewWithHostCache(maxDownloadSize, options.extractVideoAudio, options.cacheDirectory, options.cacheMaxBytes, func(message string) {
+			logger.Warn(message)
+			if progressState != nil {
+				progressState.AddWarning(message)
+			}
+		}),
 		Files:               files,
 		EpisodePaths:        resolver.Paths,
 		SkippedEpisodePaths: make(map[string]string),
@@ -388,17 +377,29 @@ func syncDeviceContext(ctx context.Context, options syncOptions) error {
 	}
 	fileProgress := newSyncFileProgressLogger(logger)
 	playlistWrites := 0
+	if progressState != nil {
+		progressState.SetStage("Applying media to the iPod")
+	}
 	result, err := applicationdevice.EpisodesWithResolverAndProgressAndWarningsWithOptionsResult(ctx, mediaDownloadHTTPClient(httpClientFromContext(ctx)), tempDir, layout.Root, episodes, playlistFiles, managed, feedNames, resolver, episodeOptions, nil, func(event applicationdevice.FileProgress) {
-		if event.Phase == "playlist" {
+		if event.Phase == "playlist" && event.Completed > 0 {
 			playlistWrites++
 		}
 		fileProgress.Handle(event)
+		if progressState != nil {
+			progressState.HandleFile(event)
+		}
 	}, func(message string) {
 		logger.Warn(message)
+		if progressState != nil {
+			progressState.AddWarning(message)
+		}
 	})
 	preparationReport.Finish(err)
 	if err != nil {
 		return err
+	}
+	if progressState != nil {
+		progressState.SetStage("Persisting device state")
 	}
 	if err := devicefs.VerifyRootIdentity(layout.Root, identity); err != nil {
 		return fmt.Errorf("before persisting sync state: %w", err)
@@ -438,14 +439,29 @@ func syncDeviceContext(ctx context.Context, options syncOptions) error {
 			return fmt.Errorf("clear abandoned pending Trash state: %w", err)
 		}
 	}
+	if progressState != nil {
+		progressState.SetStage("Updating Rockbox TagCache")
+	}
 	tagCacheUpdateRequested := cfg.Integrations.Rockbox.TagCacheUpdateMarker && (result.MediaChanged || pendingTagCacheUpdate)
 	if err := maybeRequestRockboxTagCacheUpdate(layout, cfg.Integrations.Rockbox.TagCacheUpdateMarker, result.MediaChanged, pendingTagCacheUpdate); err != nil {
 		logger.Warn(err.Error())
+		if progressState != nil {
+			progressState.AddWarning(err.Error())
+			progressState.SetTagCacheState("failed")
+		}
 	} else if tagCacheUpdateRequested {
 		logger.Info("Requested Rockbox TagCache update")
+		if progressState != nil {
+			progressState.SetTagCacheState("requested")
+		}
 	} else if cfg.Integrations.Rockbox.TagCacheUpdateMarker {
 		logger.Info("TagCache update skipped")
 		logger.Info("No media changes")
+		if progressState != nil {
+			progressState.SetTagCacheState("not needed")
+		}
+	} else if progressState != nil {
+		progressState.SetTagCacheState("not configured")
 	}
 	partialErr := result.FailureError()
 	if partialErr != nil {
@@ -465,31 +481,4 @@ func syncDeviceContext(ctx context.Context, options syncOptions) error {
 		return partialCompletion(partialErr)
 	}
 	return nil
-}
-
-func maybeRequestRockboxTagCacheUpdate(layout devicefs.Layout, enabled, mediaChanged, pending bool) error {
-	if !enabled || (!mediaChanged && !pending) {
-		return nil
-	}
-	if err := layout.SavePendingTagCacheUpdate(); err != nil {
-		return fmt.Errorf("save pending Rockbox TagCache update: %w", err)
-	}
-	if err := layout.RequestTagCacheUpdate(); err != nil {
-		return fmt.Errorf("request Rockbox TagCache update: %w", err)
-	}
-	if err := layout.ClearPendingTagCacheUpdate(); err != nil {
-		return fmt.Errorf("clear pending Rockbox TagCache update: %w", err)
-	}
-	return nil
-}
-
-func prepareTempDirectory(parent string) (string, error) {
-	if err := os.MkdirAll(parent, 0o755); err != nil {
-		return "", fmt.Errorf("create temporary directory parent: %w", err)
-	}
-	runDir, err := os.MkdirTemp(parent, "podsync-run-")
-	if err != nil {
-		return "", fmt.Errorf("create per-run temporary directory: %w", err)
-	}
-	return runDir, nil
 }

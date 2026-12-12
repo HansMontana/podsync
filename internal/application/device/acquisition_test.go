@@ -169,11 +169,18 @@ func TestMediaProcessingStartsWhileOtherDownloadsRemainActive(t *testing.T) {
 	staging := t.TempDir()
 	var activeProcessingEvents, maxProcessingEvents atomic.Int32
 	var queuedProcessingEvents atomic.Int32
+	var wrongProcessingOperation atomic.Bool
 	options := EpisodeSyncOptions{MediaOps: operations, ReportPreparation: func(event PreparationEvent) {
 		switch event.Stage {
 		case PreparationProcessingQueued:
+			if event.Operation != ProcessingExtractAudio {
+				wrongProcessingOperation.Store(true)
+			}
 			queuedProcessingEvents.Add(1)
 		case PreparationProcessingStarted:
+			if event.Operation != ProcessingExtractAudio {
+				wrongProcessingOperation.Store(true)
+			}
 			active := activeProcessingEvents.Add(1)
 			for maximum := maxProcessingEvents.Load(); active > maximum; maximum = maxProcessingEvents.Load() {
 				if maxProcessingEvents.CompareAndSwap(maximum, active) {
@@ -181,6 +188,9 @@ func TestMediaProcessingStartsWhileOtherDownloadsRemainActive(t *testing.T) {
 				}
 			}
 		case PreparationProcessingCompleted:
+			if event.Operation != ProcessingExtractAudio {
+				wrongProcessingOperation.Store(true)
+			}
 			activeProcessingEvents.Add(-1)
 		}
 	}}
@@ -218,6 +228,9 @@ func TestMediaProcessingStartsWhileOtherDownloadsRemainActive(t *testing.T) {
 	}
 	if maxProcessingEvents.Load() != 1 || activeProcessingEvents.Load() != 0 || queuedProcessingEvents.Load() != int32(len(items)) {
 		t.Fatalf("processing progress active max/final/queued = %d/%d/%d, want 1/0/%d", maxProcessingEvents.Load(), activeProcessingEvents.Load(), queuedProcessingEvents.Load(), len(items))
+	}
+	if wrongProcessingOperation.Load() {
+		t.Fatal("video preparation progress did not identify audio extraction")
 	}
 	removeAcquisitionTestFiles(batch)
 }

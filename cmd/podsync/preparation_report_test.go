@@ -121,6 +121,35 @@ func TestPreparationReportTracksSharedAcquisitionAndProcessingPhases(t *testing.
 	}
 }
 
+func TestPreparationReportCountsProcessedEpisodesAndOperationsSeparately(t *testing.T) {
+	var output bytes.Buffer
+	report := newSyncPreparationReport(logging.New(&output), 1, nil, false)
+	episode := catalog.Episode{FeedID: 1, GUID: "video-mp3", Title: "Video episode"}
+	report.Handle(applicationdevice.PreparationEvent{
+		Stage: applicationdevice.PreparationCompared, Total: 1,
+		Summary: applicationdevice.PreparationSummary{DownloadsNeeded: 1},
+	})
+	for _, operation := range []applicationdevice.ProcessingOperation{
+		applicationdevice.ProcessingExtractAudio,
+		applicationdevice.ProcessingNormalizeMP3,
+	} {
+		report.Handle(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationProcessingQueued, Episode: episode, Operation: operation})
+		report.Handle(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationProcessingStarted, Episode: episode, Operation: operation})
+		report.Handle(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationProcessingCompleted, Episode: episode, Operation: operation})
+	}
+	report.Handle(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationEpisodeReady, Episode: episode, Action: applicationdevice.PreparationDownload})
+	report.Finish(nil)
+
+	for _, want := range []string{
+		"Episodes with required processing completed: 1",
+		"Processing operations completed: 2",
+	} {
+		if !strings.Contains(output.String(), want) {
+			t.Errorf("processing summary does not contain %q:\n%s", want, output.String())
+		}
+	}
+}
+
 func TestPreparationReportCountsFailedAndUnattemptedEpisodes(t *testing.T) {
 	var output bytes.Buffer
 	report := newSyncPreparationReport(logging.New(&output), 3, nil, false)

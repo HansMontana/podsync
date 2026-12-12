@@ -36,11 +36,20 @@ const (
 	PreparationProcessingQueued
 	PreparationProcessingStarted
 	PreparationProcessingCompleted
+	PreparationProcessingCancelled
 	PreparationEpisodeReady
 	PreparationEpisodeSkipped
 	PreparationEpisodeFailed
 	PreparationRevalidationStarted
 	PreparationRevalidationCompleted
+)
+
+type ProcessingOperation string
+
+const (
+	ProcessingExtractAudio    ProcessingOperation = "extract audio"
+	ProcessingNormalizeMP3    ProcessingOperation = "normalize MP3"
+	ProcessingRepairDeviceMP3 ProcessingOperation = "repair device MP3"
 )
 
 type PreparationSummary struct {
@@ -56,6 +65,7 @@ type PreparationEvent struct {
 	Total             int
 	Episode           catalog.Episode
 	Action            PreparationAction
+	Operation         ProcessingOperation
 	Source            deviceport.MediaSource
 	SharedAcquisition bool
 	Summary           PreparationSummary

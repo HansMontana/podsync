@@ -111,7 +111,7 @@ func TestDaemonCommandIsRemoved(t *testing.T) {
 	if strings.Contains(usageText(), "daemon") {
 		t.Fatal("top-level help still lists daemon")
 	}
-	if err := run([]string{"daemon"}); err == nil || !strings.Contains(err.Error(), `unknown command "daemon"`) {
+	if err := run([]string{"daemon"}); err == nil || !strings.Contains(err.Error(), "unknown command") {
 		t.Fatalf("daemon command error = %v, want unknown command", err)
 	}
 }
@@ -133,6 +133,15 @@ func TestCLIRejectsUnexpectedArguments(t *testing.T) {
 	}
 	if err := run([]string{"help", "sync", "unexpected"}); err == nil {
 		t.Fatal("help accepted an unexpected argument")
+	}
+}
+
+func TestUpdateHelpIncludesDumbTerminalOverride(t *testing.T) {
+	help := captureStdout(t, func() error {
+		return run([]string{"help", "update"})
+	})
+	if !strings.Contains(help, "--dumb-terminal") || !strings.Contains(help, "--quiet") {
+		t.Fatalf("update help omits terminal output options: %s", help)
 	}
 }
 

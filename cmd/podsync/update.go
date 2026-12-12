@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"os"
 	"time"
 
 	devicefs "github.com/HansMontana/podsync/internal/adapters/devicefs"
@@ -14,13 +13,24 @@ import (
 )
 
 func update(ctx context.Context, args []string) error {
+	interactiveCandidate := commandInteractive()
+	rendererStarted := false
+	if interactiveCandidate {
+		defer func() {
+			if !rendererStarted {
+				setCommandOutputMode(logging.OutputMirror)
+				setCommandInteractive(false)
+			}
+		}()
+	}
 	settings := hostConfigFromContext(ctx)
-	flags := newFlagSet("update", "Usage: podsync update [-d, --device-root PATH] [-T, --temp-dir PATH] [-m, --max-download-mib N] [-r, --repair-metadata] [-e, --extract-video-audio]")
+	flags := newFlagSet("update", "Usage: podsync update [-d, --device-root PATH] [-T, --temp-dir PATH] [-m, --max-download-mib N] [-r, --repair-metadata] [-e, --extract-video-audio] [--dumb-terminal]")
 	deviceRoot := flags.StringOption("device-root", "d", settings.Device.Root, "mounted iPod root (auto-detected if omitted)")
 	tempDir := flags.StringOption("temp-dir", "T", settings.Temp.Directory, "host-side temporary directory parent")
 	maxDownloadMiB := flags.Int64Option("max-download-mib", "m", settings.Downloads.MaxSizeMiB, "maximum download size in MiB")
 	repairMetadata := flags.BoolOption("repair-metadata", "r", false, "inspect existing MP3 tags and repair missing fields")
 	extractVideoAudio := flags.BoolOption("extract-video-audio", "e", false, "extract audio from video responses for audio-declared feeds")
+	dumbTerminal := flags.Bool("dumb-terminal", false, "disable animated terminal progress and styling")
 	if help, err := parseFlags(flags, args); err != nil {
 		return err
 	} else if help {
@@ -30,11 +40,15 @@ func update(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	cacheDirectory, cacheMaxBytes, err := hostCacheFromSettings(settings, commandLogger("update").Warn)
+	var cacheWarnings []string
+	cacheDirectory, cacheMaxBytes, err := hostCacheFromSettings(settings, func(message string) {
+		cacheWarnings = append(cacheWarnings, message)
+		commandLogger("update").Warn(message)
+	})
 	if err != nil {
 		return err
 	}
-	return runUpdate(ctx, updateOptions{
+	options := updateOptions{
 		deviceRoot:        *deviceRoot,
 		tempDir:           *tempDir,
 		maxDownloadSize:   maxDownloadSize,
@@ -42,7 +56,38 @@ func update(ctx context.Context, args []string) error {
 		cacheMaxBytes:     cacheMaxBytes,
 		extractVideoAudio: *extractVideoAudio,
 		repairMetadata:    *repairMetadata,
-	})
+	}
+	if interactiveCandidate && *dumbTerminal {
+		setCommandOutputMode(logging.OutputMirror)
+		setCommandInteractive(false)
+		interactiveCandidate = false
+	}
+	if !interactiveCandidate || *dumbTerminal || commandQuiet() {
+		return runUpdate(ctx, options)
+	}
+	invocation := commandInvocation()
+	if invocation == nil || invocation.FileError() != nil {
+		if invocation != nil && invocation.FileError() != nil {
+			setCommandOutputMode(logging.OutputMirror)
+			setCommandInteractive(false)
+		}
+		return runUpdate(ctx, options)
+	}
+	progressState := newUpdateProgress(time.Now(), invocation.Path())
+	progressState.SetHostConfigReady()
+	progressState.SetStage("Discovering device")
+	for _, warning := range cacheWarnings {
+		progressState.AddWarning(warning)
+	}
+	renderer, err := startUpdateRenderer(progressState)
+	if err != nil {
+		setCommandOutputMode(logging.OutputMirror)
+		setCommandInteractive(false)
+		commandLogger("update").Warn("Terminal progress unavailable: " + err.Error())
+		return runUpdate(ctx, options)
+	}
+	rendererStarted = true
+	return runUpdateWithRenderer(ctx, options, progressState, renderer, invocation)
 }
 
 type updateOptions struct {
@@ -58,9 +103,13 @@ type updateOptions struct {
 }
 
 func runUpdate(ctx context.Context, options updateOptions) error {
-	logger := logging.New(os.Stderr).WithComponent("update")
+	logger := commandLogger("update")
+	progressState := updateProgressFromContext(ctx)
 	started := time.Now()
 	logger.Info("Starting update")
+	if progressState != nil {
+		progressState.SetStage("Discovering device")
+	}
 	deviceSetupStarted := time.Now()
 	logger.Info("Preparing device access")
 	resolvedRoot, identity, err := devicefs.ResolveRootIdentity(options.deviceRoot)
@@ -83,12 +132,19 @@ func runUpdate(ctx context.Context, options updateOptions) error {
 	if options.lock == nil {
 		defer lock.Close()
 	}
+	if progressState != nil {
+		progressState.SetDeviceReady(resolvedRoot)
+	}
 	logger.Info(fmt.Sprintf("Device access ready in %s", time.Since(deviceSetupStarted).Round(time.Millisecond)))
 	refreshReport, err := reconcileDeviceWithLockContext(ctx, resolvedRoot, "", nil, true, lock)
 	if err != nil {
 		return fmt.Errorf("update refresh: %w", err)
 	}
 	refreshErr := refreshReport.FailureError()
+	if progressState != nil {
+		progressState.SetRefreshReport(refreshReport)
+		progressState.SetStage("Synchronizing selected media")
+	}
 	logger.Info("Refresh complete")
 	logger.Info(fmt.Sprintf("Feeds succeeded: %d", refreshReport.Refreshed))
 	logger.Info(fmt.Sprintf("Feeds failed: %d", len(refreshReport.Failures)))
@@ -122,12 +178,18 @@ func runUpdate(ctx context.Context, options updateOptions) error {
 	if err := devicefs.VerifyRootIdentity(resolvedRoot, identity); err != nil {
 		return fmt.Errorf("before update verification: %w", err)
 	}
+	if progressState != nil {
+		progressState.SetStage("Verifying device contents")
+	}
 	verified, err := verifyDevice(resolvedRoot)
 	if err != nil {
 		return fmt.Errorf("update verification: %w", err)
 	}
 	logger.Info("Device verification complete")
 	logger.Info(fmt.Sprintf("Managed files verified: %d", verified))
+	if progressState != nil {
+		progressState.SetVerifiedFiles(verified)
+	}
 	if refreshErr != nil || syncErr != nil {
 		logger.Warn(fmt.Sprintf("Update completed with partial success in %s", time.Since(started).Round(time.Millisecond)))
 		var failures []error

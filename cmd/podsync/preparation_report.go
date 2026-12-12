@@ -25,11 +25,16 @@ type syncPreparationReport struct {
 	acquisitionCompleted int
 	terminal             map[string]struct{}
 	waiting              map[string]struct{}
-	waitingProcessing    map[string]struct{}
+	waitingProcessing    map[processingReportKey]struct{}
 	activeAcquisitions   map[string]struct{}
 	activeDownloads      map[string]struct{}
 	activeCache          map[string]struct{}
-	activeProcessing     map[string]struct{}
+	activeProcessing     map[processingReportKey]struct{}
+	processingAttempted  map[string]struct{}
+	processingFailed     map[string]struct{}
+	processedEpisodes    map[string]struct{}
+	operationsCompleted  int
+	operationsFailed     int
 	comparisonProgress   progressMilestones
 	cache                int
 	download             int
@@ -46,12 +51,19 @@ type syncPreparationReport struct {
 	failed               int
 }
 
+type processingReportKey struct {
+	episode   string
+	operation applicationdevice.ProcessingOperation
+}
+
 func newSyncPreparationReport(logger *logging.Logger, total int, feedNames map[int64]string, repairMetadata bool) *syncPreparationReport {
 	return &syncPreparationReport{
 		logger: logger, total: total, feedNames: feedNames, repairMetadata: repairMetadata,
-		terminal: make(map[string]struct{}, total), waiting: make(map[string]struct{}, total), waitingProcessing: make(map[string]struct{}, total),
+		terminal: make(map[string]struct{}, total), waiting: make(map[string]struct{}, total), waitingProcessing: make(map[processingReportKey]struct{}, total),
 		activeAcquisitions: make(map[string]struct{}, total), activeDownloads: make(map[string]struct{}, total),
-		activeCache: make(map[string]struct{}, total), activeProcessing: make(map[string]struct{}, total),
+		activeCache: make(map[string]struct{}, total), activeProcessing: make(map[processingReportKey]struct{}, total),
+		processingAttempted: make(map[string]struct{}, total), processingFailed: make(map[string]struct{}, total),
+		processedEpisodes:  make(map[string]struct{}, total),
 		comparisonProgress: newProgressMilestones(total),
 	}
 }
@@ -151,17 +163,38 @@ func (report *syncPreparationReport) Handle(event applicationdevice.PreparationE
 			report.logger.Info(fmt.Sprintf("%s %d/%d: %s", outcome, report.acquisitionCompleted, report.acquisitionTotal, label))
 		}
 	case applicationdevice.PreparationProcessingQueued:
-		report.waitingProcessing[event.Episode.IdentityKey()] = struct{}{}
+		identity := event.Episode.IdentityKey()
+		key := processingReportKey{episode: identity, operation: event.Operation}
+		report.processingAttempted[identity] = struct{}{}
+		report.waitingProcessing[key] = struct{}{}
 	case applicationdevice.PreparationProcessingStarted:
-		delete(report.waitingProcessing, event.Episode.IdentityKey())
-		report.activeProcessing[event.Episode.IdentityKey()] = struct{}{}
-		report.logger.Info("Media processing active")
+		key := processingReportKey{episode: event.Episode.IdentityKey(), operation: event.Operation}
+		delete(report.waitingProcessing, key)
+		report.activeProcessing[key] = struct{}{}
+		report.logger.Info(fmt.Sprintf("Media processing started: %s: %s", event.Operation, episodeLabel(event.Episode, report.feedNames)))
 	case applicationdevice.PreparationProcessingCompleted:
-		delete(report.waitingProcessing, event.Episode.IdentityKey())
-		delete(report.activeProcessing, event.Episode.IdentityKey())
+		identity := event.Episode.IdentityKey()
+		key := processingReportKey{episode: identity, operation: event.Operation}
+		delete(report.waitingProcessing, key)
+		delete(report.activeProcessing, key)
+		if event.Err != nil {
+			report.operationsFailed++
+			report.processingFailed[identity] = struct{}{}
+		} else {
+			report.operationsCompleted++
+		}
+	case applicationdevice.PreparationProcessingCancelled:
+		key := processingReportKey{episode: event.Episode.IdentityKey(), operation: event.Operation}
+		delete(report.waitingProcessing, key)
 	case applicationdevice.PreparationEpisodeReady:
 		if !report.markTerminal(event) {
 			return
+		}
+		identity := event.Episode.IdentityKey()
+		if _, attempted := report.processingAttempted[identity]; attempted {
+			if _, failed := report.processingFailed[identity]; !failed {
+				report.processedEpisodes[identity] = struct{}{}
+			}
 		}
 		switch event.Action {
 		case applicationdevice.PreparationOnDevice:
@@ -214,11 +247,19 @@ func episodeLabel(episode catalog.Episode, feedNames map[int64]string) string {
 func (report *syncPreparationReport) markTerminal(event applicationdevice.PreparationEvent) bool {
 	key := event.Episode.IdentityKey()
 	delete(report.waiting, key)
-	delete(report.waitingProcessing, key)
 	delete(report.activeAcquisitions, key)
 	delete(report.activeDownloads, key)
 	delete(report.activeCache, key)
-	delete(report.activeProcessing, key)
+	for processingKey := range report.waitingProcessing {
+		if processingKey.episode == key {
+			delete(report.waitingProcessing, processingKey)
+		}
+	}
+	for processingKey := range report.activeProcessing {
+		if processingKey.episode == key {
+			delete(report.activeProcessing, processingKey)
+		}
+	}
 	if _, exists := report.terminal[key]; exists {
 		return false
 	}
@@ -239,6 +280,7 @@ func (report *syncPreparationReport) Finish(err error) {
 		report.logger.Warn("Episode preparation stopped")
 		report.logAcquisitionSummary(report.logger.Warn)
 		report.logOutcomeSummary(report.logger.Warn)
+		report.logProcessingSummary(report.logger.Warn)
 		report.logger.Warn(fmt.Sprintf("Failed episodes: %d", report.failed))
 		report.logger.Warn(fmt.Sprintf("Not attempted: %d", notAttempted))
 		if len(report.waiting) > 0 {
@@ -255,11 +297,23 @@ func (report *syncPreparationReport) Finish(err error) {
 	report.logger.Info("Episode preparation complete")
 	report.logAcquisitionSummary(report.logger.Info)
 	report.logOutcomeSummary(report.logger.Info)
+	report.logProcessingSummary(report.logger.Info)
 	if report.skippedFailures > 0 {
 		report.logger.Warn(fmt.Sprintf("Episode-local failures: %d", report.skippedFailures))
 	}
 	if err != nil {
 		report.logger.Info("A later sync phase failed")
+	}
+}
+
+func (report *syncPreparationReport) logProcessingSummary(log func(string)) {
+	if len(report.processingAttempted) == 0 && report.operationsFailed == 0 {
+		return
+	}
+	log(fmt.Sprintf("Episodes with required processing completed: %d", len(report.processedEpisodes)))
+	log(fmt.Sprintf("Processing operations completed: %d", report.operationsCompleted))
+	if report.operationsFailed > 0 {
+		log(fmt.Sprintf("Processing operations failed: %d", report.operationsFailed))
 	}
 }
 

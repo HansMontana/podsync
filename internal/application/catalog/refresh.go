@@ -240,6 +240,11 @@ func fetchRefreshResults(ctx context.Context, reader FeedReader, current domainc
 				request := requests[index]
 				known, err := findFeed(current, request.FeedID)
 				if err == nil {
+					if progress != nil && parentCtx.Err() == nil {
+						progressMu.Lock()
+						progress(RefreshProgress{Stage: RefreshFeedStarted, Total: len(requests), FeedID: request.FeedID})
+						progressMu.Unlock()
+					}
 					response, fetchErr := reader.Fetch(workerCtx, known)
 					if fetchErr != nil {
 						err = fetchErr
@@ -323,6 +328,7 @@ const (
 	RefreshStateLoadStarted RefreshProgressStage = iota + 1
 	RefreshStateLoadCompleted
 	RefreshFetchStarted
+	RefreshFeedStarted
 	RefreshFeedCompleted
 	RefreshApplyStarted
 	RefreshApplyCompleted
