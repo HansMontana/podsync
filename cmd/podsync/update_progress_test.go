@@ -64,6 +64,80 @@ func TestStageTransitionsDoNotClaimSuccessfulCompletion(t *testing.T) {
 	}
 }
 
+func TestFormatCountUnit(t *testing.T) {
+	for _, test := range []struct {
+		count int
+		want  string
+	}{
+		{count: 0, want: "0 episodes"},
+		{count: 1, want: "1 episode"},
+		{count: 2, want: "2 episodes"},
+	} {
+		if got := formatCountUnit(test.count, "episode", "episodes"); got != test.want {
+			t.Errorf("formatCountUnit(%d) = %q, want %q", test.count, got, test.want)
+		}
+	}
+}
+
+func TestUpdateProgressRecordsDeviceReadinessOnceAcrossRepeatedOpenAndFailure(t *testing.T) {
+	progress := newUpdateProgress(time.Now(), "")
+	progress.SetDeviceConfigReady()
+	progress.SetDeviceConfigReady()
+	progress.Finish(errors.New("sync failed"))
+
+	snapshot := progress.Snapshot()
+	readinessCompletions := 0
+	for _, phase := range snapshot.CompletedPhases {
+		if phase.Name == "Device and configuration" {
+			readinessCompletions++
+		}
+	}
+	if readinessCompletions != 1 {
+		t.Fatalf("device readiness completions = %d, want 1: %+v", readinessCompletions, snapshot.CompletedPhases)
+	}
+	if snapshot.Outcome != "Update failed" {
+		t.Fatalf("outcome after sync failure = %q, want Update failed", snapshot.Outcome)
+	}
+}
+
+func TestCompleteSyncResultFormatsSingularAndPluralCounts(t *testing.T) {
+	for _, test := range []struct {
+		name        string
+		count       int
+		episodeUnit string
+		fileUnit    string
+	}{
+		{name: "singular", count: 1, episodeUnit: "episode", fileUnit: "file"},
+		{name: "plural", count: 2, episodeUnit: "episodes", fileUnit: "files"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			progress := newUpdateProgress(time.Now(), "")
+			progress.snapshot.ReadyNetwork = test.count
+			progress.snapshot.CopiesCompleted = test.count
+			progress.snapshot.DeviceBytesCopied = 512
+			progress.snapshot.DeletesCompleted = test.count
+			progress.snapshot.DeletesTotal = test.count
+			progress.CompleteSyncResult(applicationdevice.EpisodeSyncResult{})
+
+			results := make(map[string]string)
+			for _, phase := range progress.Snapshot().CompletedPhases {
+				results[phase.Name] = phase.Result
+			}
+			count := formatCount(test.count)
+			want := map[string]string{
+				"Acquire and prepare media": count + " " + test.episodeUnit + " prepared",
+				"Transfer media":            count + " " + test.fileUnit + ", " + formatBytes(512),
+				"Reconcile managed files":   count + " " + test.fileUnit + " removed",
+			}
+			for phase, result := range want {
+				if results[phase] != result {
+					t.Errorf("%s result = %q, want %q", phase, results[phase], result)
+				}
+			}
+		})
+	}
+}
+
 func TestUpdateProgressReusesStableFeedAndAcquisitionSlots(t *testing.T) {
 	progress := newUpdateProgress(time.Now(), "")
 	progress.HandleRefresh(applicationcatalog.RefreshProgress{Stage: applicationcatalog.RefreshFetchStarted, Total: 5}, nil)

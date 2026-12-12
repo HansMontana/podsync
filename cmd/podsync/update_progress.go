@@ -257,7 +257,7 @@ func (progress *updateProgress) CompleteSyncResult(result applicationdevice.Epis
 	acquisitionAttempted := workedEpisodes > 0 || snapshot.CacheRetrieved > 0 || snapshot.CacheRetrievalFailures > 0 || snapshot.NetworkDownloaded > 0 || snapshot.NetworkDownloadFailures > 0 || snapshot.SharedMediaReuse > 0 || snapshot.ProcessingOperationsFailed > 0
 	acquisitionResult := "not required"
 	if workedEpisodes > 0 {
-		acquisitionResult = fmt.Sprintf("%s episodes prepared", formatCount(workedEpisodes))
+		acquisitionResult = fmt.Sprintf("%s prepared", formatCountUnit(workedEpisodes, "episode", "episodes"))
 	} else if acquisitionAttempted {
 		acquisitionResult = "work attempted; none prepared"
 	}
@@ -265,7 +265,7 @@ func (progress *updateProgress) CompleteSyncResult(result applicationdevice.Epis
 
 	transferResult := "none required"
 	if snapshot.CopiesCompleted > 0 {
-		transferResult = fmt.Sprintf("%s files, %s", formatCount(snapshot.CopiesCompleted), formatBytes(snapshot.DeviceBytesCopied))
+		transferResult = fmt.Sprintf("%s, %s", formatCountUnit(snapshot.CopiesCompleted, "file", "files"), formatBytes(snapshot.DeviceBytesCopied))
 	}
 	progress.CompletePhase("Transfer media", transferResult, 0)
 
@@ -277,7 +277,7 @@ func (progress *updateProgress) CompleteSyncResult(result applicationdevice.Epis
 
 	deleteResult := "no changes"
 	if snapshot.DeletesTotal > 0 {
-		deleteResult = fmt.Sprintf("%s files removed", formatCount(snapshot.DeletesCompleted))
+		deleteResult = fmt.Sprintf("%s removed", formatCountUnit(snapshot.DeletesCompleted, "file", "files"))
 	}
 	progress.CompletePhase("Reconcile managed files", deleteResult, 0)
 }
@@ -299,8 +299,10 @@ func (progress *updateProgress) SetDeviceReady(root string) {
 
 func (progress *updateProgress) SetDeviceConfigReady() {
 	progress.mu.Lock()
+	if !progress.snapshot.DeviceConfigReady {
+		progress.completePhaseLocked("Device and configuration", "Ready", 0)
+	}
 	progress.snapshot.DeviceConfigReady = true
-	progress.completePhaseLocked("Device and configuration", "Ready", 0)
 	progress.mu.Unlock()
 }
 

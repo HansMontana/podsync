@@ -295,7 +295,7 @@ func TestRenderFinalUpdateSummaryRetainsDetailedCountsAndFullLogPath(t *testing.
 	logPath := "/home/a-user/.local/state/podsync/logs/2026-12-12_080000_update_abcd1234.log"
 	snapshot := updateProgressSnapshot{
 		Device: "iPod Classic", Outcome: "Update completed with warnings", Duration: 4*time.Minute + 32*time.Second,
-		LogPath: logPath, FeedTotal: 48, FeedsSucceeded: 47, FeedFailures: 1,
+		LogPath: logPath, TerminalWidth: 180, FeedTotal: 48, FeedsSucceeded: 47, FeedFailures: 1,
 		Selected: 1195, Compared: 1195, ComparisonTotal: 1195, ComparisonComplete: true,
 		Plan:          applicationdevice.PreparationSummary{OnDevice: 1042, CacheCandidates: 87, DownloadsNeeded: 66},
 		ReadyOnDevice: 1042, ReadyRepaired: 2, ReadyCache: 40, ReadyNetwork: 109,
@@ -308,8 +308,28 @@ func TestRenderFinalUpdateSummaryRetainsDetailedCountsAndFullLogPath(t *testing.
 	got := renderFinalUpdateSummary(snapshot, true)
 	for _, want := range []string{
 		"47 refreshed · 1 failed", "1,195 selected · 1,195 compared",
-		"15 operations · 1 failed", "151", "12/12 written", "3/3", "1,260/1,260",
+		"12 episodes · 15 operations · 1 operation failed", "network or shared media 109 episodes",
+		"shared media reused for 3 episodes", "151", "12/12 written", "3/3", "1,260/1,260",
 		"Diagnostic log", logPath, "News: HTTP 503", "Deep ocean: extraction failed",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("final summary omitted %q:\n%s", want, got)
+		}
+	}
+}
+
+func TestRenderFinalUpdateSummaryUsesSingularUnitsAndClearMediaLabels(t *testing.T) {
+	snapshot := updateProgressSnapshot{
+		Outcome: "Update complete", Duration: time.Second, TerminalWidth: 180,
+		Selected: 2, Compared: 2, ComparisonTotal: 2,
+		ReadyOnDevice: 1, ReadyNetwork: 1, NetworkDownloaded: 1, SharedMediaReuse: 1,
+		ProcessingEpisodesComplete: 1, ProcessingOperationsDone: 1, ProcessingOperationsFailed: 1,
+	}
+	got := renderFinalUpdateSummary(snapshot, true)
+	for _, want := range []string{
+		"2 episodes total", "device 1 episode", "cache 0 episodes", "network or shared media 1 episode",
+		"downloaded 1 episode", "shared media reused for 1 episode",
+		"1 episode · 1 operation · 1 operation failed",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("final summary omitted %q:\n%s", want, got)

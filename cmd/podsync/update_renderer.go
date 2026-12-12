@@ -297,18 +297,40 @@ func renderFinalUpdateSummary(snapshot updateProgressSnapshot, unicode bool) str
 	}
 	prepared := snapshot.ReadyOnDevice + snapshot.ReadyRepaired + snapshot.ReadyCache + snapshot.ReadyNetwork
 	if prepared > 0 || snapshot.Selected > 0 {
-		line("Episode availability", fmt.Sprintf("%s total%sdevice %s%srepairs %s%scache %s%snetwork/shared %s", formatCount(prepared), separator, formatCount(snapshot.ReadyOnDevice), separator, formatCount(snapshot.ReadyRepaired), separator, formatCount(snapshot.ReadyCache), separator, formatCount(snapshot.ReadyNetwork)))
+		availability := []string{
+			formatCountUnit(prepared, "episode", "episodes") + " total",
+			"device " + formatCountUnit(snapshot.ReadyOnDevice, "episode", "episodes"),
+			"repairs " + formatCountUnit(snapshot.ReadyRepaired, "episode", "episodes"),
+			"cache " + formatCountUnit(snapshot.ReadyCache, "episode", "episodes"),
+			"network or shared media " + formatCountUnit(snapshot.ReadyNetwork, "episode", "episodes"),
+		}
+		line("Episode availability", strings.Join(availability, separator))
 	}
 	if snapshot.ComparisonComplete && snapshot.Plan.CacheCandidates+snapshot.Plan.DownloadsNeeded+snapshot.LateCacheCandidates+snapshot.LateDownloads == 0 {
 		line("Media retrieval", "none required")
 	} else if snapshot.CacheRetrieved > 0 || snapshot.NetworkDownloaded > 0 || snapshot.SharedMediaReuse > 0 || snapshot.NetworkBytesReceived > 0 {
-		line("Media retrieval", fmt.Sprintf("cache %s%sdownloaded %s%sreused episodes %s%s%s received", formatCount(snapshot.CacheRetrieved), separator, formatCount(snapshot.NetworkDownloaded), separator, formatCount(snapshot.SharedMediaReuse), separator, formatBytes(snapshot.NetworkBytesReceived)))
+		retrieval := []string{
+			"cache " + formatCountUnit(snapshot.CacheRetrieved, "episode", "episodes"),
+			"downloaded " + formatCountUnit(snapshot.NetworkDownloaded, "episode", "episodes"),
+			"shared media reused for " + formatCountUnit(snapshot.SharedMediaReuse, "episode", "episodes"),
+			formatBytes(snapshot.NetworkBytesReceived) + " received",
+		}
+		line("Media retrieval", strings.Join(retrieval, separator))
 	}
 	if snapshot.CacheRetrievalFailures > 0 || snapshot.NetworkDownloadFailures > 0 {
-		line("Retrieval failures", fmt.Sprintf("cache %s%snetwork %s", formatCount(snapshot.CacheRetrievalFailures), separator, formatCount(snapshot.NetworkDownloadFailures)))
+		failures := []string{
+			"cache " + formatCountUnit(snapshot.CacheRetrievalFailures, "episode", "episodes"),
+			"network " + formatCountUnit(snapshot.NetworkDownloadFailures, "episode", "episodes"),
+		}
+		line("Retrieval failures", strings.Join(failures, separator))
 	}
 	if snapshot.ProcessingEpisodesComplete > 0 || snapshot.ProcessingOperationsDone > 0 || snapshot.ProcessingOperationsFailed > 0 {
-		line("Processing", fmt.Sprintf("%s episodes%s%s operations%s%s failed", formatCount(snapshot.ProcessingEpisodesComplete), separator, formatCount(snapshot.ProcessingOperationsDone), separator, formatCount(snapshot.ProcessingOperationsFailed)))
+		processing := []string{
+			formatCountUnit(snapshot.ProcessingEpisodesComplete, "episode", "episodes"),
+			formatCountUnit(snapshot.ProcessingOperationsDone, "operation", "operations"),
+			formatCountUnit(snapshot.ProcessingOperationsFailed, "operation", "operations") + " failed",
+		}
+		line("Processing", strings.Join(processing, separator))
 	}
 	transferSummary := "none required"
 	if snapshot.CopiesCompleted > 0 {

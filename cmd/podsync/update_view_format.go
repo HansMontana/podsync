@@ -116,6 +116,14 @@ func formatCount(value int) string {
 	return output.String()
 }
 
+func formatCountUnit(value int, singular, plural string) string {
+	unit := plural
+	if value == 1 {
+		unit = singular
+	}
+	return formatCount(value) + " " + unit
+}
+
 func elapsed(duration time.Duration) string {
 	if duration < 0 {
 		duration = 0
