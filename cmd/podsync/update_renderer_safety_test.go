@@ -6,6 +6,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	syncpkg "sync"
 	"syscall"
 	"testing"
 	"time"
@@ -119,13 +120,83 @@ func TestUpdateRendererShutdownThenColoredSummaryKeepsTrustedANSI(t *testing.T) 
 func TestLiveFileLabelsSanitizeTerminalControls(t *testing.T) {
 	state := newUpdateProgress(time.Now(), "")
 	state.HandleFile(applicationdevice.FileProgress{
-		Phase: "copy", Started: true, Relative: "Podcasts/日本語\x1b[2J.mp3",
+		Phase: "copy", Started: true, Relative: "Podcasts/a\nb\tc-日本語\x1b[2J.mp3",
 	})
 	view := renderUpdateProgress(state.Snapshot(), 120, 24, ">", progress.New(), false, true)
-	if strings.Contains(view, "\x1b[2J") {
-		t.Fatalf("live filename contains raw terminal control: %q", view)
+	if strings.Contains(view, "\x1b[2J") || strings.ContainsRune(view, '\t') || strings.Contains(view, "Podcasts/a\nb") {
+		t.Fatalf("live filename contains raw terminal control or line break: %q", view)
 	}
-	if !strings.Contains(view, `\u001b[2J`) || !strings.Contains(view, "日本語") {
+	if !strings.Contains(view, `Podcasts/a\nb\tc-日本語\u001b[2J.mp3`) {
 		t.Fatalf("live filename was not safely rendered with Unicode preserved: %q", view)
+	}
+}
+
+type blockedUpdateRendererOutput struct {
+	started     chan struct{}
+	release     chan struct{}
+	startedOnce syncpkg.Once
+	releaseOnce syncpkg.Once
+}
+
+func newBlockedUpdateRendererOutput() *blockedUpdateRendererOutput {
+	return &blockedUpdateRendererOutput{started: make(chan struct{}), release: make(chan struct{})}
+}
+
+func (output *blockedUpdateRendererOutput) Write(value []byte) (int, error) {
+	output.startedOnce.Do(func() { close(output.started) })
+	<-output.release
+	return len(value), nil
+}
+
+func (output *blockedUpdateRendererOutput) unblock() {
+	output.releaseOnce.Do(func() { close(output.release) })
+}
+
+func TestUpdateRendererShutdownIsBoundedForBlockedOutput(t *testing.T) {
+	for _, stopMethod := range []string{"wait", "kill"} {
+		t.Run(stopMethod, func(t *testing.T) {
+			output := newBlockedUpdateRendererOutput()
+			state := newUpdateProgress(time.Now(), "")
+			previousWriter := lipgloss.Writer
+			renderer, err := startUpdateRendererWithOutput(state, output)
+			if err != nil {
+				t.Fatal(err)
+			}
+			renderer.shutdownTimeout = 40 * time.Millisecond
+			t.Cleanup(func() {
+				output.unblock()
+				select {
+				case <-renderer.Done():
+				case <-time.After(time.Second):
+					t.Error("renderer did not finish after blocked output was released")
+				}
+				renderer.restoreColorWriter()
+			})
+			select {
+			case <-output.started:
+			case <-time.After(time.Second):
+				t.Fatal("renderer did not attempt output")
+			}
+
+			started := time.Now()
+			if stopMethod == "wait" {
+				if err := renderer.Wait(); err == nil {
+					t.Fatal("Wait succeeded despite blocked output")
+				}
+			} else {
+				renderer.Kill()
+			}
+			if elapsed := time.Since(started); elapsed > time.Second {
+				t.Fatalf("%s blocked for %s after output stalled", stopMethod, elapsed)
+			}
+			if lipgloss.Writer != previousWriter {
+				t.Fatal("Lip Gloss color writer was not restored after bounded shutdown")
+			}
+			select {
+			case <-renderer.Done():
+				t.Fatal("renderer unexpectedly completed while output remained blocked")
+			default:
+			}
+		})
 	}
 }

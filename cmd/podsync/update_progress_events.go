@@ -323,6 +323,7 @@ func (progress *updateProgress) Finish(err error) {
 	}
 	progress.snapshot.ProcessingEpisodesComplete = len(progress.processedEpisodes)
 	progress.snapshot.ProcessingWaiting = len(progress.waitingProcessing)
+	progress.snapshot.EpisodesNotAttempted = max(0, progress.snapshot.Selected-len(progress.terminalEpisodes))
 	progress.mu.Unlock()
 }
 

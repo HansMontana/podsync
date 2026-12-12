@@ -194,6 +194,33 @@ func TestPreparationReportNamesEpisodeLocalFailureAndReason(t *testing.T) {
 	}
 }
 
+func TestPreparationReportMarksPartialEpisodeFailureAsStopped(t *testing.T) {
+	var output bytes.Buffer
+	report := newSyncPreparationReport(logging.New(&output), 2, nil, false)
+	failedEpisode := catalog.Episode{FeedID: 1, GUID: "unavailable", Title: "Unavailable"}
+	report.Handle(applicationdevice.PreparationEvent{
+		Stage: applicationdevice.PreparationCompared, Total: 2,
+		Summary: applicationdevice.PreparationSummary{DownloadsNeeded: 2},
+	})
+	report.Handle(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationStarted, Total: 2})
+	report.Handle(applicationdevice.PreparationEvent{
+		Stage: applicationdevice.PreparationEpisodeSkipped, Episode: failedEpisode,
+		Err: errors.New("network unavailable"),
+	})
+	report.Handle(applicationdevice.PreparationEvent{
+		Stage:   applicationdevice.PreparationEpisodeReady,
+		Episode: catalog.Episode{FeedID: 1, GUID: "ready", Title: "Ready"},
+		Action:  applicationdevice.PreparationOnDevice,
+	})
+	report.Finish(partialCompletion(errors.New("one episode unavailable")))
+
+	if got := output.String(); !strings.Contains(got, "Episode preparation stopped") {
+		t.Fatalf("partial episode failure was not reported as stopped:\n%s", got)
+	} else if strings.Contains(got, "Episode preparation complete") {
+		t.Fatalf("partial episode failure was reported as complete:\n%s", got)
+	}
+}
+
 func TestPreparationAcquisitionMessagesCountOnlyCacheAndDownloads(t *testing.T) {
 	var output bytes.Buffer
 	report := newSyncPreparationReport(logging.New(&output), 1203, map[int64]string{1: "News"}, false)

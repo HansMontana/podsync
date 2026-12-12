@@ -19,14 +19,17 @@ import (
 )
 
 const updateRenderInterval = 150 * time.Millisecond
+const updateRendererShutdownTimeout = 3 * time.Second
 
 type updateRenderer struct {
-	program      *tea.Program
-	done         chan struct{}
-	errMu        syncpkg.RWMutex
-	runErr       error
-	restoredOnce syncpkg.Once
-	oldWriter    *colorprofile.Writer
+	program         *tea.Program
+	done            chan struct{}
+	errMu           syncpkg.RWMutex
+	runErr          error
+	killOnce        syncpkg.Once
+	restoredOnce    syncpkg.Once
+	oldWriter       *colorprofile.Writer
+	shutdownTimeout time.Duration
 }
 
 type updateProgressModel struct {
@@ -45,12 +48,16 @@ type updateProgressModel struct {
 type updateRefreshMsg struct{}
 
 func startUpdateRenderer(progressState *updateProgress) (*updateRenderer, error) {
-	profile := colorprofile.Detect(os.Stderr, os.Environ())
+	return startUpdateRendererWithOutput(progressState, os.Stderr)
+}
+
+func startUpdateRendererWithOutput(progressState *updateProgress, output io.Writer) (*updateRenderer, error) {
+	profile := colorprofile.Detect(output, os.Environ())
 	if os.Getenv("NO_COLOR") != "" {
 		profile = colorprofile.ASCII
 	}
 	oldWriter := lipgloss.Writer
-	lipgloss.Writer = colorprofile.NewWriter(os.Stderr, os.Environ())
+	lipgloss.Writer = colorprofile.NewWriter(output, os.Environ())
 	lipgloss.Writer.Profile = profile
 
 	ready := make(chan struct{})
@@ -73,12 +80,15 @@ func startUpdateRenderer(progressState *updateProgress) (*updateRenderer, error)
 	program := tea.NewProgram(
 		model,
 		tea.WithInput(nil),
-		tea.WithOutput(os.Stderr),
+		tea.WithOutput(output),
 		tea.WithColorProfile(profile),
 		tea.WithFPS(8),
 		tea.WithoutSignalHandler(),
 	)
-	renderer := &updateRenderer{program: program, done: make(chan struct{}), oldWriter: oldWriter}
+	renderer := &updateRenderer{
+		program: program, done: make(chan struct{}),
+		oldWriter: oldWriter, shutdownTimeout: updateRendererShutdownTimeout,
+	}
 	go func() {
 		_, err := program.Run()
 		renderer.errMu.Lock()
@@ -97,9 +107,7 @@ func startUpdateRenderer(progressState *updateProgress) (*updateRenderer, error)
 		}
 		return nil, fmt.Errorf("start progress renderer: %w", err)
 	case <-time.After(5 * time.Second):
-		program.Kill()
-		<-renderer.done
-		renderer.restoreColorWriter()
+		renderer.Kill()
 		return nil, fmt.Errorf("progress renderer did not initialize")
 	}
 }
@@ -121,25 +129,49 @@ func (renderer *updateRenderer) Err() error {
 }
 
 func (renderer *updateRenderer) Kill() {
-	renderer.program.Kill()
-	<-renderer.done
+	select {
+	case <-renderer.done:
+		renderer.restoreColorWriter()
+		return
+	default:
+	}
+	renderer.requestKill()
+	timer := time.NewTimer(renderer.shutdownTimeout)
+	defer timer.Stop()
+	select {
+	case <-renderer.done:
+	case <-timer.C:
+	}
 	renderer.restoreColorWriter()
 }
 
 func (renderer *updateRenderer) Wait() error {
+	timer := time.NewTimer(renderer.shutdownTimeout)
+	defer timer.Stop()
 	select {
 	case <-renderer.done:
 		renderer.restoreColorWriter()
 		return renderer.Err()
-	case <-time.After(3 * time.Second):
-		renderer.program.Kill()
-		<-renderer.done
+	case <-timer.C:
+		select {
+		case <-renderer.done:
+			renderer.restoreColorWriter()
+			return renderer.Err()
+		default:
+		}
+		renderer.requestKill()
 		renderer.restoreColorWriter()
 		if err := renderer.Err(); err != nil {
 			return fmt.Errorf("stop progress renderer: %w", err)
 		}
 		return fmt.Errorf("progress renderer did not shut down")
 	}
+}
+
+func (renderer *updateRenderer) requestKill() {
+	renderer.killOnce.Do(func() {
+		go renderer.program.Kill()
+	})
 }
 
 func (renderer *updateRenderer) restoreColorWriter() {
@@ -308,6 +340,9 @@ func renderFinalUpdateSummary(snapshot updateProgressSnapshot, unicode bool) str
 	}
 	if snapshot.EpisodesSkipped > 0 || snapshot.EpisodesFailed > 0 {
 		line("Episodes unavailable", fmt.Sprintf("%s skipped%s%s failed", formatCount(snapshot.EpisodesSkipped), separator, formatCount(snapshot.EpisodesFailed)))
+	}
+	if snapshot.EpisodesNotAttempted > 0 {
+		line("Not attempted", formatCount(snapshot.EpisodesNotAttempted))
 	}
 	if snapshot.Warnings > 0 {
 		line("Warnings", fmt.Sprintf("%d; details follow", snapshot.Warnings))

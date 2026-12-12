@@ -276,7 +276,7 @@ func (report *syncPreparationReport) Finish(err error) {
 		return
 	}
 	notAttempted := report.total - len(report.terminal)
-	if err != nil && (report.failed > 0 || notAttempted > 0) {
+	if err != nil && (report.failed > 0 || report.skippedFailures > 0 || report.operationsFailed > 0 || notAttempted > 0) {
 		report.logger.Warn("Episode preparation stopped")
 		report.logAcquisitionSummary(report.logger.Warn)
 		report.logOutcomeSummary(report.logger.Warn)

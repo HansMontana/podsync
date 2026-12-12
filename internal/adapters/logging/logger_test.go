@@ -103,13 +103,13 @@ func TestLoggerRedactsURLsAndEscapesControlCharacters(t *testing.T) {
 
 func TestLoggerRedactsCredentialAssignments(t *testing.T) {
 	var output bytes.Buffer
-	New(&output).Error(`unknown option --access-token=top-secret Authorization: Bearer abc123`)
-	for _, secret := range []string{"top-secret", "Bearer abc123"} {
+	New(&output).Error(`unknown options --token=top-secret --password hunter2 --api-key='quoted secret value' --access-token="quoted token" --client-secret="quoted \"hidden\" payload" Authorization: Bearer abc123`)
+	for _, secret := range []string{"top-secret", "hunter2", "quoted secret value", "quoted token", "hidden", "payload", "Bearer abc123"} {
 		if strings.Contains(output.String(), secret) {
 			t.Fatalf("diagnostic retained credential %q: %s", secret, output.String())
 		}
 	}
-	for _, want := range []string{"--access-token=<redacted>", "Authorization: <redacted>"} {
+	for _, want := range []string{"--token=<redacted>", "--password <redacted>", "--api-key=<redacted>", "--access-token=<redacted>", "Authorization: <redacted>"} {
 		if !strings.Contains(output.String(), want) {
 			t.Errorf("diagnostic does not contain %q: %s", want, output.String())
 		}

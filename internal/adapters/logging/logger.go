@@ -51,7 +51,7 @@ func (l *Logger) write(level, message string) {
 }
 
 var urlPattern = regexp.MustCompile(`(?i)https?://[^\s<>"']+`)
-var sensitiveAssignmentPattern = regexp.MustCompile(`(?i)(--?[a-z0-9][a-z0-9_-]*(token|password|secret|credential|api[-_]?key|authorization)[a-z0-9_-]*)(=|\s+)("[^"]*"|'[^']*'|[^\s,;]+)`)
+var sensitiveAssignmentPattern = regexp.MustCompile(`(?i)((?:--?)?[a-z0-9_-]*(?:token|password|secret|credential|api[-_]?key|authorization)[a-z0-9_-]*)(=|\s+)("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s,;]+)`)
 var sensitiveHeaderPattern = regexp.MustCompile(`(?i)((authorization|cookie|set-cookie|x-api-key):\s*)[^\r\n]+`)
 
 // RedactURLs removes URL credentials, queries, and fragments from diagnostic
@@ -74,7 +74,7 @@ func RedactURLs(message string) string {
 // RedactSensitiveAssignments removes common credential values from diagnostic
 // flag and header text.
 func RedactSensitiveAssignments(message string) string {
-	message = sensitiveAssignmentPattern.ReplaceAllString(message, `${1}${3}<redacted>`)
+	message = sensitiveAssignmentPattern.ReplaceAllString(message, `${1}${2}<redacted>`)
 	return sensitiveHeaderPattern.ReplaceAllString(message, `${1}<redacted>`)
 }
 

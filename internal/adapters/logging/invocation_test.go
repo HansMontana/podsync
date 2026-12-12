@@ -100,6 +100,7 @@ func TestInvocationLogCreatesUniquePrivateFilesAndStreamsDiagnostics(t *testing.
 	}
 
 	first.Logger().WithComponent("download").Warn("fetch https://reader:password@example.com/audio?token=secret#fragment \x1b[31m")
+	first.Logger().WithComponent("credentials").Warn(`command failed: --token=top-secret --password hunter2 --api-key='quoted secret value'`)
 	if err := first.Finish("success", 1250*time.Millisecond); err != nil {
 		t.Fatal(err)
 	}
@@ -116,9 +117,14 @@ func TestInvocationLogCreatesUniquePrivateFilesAndStreamsDiagnostics(t *testing.
 			t.Errorf("log does not contain %q:\n%s", want, text)
 		}
 	}
-	for _, secret := range []string{"password", "token=secret", "fragment"} {
+	for _, secret := range []string{"reader:password", "token=secret", "fragment"} {
 		if strings.Contains(text, secret) {
 			t.Errorf("log contains redacted value %q: %s", secret, text)
+		}
+	}
+	for _, secret := range []string{"top-secret", "hunter2", "quoted secret value"} {
+		if strings.Contains(text, secret) || strings.Contains(console.String(), secret) {
+			t.Errorf("invocation output retained credential %q; file=%s console=%s", secret, text, console.String())
 		}
 	}
 	if strings.ContainsRune(text, '\x1b') {
