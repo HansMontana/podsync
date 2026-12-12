@@ -181,7 +181,12 @@ func runUpdate(ctx context.Context, options updateOptions) error {
 	if progressState != nil {
 		progressState.SetStage("Verifying device contents")
 	}
-	verified, err := verifyDevice(resolvedRoot)
+	var verified int
+	if progressState != nil {
+		verified, err = verifyDeviceWithProgress(ctx, resolvedRoot, progressState.HandleFile)
+	} else {
+		verified, err = verifyDevice(resolvedRoot)
+	}
 	if err != nil {
 		return fmt.Errorf("update verification: %w", err)
 	}

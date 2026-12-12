@@ -15,6 +15,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/HansMontana/podsync/internal/adapters/logging"
 	"github.com/charmbracelet/colorprofile"
+	"github.com/charmbracelet/x/ansi"
 )
 
 const updateRenderInterval = 150 * time.Millisecond
@@ -32,6 +33,7 @@ type updateProgressModel struct {
 	progress  *updateProgress
 	spinner   spinner.Model
 	bar       progress.Model
+	bars      map[string]progress.Model
 	width     int
 	height    int
 	ready     chan struct{}
@@ -56,16 +58,18 @@ func startUpdateRenderer(progressState *updateProgress) (*updateRenderer, error)
 	if profile > colorprofile.ASCII {
 		activitySpinner.Style = lipgloss.NewStyle().Foreground(lipgloss.Color("6"))
 	}
+	unicode := terminalUsesUTF8()
 	model := updateProgressModel{
 		progress:  progressState,
 		spinner:   activitySpinner,
-		bar:       progress.New(progress.WithoutPercentage(), progress.WithFillCharacters('=', '.')),
+		bar:       newUpdateProgressBar(unicode),
+		bars:      make(map[string]progress.Model),
 		width:     80,
 		height:    24,
 		ready:     ready,
 		readyOnce: &syncpkg.Once{},
 		colors:    profile > colorprofile.ASCII,
-		unicode:   terminalUsesUTF8(),
+		unicode:   unicode,
 	}
 	program := tea.NewProgram(
 		model,
@@ -99,6 +103,14 @@ func startUpdateRenderer(progressState *updateProgress) (*updateRenderer, error)
 		renderer.restoreColorWriter()
 		return nil, fmt.Errorf("progress renderer did not initialize")
 	}
+}
+
+func newUpdateProgressBar(unicode bool) progress.Model {
+	full, empty := '#', '-'
+	if unicode {
+		full, empty = '━', '─'
+	}
+	return progress.New(progress.WithFillCharacters(full, empty))
 }
 
 func (renderer *updateRenderer) Done() <-chan struct{} { return renderer.done }
@@ -138,6 +150,34 @@ func (renderer *updateRenderer) restoreColorWriter() {
 func runUpdateWithRenderer(ctx context.Context, options updateOptions, progressState *updateProgress, renderer *updateRenderer, invocation *logging.InvocationLog) error {
 	runDone := make(chan error, 1)
 	go func() { runDone <- runUpdate(withUpdateProgress(ctx, progressState), options) }()
+	phaseTicker := time.NewTicker(updateRenderInterval)
+	defer phaseTicker.Stop()
+	phaseIndex := 0
+	printCompletedPhases := func() {
+		snapshot := progressState.Snapshot()
+		phases := snapshot.CompletedPhases
+		for phaseIndex < len(phases) {
+			phase := phases[phaseIndex]
+			marker := "+"
+			color := "green"
+			if terminalUsesUTF8() {
+				marker = "✓"
+			}
+			if phase.Warnings > 0 {
+				marker = "!"
+				color = "yellow"
+				if terminalUsesUTF8() {
+					marker = "⚠"
+				}
+			}
+			line := styled(marker+" "+phase.Name, color, false, terminalColorsEnabled())
+			if snapshot.TerminalWidth > 0 {
+				line = ansi.Truncate(line, snapshot.TerminalWidth, progressEllipsis(terminalUsesUTF8()))
+			}
+			renderer.program.Println(line)
+			phaseIndex++
+		}
+	}
 
 	for {
 		select {
@@ -146,17 +186,20 @@ func runUpdateWithRenderer(ctx context.Context, options updateOptions, progressS
 				progressState.AddWarning("Persistent log write failed; diagnostic log may be incomplete")
 			}
 			progressState.Finish(err)
+			printCompletedPhases()
 			if renderErr := renderer.Wait(); renderErr != nil {
 				setCommandOutputMode(logging.OutputMirror)
 				setCommandInteractive(false)
 				commandLogger("update").Warn("Terminal progress stopped: " + renderErr.Error())
-				printPlainUpdateSummary(progressState.Snapshot())
 			} else if invocation.FileError() != nil {
 				setCommandOutputMode(logging.OutputMirror)
 				setCommandInteractive(false)
 				commandLogger("update").Warn("Persistent invocation log is incomplete; subsequent diagnostics are written to stderr")
 			}
+			printPlainUpdateSummary(progressState.Snapshot())
 			return err
+		case <-phaseTicker.C:
+			printCompletedPhases()
 		case <-invocation.FileFailure():
 			renderer.Kill()
 			setCommandOutputMode(logging.OutputMirror)
@@ -187,31 +230,115 @@ func printPlainUpdateSummary(snapshot updateProgressSnapshot) {
 	if commandQuiet() {
 		return
 	}
+	_, _ = io.WriteString(commandDiagnosticOutput(), renderFinalUpdateSummary(snapshot, terminalUsesUTF8()))
+}
+
+func renderFinalUpdateSummary(snapshot updateProgressSnapshot, unicode bool) string {
 	var output strings.Builder
-	separator := progressSeparator(terminalUsesUTF8())
-	fmt.Fprintf(&output, "\npodsync%s%s\n", separator, snapshot.Outcome)
-	if snapshot.FeedTotal > 0 {
-		fmt.Fprintf(&output, "Feeds: %d/%d succeeded", snapshot.FeedsSucceeded, snapshot.FeedTotal)
-		if snapshot.FeedFailures > 0 {
-			fmt.Fprintf(&output, "%s%d failed", separator, snapshot.FeedFailures)
+	separator := progressSeparator(unicode)
+	width := snapshot.TerminalWidth
+	if width < 1 {
+		width = 80
+	}
+	device := snapshot.Device
+	if device == "" {
+		device = "iPod"
+	}
+	status := "!"
+	if unicode {
+		status = "⚠"
+	}
+	if strings.Contains(snapshot.Outcome, "failed") {
+		status = "x"
+		if unicode {
+			status = "✗"
 		}
-		output.WriteByte('\n')
+	} else if snapshot.Outcome == "Update complete" {
+		status = "+"
+		if unicode {
+			status = "✓"
+		}
 	}
-	if snapshot.Selected > 0 {
-		fmt.Fprintf(&output, "Episodes: %d selected%s%d compared\n", snapshot.Selected, separator, snapshot.Compared)
-		fmt.Fprintf(&output, "Media: cache %d%sdownloaded %d%sshared reuse %d\n", snapshot.CacheRetrieved, separator, snapshot.NetworkDownloaded, separator, snapshot.SharedMediaReuse)
-		fmt.Fprintf(&output, "Ready: cache %d%snetwork %d%son device %d%srepaired %d\n", snapshot.ReadyCache, separator, snapshot.ReadyNetwork, separator, snapshot.ReadyOnDevice, separator, snapshot.ReadyRepaired)
+	status = styled(status, outcomeColor(snapshot.Outcome), true, terminalColorsEnabled())
+	output.WriteByte('\n')
+	for _, titleLine := range strings.Split(ansi.Wrap("podsync"+separator+device, width, "/_-"), "\n") {
+		fmt.Fprintf(&output, "%s\n", titleLine)
 	}
-	fmt.Fprintf(&output, "Media processing: %d episodes complete%s%d operations complete%s%d failed\n", snapshot.ProcessingEpisodesComplete, separator, snapshot.ProcessingOperationsDone, separator, snapshot.ProcessingOperationsFailed)
-	fmt.Fprintf(&output, "Transferred files: %d\n", snapshot.CopiesCompleted)
+	fmt.Fprintf(&output, "%s %s\n", status, snapshot.Outcome)
+	line := func(label, value string) {
+		if label == "Log:" {
+			fmt.Fprintf(&output, "  %-18s %s\n", label, value)
+			return
+		}
+		wrapped := ansi.Wrap(fmt.Sprintf("%-18s %s", label, value), max(1, width-2), "/_-")
+		for _, wrappedLine := range strings.Split(wrapped, "\n") {
+			fmt.Fprintf(&output, "  %s\n", wrappedLine)
+		}
+	}
+	if snapshot.FeedTotal > 0 {
+		line("Feeds", fmt.Sprintf("%s refreshed%s%s failed", formatCount(snapshot.FeedsSucceeded), separator, formatCount(snapshot.FeedFailures)))
+	}
+	if snapshot.Selected > 0 || snapshot.ComparisonTotal > 0 {
+		line("Episodes", fmt.Sprintf("%s selected%s%s compared", formatCount(snapshot.Selected), separator, formatCount(snapshot.Compared)))
+	}
+	prepared := snapshot.ReadyOnDevice + snapshot.ReadyRepaired + snapshot.ReadyCache + snapshot.ReadyNetwork
+	if prepared > 0 || snapshot.Selected > 0 {
+		line("Prepared episodes", fmt.Sprintf("%s total%sdevice %s%srepairs %s%scache %s%snetwork/shared %s", formatCount(prepared), separator, formatCount(snapshot.ReadyOnDevice), separator, formatCount(snapshot.ReadyRepaired), separator, formatCount(snapshot.ReadyCache), separator, formatCount(snapshot.ReadyNetwork)))
+	}
+	if snapshot.ComparisonComplete && snapshot.Plan.CacheCandidates+snapshot.Plan.DownloadsNeeded+snapshot.LateCacheCandidates+snapshot.LateDownloads == 0 {
+		line("Media retrieval", "none required")
+	} else if snapshot.CacheRetrieved > 0 || snapshot.NetworkDownloaded > 0 || snapshot.SharedMediaReuse > 0 || snapshot.NetworkBytesReceived > 0 {
+		line("Physical retrievals", fmt.Sprintf("cache %s%snetwork %s%sshared episodes %s%s%s received", formatCount(snapshot.CacheRetrieved), separator, formatCount(snapshot.NetworkDownloaded), separator, formatCount(snapshot.SharedMediaReuse), separator, formatBytes(snapshot.NetworkBytesReceived)))
+	}
+	if snapshot.CacheRetrievalFailures > 0 || snapshot.NetworkDownloadFailures > 0 {
+		line("Retrieval failures", fmt.Sprintf("cache %s%snetwork %s", formatCount(snapshot.CacheRetrievalFailures), separator, formatCount(snapshot.NetworkDownloadFailures)))
+	}
+	if snapshot.ProcessingEpisodesComplete > 0 || snapshot.ProcessingOperationsDone > 0 || snapshot.ProcessingOperationsFailed > 0 {
+		line("Processing", fmt.Sprintf("%s episodes%s%s operations%s%s failed", formatCount(snapshot.ProcessingEpisodesComplete), separator, formatCount(snapshot.ProcessingOperationsDone), separator, formatCount(snapshot.ProcessingOperationsFailed)))
+	}
+	line("Transferred files", fmt.Sprintf("%s · %s", formatCount(snapshot.CopiesCompleted), formatBytes(snapshot.DeviceBytesCopied)))
+	if snapshot.PlaylistsTotal > 0 {
+		line("Playlists", fmt.Sprintf("%s/%s written", formatCount(snapshot.PlaylistsWritten), formatCount(snapshot.PlaylistsTotal)))
+	}
+	if snapshot.DeletesTotal > 0 {
+		line("Removed files", fmt.Sprintf("%s/%s", formatCount(snapshot.DeletesCompleted), formatCount(snapshot.DeletesTotal)))
+	}
+	if snapshot.ManifestState != "" {
+		line("Manifest", snapshot.ManifestState)
+	}
+	if snapshot.SignatureState != "" {
+		line("Delivery state", snapshot.SignatureState)
+	}
+	if snapshot.DeviceStateState != "" {
+		line("Device state", snapshot.DeviceStateState)
+	}
+	if snapshot.VerificationComplete || snapshot.VerifiedFiles > 0 || snapshot.VerificationTotal > 0 {
+		line("Verified files", fmt.Sprintf("%s/%s", formatCount(snapshot.VerifiedFiles), formatCount(max(snapshot.VerificationTotal, snapshot.VerifiedFiles))))
+	}
+	if snapshot.TagCacheState != "" {
+		line("Rockbox TagCache", snapshot.TagCacheState)
+	}
+	if snapshot.EpisodesSkipped > 0 || snapshot.EpisodesFailed > 0 {
+		line("Episodes unavailable", fmt.Sprintf("%s skipped%s%s failed", formatCount(snapshot.EpisodesSkipped), separator, formatCount(snapshot.EpisodesFailed)))
+	}
 	if snapshot.Warnings > 0 {
-		fmt.Fprintf(&output, "Warnings: %d\n", snapshot.Warnings)
+		line("Warnings", fmt.Sprintf("%d; details follow", snapshot.Warnings))
+		for _, warning := range takeStrings(snapshot.WarningExamples, 2) {
+			fmt.Fprintf(&output, "    %s\n", warning)
+		}
 	}
-	fmt.Fprintf(&output, "Duration: %s\n", snapshot.Duration.Round(time.Second))
+	if snapshot.FinalError != "" {
+		line("Error", snapshot.FinalError)
+	}
+	line("Duration", snapshot.Duration.Round(time.Second).String())
 	if snapshot.LogPath != "" {
-		fmt.Fprintf(&output, "Log: %s\n", snapshot.LogPath)
+		line("Log:", snapshot.LogPath)
 	}
-	_, _ = io.WriteString(commandDiagnosticOutput(), logging.SanitizeTerminalText(output.String()))
+	return logging.SanitizeTerminalText(output.String())
+}
+
+func terminalColorsEnabled() bool {
+	return os.Getenv("NO_COLOR") == "" && colorprofile.Detect(os.Stderr, os.Environ()) > colorprofile.ASCII
 }
 
 func (model updateProgressModel) Init() tea.Cmd {
@@ -222,25 +349,68 @@ func (model updateProgressModel) Init() tea.Cmd {
 func (model updateProgressModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 	var spinnerCommand tea.Cmd
 	model.spinner, spinnerCommand = model.spinner.Update(message)
-	var barCommand tea.Cmd
-	model.bar, barCommand = model.bar.Update(message)
+	commands := make([]tea.Cmd, 0, len(model.bars)+3)
+	if spinnerCommand != nil {
+		commands = append(commands, spinnerCommand)
+	}
+	for key, bar := range model.bars {
+		updated, command := bar.Update(message)
+		model.bars[key] = updated
+		if command != nil {
+			commands = append(commands, command)
+		}
+	}
 	switch message.(type) {
 	case tea.WindowSizeMsg:
 		size := message.(tea.WindowSizeMsg)
 		model.width, model.height = size.Width, size.Height
+		model.progress.SetTerminalSize(size.Width, size.Height)
 	case updateRefreshMsg:
-		if model.progress.Snapshot().Finished {
+		snapshot := model.progress.Snapshot()
+		if snapshot.Finished {
 			return model, tea.Quit
 		}
-		return model, tea.Batch(spinnerCommand, barCommand, model.refresh())
+		commands = append(commands, model.updateBars(snapshot)...)
+		commands = append(commands, model.refresh())
 	}
-	return model, tea.Batch(spinnerCommand, barCommand)
+	return model, tea.Batch(commands...)
 }
 
 func (model updateProgressModel) View() tea.View {
-	view := tea.NewView(renderUpdateProgress(model.progress.Snapshot(), model.width, model.height, model.spinner.View(), model.bar, model.colors, model.unicode))
+	view := tea.NewView(renderUpdateProgressWithBars(model.progress.Snapshot(), model.width, model.height, model.spinner.View(), model.bar, model.bars, model.colors, model.unicode))
 	view.AltScreen = false
 	return view
+}
+
+func (model *updateProgressModel) updateBars(snapshot updateProgressSnapshot) []tea.Cmd {
+	if model.bars == nil {
+		model.bars = make(map[string]progress.Model)
+	}
+	rows := updateProgressRows(snapshot)
+	active := make(map[string]struct{}, len(rows))
+	commands := make([]tea.Cmd, 0, len(rows))
+	for _, row := range rows {
+		if !row.hasProgress || row.state != updateRowActive {
+			continue
+		}
+		active[row.key] = struct{}{}
+		bar, exists := model.bars[row.key]
+		if !exists {
+			bar = newUpdateProgressBar(model.unicode)
+		}
+		if bar.Percent() != row.fraction {
+			if command := bar.SetPercent(row.fraction); command != nil {
+				commands = append(commands, command)
+			}
+		}
+		model.bars[row.key] = bar
+	}
+	for key := range model.bars {
+		if _, exists := active[key]; !exists {
+			delete(model.bars, key)
+		}
+	}
+	return commands
 }
 
 func (model updateProgressModel) refresh() tea.Cmd {

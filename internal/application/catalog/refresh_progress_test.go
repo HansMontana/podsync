@@ -47,7 +47,7 @@ func TestRefreshFeedsReportsStartAndCompletionBeforeSlowFeedFinishes(t *testing.
 	for range 2 {
 		select {
 		case event := <-startedEvents:
-			if event.FeedID == 2 && event.Total == 2 {
+			if event.FeedID == 2 && event.FeedName == "two" && event.Total == 2 {
 				startedSlowFeed = true
 			}
 		case <-time.After(5 * time.Second):

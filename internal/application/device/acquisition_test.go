@@ -435,7 +435,7 @@ func (operations *stagingSizeMediaOperations) AcquireEpisode(_ context.Context, 
 	return deviceport.DownloadedMedia{Path: file.Name(), Source: deviceport.MediaSourceNetwork}, false, nil
 }
 
-func (*stagingSizeMediaOperations) PrepareEpisode(_ context.Context, _ catalog.Episode, _ string, acquired deviceport.DownloadedMedia) (deviceport.DownloadedMedia, bool, error) {
+func (*stagingSizeMediaOperations) PrepareEpisode(_ context.Context, _ catalog.Episode, _ string, acquired deviceport.DownloadedMedia, _ deviceport.MediaProcessingReporter) (deviceport.DownloadedMedia, bool, error) {
 	return acquired, false, nil
 }
 

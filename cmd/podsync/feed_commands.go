@@ -76,7 +76,11 @@ func reconcileDeviceWithLockContext(ctx context.Context, deviceRoot, configPath 
 	logger := commandLogger("feed")
 	progressState := updateProgressFromContext(ctx)
 	if progressState != nil {
-		progressState.SetStage("Loading device configuration")
+		stage := "Loading device configuration"
+		if _, statErr := os.Lstat((devicefs.Layout{Root: deviceRoot}).PendingSyncConfigPath()); statErr == nil {
+			stage = "Recovering pending device state"
+		}
+		progressState.SetStage(stage)
 	}
 	logger.Info("Opening device state")
 	openStarted := time.Now()

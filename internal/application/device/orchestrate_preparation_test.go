@@ -417,7 +417,7 @@ func (operations *classifiedMediaOperations) NeedsNormalization(_ string, episod
 	return episode.GUID == operations.needsNormalizeGUID, nil
 }
 
-func (operations *classifiedMediaOperations) PrepareEpisode(_ context.Context, _ catalog.Episode, _ string, acquired deviceport.DownloadedMedia) (deviceport.DownloadedMedia, bool, error) {
+func (operations *classifiedMediaOperations) PrepareEpisode(_ context.Context, _ catalog.Episode, _ string, acquired deviceport.DownloadedMedia, _ deviceport.MediaProcessingReporter) (deviceport.DownloadedMedia, bool, error) {
 	return acquired, false, nil
 }
 
@@ -478,7 +478,7 @@ func (operations orderedMediaOperations) DownloadEpisode(_ context.Context, _ *h
 func (orderedMediaOperations) NeedsNormalization(string, catalog.Episode) (bool, error) {
 	return false, nil
 }
-func (orderedMediaOperations) PrepareEpisode(_ context.Context, _ catalog.Episode, _ string, acquired deviceport.DownloadedMedia) (deviceport.DownloadedMedia, bool, error) {
+func (orderedMediaOperations) PrepareEpisode(_ context.Context, _ catalog.Episode, _ string, acquired deviceport.DownloadedMedia, _ deviceport.MediaProcessingReporter) (deviceport.DownloadedMedia, bool, error) {
 	return acquired, false, nil
 }
 

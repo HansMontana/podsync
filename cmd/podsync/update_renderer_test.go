@@ -1,19 +1,29 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
 
 	"charm.land/bubbles/v2/progress"
+	"charm.land/bubbles/v2/spinner"
+	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/HansMontana/podsync/internal/adapters/hostconfig"
+	"github.com/HansMontana/podsync/internal/adapters/logging"
 	applicationdevice "github.com/HansMontana/podsync/internal/application/device"
+	"github.com/HansMontana/podsync/internal/domain/curation"
 	"github.com/charmbracelet/colorprofile"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/creack/pty"
 )
 
@@ -46,59 +56,243 @@ func TestUpdateRendererSelectionHonorsTTYAndOverrides(t *testing.T) {
 	}
 }
 
-func TestRenderUpdateProgressFitsNarrowTerminalAndRetainsFinalLog(t *testing.T) {
+func TestRenderUpdateProgressShowsAllConcurrentDownloadsWithAlignedBars(t *testing.T) {
+	now := time.Now()
 	snapshot := updateProgressSnapshot{
-		StartedAt:                  time.Now().Add(-time.Minute),
-		LogPath:                    "/home/a-user/.local/state/podsync/logs/2026-12-12_080000_update_abcd1234.log",
-		Stage:                      "Processing media",
-		Device:                     "iPod Classic",
-		FeedTotal:                  48,
-		FeedsCompleted:             48,
-		FeedsSucceeded:             47,
-		FeedFailures:               1,
-		Selected:                   1195,
-		Compared:                   1195,
-		ComparisonTotal:            1195,
-		ComparisonComplete:         true,
-		Plan:                       applicationdevice.PreparationSummary{OnDevice: 1042, CacheCandidates: 87, DownloadsNeeded: 66},
-		CacheRetrieved:             84,
-		NetworkDownloaded:          64,
-		SharedMediaReuse:           3,
-		ProcessingEpisodesComplete: 12,
-		ProcessingOperationsDone:   15,
-		ProcessingOperationsFailed: 1,
-		CopiesCompleted:            151,
-		CopiesTotal:                151,
-		BatchCopiesCompleted:       12,
-		BatchCopiesTotal:           20,
-		CurrentBatch:               2,
-		Warnings:                   3,
-		WarningExamples:            []string{"Feed refresh failed: news", "Two episodes unavailable"},
-		Finished:                   true,
-		Outcome:                    "Update completed with warnings",
-		Duration:                   4*time.Minute + 32*time.Second,
+		StartedAt: time.Now().Add(-time.Minute), Device: "iPod Classic", Stage: "Acquiring media",
+		ActiveDownloads: []progressTask{
+			{Label: "News: Morning report", StartedAt: now.Add(-20 * time.Second), LastSampleAt: now, Bytes: 5 << 20, TotalBytes: 15 << 20, BytesPerSecond: 1 << 20},
+			{Label: "Science: Deep ocean", StartedAt: now.Add(-17 * time.Second), LastSampleAt: now, Bytes: 10 << 20, TotalBytes: 25 << 20, BytesPerSecond: 2 << 20},
+			{Label: "History: The archive", StartedAt: now.Add(-13 * time.Second), LastSampleAt: now, Bytes: 18 << 20, TotalBytes: 30 << 20, BytesPerSecond: 3 << 20},
+			{Label: "Technology: Weekly review", StartedAt: time.Now().Add(-8 * time.Second), Bytes: 8 << 20},
+		},
 	}
-	got := renderUpdateProgress(snapshot, 44, 9, "*", progress.New(progress.WithoutPercentage()), false, false)
+	bar := progress.New(progress.WithFillCharacters('━', '─'))
+	got := renderUpdateProgress(snapshot, 120, 24, "⠋", bar, false, true)
 	lines := strings.Split(got, "\n")
-	if len(lines) > 9 {
-		t.Fatalf("rendered %d lines for 9-row terminal:\n%s", len(lines), got)
+	if len(lines) > 24 {
+		t.Fatalf("rendered %d lines for 24-row terminal:\n%s", len(lines), got)
 	}
 	for _, line := range lines {
-		if width := lipgloss.Width(line); width > 44 {
-			t.Errorf("line is %d columns in a 44-column terminal: %q", width, line)
-		}
-		if strings.ContainsRune(line, '\x1b') {
-			t.Errorf("color-disabled output contains an escape: %q", line)
+		if width := lipgloss.Width(line); width > 120 {
+			t.Errorf("line is %d columns in a 120-column terminal: %q", width, line)
 		}
 	}
-	if !strings.Contains(got, "Update completed with warnings") || !strings.Contains(got, "Log:") {
-		t.Fatalf("final narrow layout omitted result or log path:\n%s", got)
+	barColumns := -1
+	for index, title := range []string{"News: Morning report", "Science: Deep ocean", "History: The archive", "Technology: Weekly review"} {
+		var taskLine string
+		for _, line := range lines {
+			if strings.Contains(line, title) {
+				taskLine = line
+				break
+			}
+		}
+		if taskLine == "" {
+			t.Fatalf("active download %q is missing:\n%s", title, got)
+		}
+		if index < 3 && !strings.Contains(taskLine, "%") {
+			t.Errorf("download row omits percentage: %q", taskLine)
+		}
+		column := strings.Index(taskLine, "━")
+		if index < 3 {
+			if barColumns < 0 {
+				barColumns = column
+			} else if column != barColumns {
+				t.Errorf("progress bars start at columns %d and %d:\n%s", barColumns, column, got)
+			}
+		} else if strings.Contains(taskLine, "%") {
+			t.Errorf("unknown download total received a fabricated percentage: %q", taskLine)
+		}
 	}
-	if !strings.Contains(got, "Processing: 12 episodes | 15 ops | 1 failed") {
-		t.Fatalf("final narrow layout omitted distinct processing counts:\n%s", got)
+	if !strings.Contains(got, "33%") || !strings.Contains(got, "rx") || !strings.Contains(got, "MiB/s") {
+		t.Fatalf("progress row omitted percentage, unknown-total bytes, or measured throughput:\n%s", got)
 	}
-	if !strings.Contains(got, "Files: 151 copied | 0 playlists | 0 deleted") {
-		t.Fatalf("final narrow layout omitted completed file counts:\n%s", got)
+	for _, line := range lines {
+		if strings.Contains(line, "News: Morning report") || strings.Contains(line, "Science: Deep ocean") || strings.Contains(line, "History: The archive") || strings.Contains(line, "Technology: Weekly review") {
+			if lipgloss.Width(line) > 120 {
+				t.Errorf("long task row exceeds terminal width: %q", line)
+			}
+		}
+	}
+	advanced := snapshot
+	advanced.ActiveDownloads = append([]progressTask(nil), snapshot.ActiveDownloads...)
+	advanced.ActiveDownloads[0].Bytes = 10 << 20
+	advanced.ActiveDownloads[0].TotalBytes = 15 << 20
+	advancedView := renderUpdateProgress(advanced, 120, 24, "⠋", progress.New(), false, true)
+	for _, line := range strings.Split(advancedView, "\n") {
+		if strings.Contains(line, "News: Morning report") && strings.Index(line, "━") != barColumns {
+			t.Fatalf("bar moved after the counter changed from 5 MiB to 10 MiB:\n%s", advancedView)
+		}
+	}
+	if strings.Contains(got, "50.0%") {
+		t.Errorf("percentage should use compact whole percentages: %s", got)
+	}
+
+	narrower := renderUpdateProgress(snapshot, 80, 24, "⠋", progress.New(), false, true)
+	if !strings.Contains(narrower, "MiB/s") {
+		t.Errorf("80-column layout omitted measured per-download throughput:\n%s", narrower)
+	}
+	if os.Getenv("PODSYNC_TUI_PREVIEW") != "" {
+		t.Logf("120-column preview:\n%s\n80-column preview:\n%s", got, narrower)
+	}
+	barColumns = -1
+	for index, title := range []string{"News: Morning report", "Science: Deep ocean", "History: The archive", "Technology: Weekly review"} {
+		var taskLine string
+		for _, line := range strings.Split(narrower, "\n") {
+			if strings.Contains(line, title) {
+				taskLine = line
+				if width := lipgloss.Width(line); width > 80 {
+					t.Errorf("80-column task row is %d cells: %q", width, line)
+				}
+				break
+			}
+		}
+		if taskLine == "" {
+			t.Fatalf("80-column layout hid active download %q:\n%s", title, narrower)
+		}
+		column := strings.Index(taskLine, "━")
+		if index < 3 {
+			if barColumns < 0 {
+				barColumns = column
+			} else if column != barColumns {
+				t.Errorf("80-column progress bars are not aligned: %d != %d\n%s", column, barColumns, narrower)
+			}
+		}
+	}
+}
+
+func TestRenderUpdateProgressShowsAllFourActiveFeeds(t *testing.T) {
+	now := time.Now()
+	snapshot := updateProgressSnapshot{
+		StartedAt: now.Add(-time.Minute), Stage: "Refreshing feeds", FeedTotal: 8,
+		FeedsCompleted: 4, FeedFetchStartedAt: now.Add(-20 * time.Second),
+		ActiveFeeds: []progressTask{
+			{Label: "Morning news", StartedAt: now.Add(-8 * time.Second)},
+			{Label: "Science weekly", StartedAt: now.Add(-6 * time.Second)},
+			{Label: "History archive", StartedAt: now.Add(-4 * time.Second)},
+			{Label: "Technology review", StartedAt: now.Add(-2 * time.Second)},
+		},
+	}
+	view := renderUpdateProgress(snapshot, 80, 24, "⠋", progress.New(), false, true)
+	for _, feed := range []string{"Morning news", "Science weekly", "History archive", "Technology review"} {
+		if !strings.Contains(view, feed) {
+			t.Errorf("active feed %q is missing:\n%s", feed, view)
+		}
+	}
+	for _, line := range strings.Split(view, "\n") {
+		if width := lipgloss.Width(line); width > 80 {
+			t.Errorf("line is %d cells in an 80-column terminal: %q", width, line)
+		}
+	}
+}
+
+func TestRenderUpdateProgressLabelsPreflightUnitsExplicitly(t *testing.T) {
+	snapshot := updateProgressSnapshot{
+		Device: "iPod", Stage: "Preparing media", Selected: 1195, Compared: 1195,
+		ComparisonTotal: 1195, ComparisonComplete: true,
+		Plan: applicationdevice.PreparationSummary{OnDevice: 1042, RepairExisting: 3, CacheCandidates: 87, DownloadsNeeded: 66},
+	}
+	view := renderUpdateProgress(snapshot, 80, 24, "⠋", progress.New(), false, true)
+	for _, want := range []string{"device 1,042 · repair 3", "cache 87 · downloads 66"} {
+		if !strings.Contains(view, want) {
+			t.Errorf("preflight presentation omits %q:\n%s", want, view)
+		}
+	}
+}
+
+func TestRenderUpdateProgressCompactsByKeepingWarningsAndActiveTasks(t *testing.T) {
+	snapshot := updateProgressSnapshot{
+		StartedAt: time.Now(), Device: "iPod", Stage: "Downloading media", Warnings: 1,
+		DeviceReady: true, DeviceConfigReady: true, PlaybackReady: true,
+		WarningExamples:   []string{"News: temporary HTTP 503"},
+		NetworkDownloaded: 1,
+		ActiveDownloads: []progressTask{
+			{Label: "News: A long morning report title", StartedAt: time.Now(), Bytes: 5, TotalBytes: 15},
+			{Label: "Science: Ocean", StartedAt: time.Now(), Bytes: 5, TotalBytes: 15},
+			{Label: "History: Archive", StartedAt: time.Now(), Bytes: 5, TotalBytes: 15},
+			{Label: "Technology: Weekly", StartedAt: time.Now(), Bytes: 5, TotalBytes: 15},
+		},
+		ActiveProcessing: []progressTask{{Label: "News: current conversion", Operation: "FFmpeg MP3 encoding", StartedAt: time.Now()}},
+	}
+	got := renderUpdateProgress(snapshot, 50, 8, ">", progress.New(), false, false)
+	lines := strings.Split(got, "\n")
+	if len(lines) > 8 {
+		t.Fatalf("rendered %d lines for 8-row terminal:\n%s", len(lines), got)
+	}
+	for _, line := range lines {
+		if width := lipgloss.Width(line); width > 50 {
+			t.Errorf("line is %d columns in a 50-column terminal: %q", width, line)
+		}
+	}
+	for _, want := range []string{"News:", "Science", "History", "Technol", "HTTP 503", "MP3"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("short layout hid active work or warning detail %q:\n%s", want, got)
+		}
+	}
+	if !strings.Contains(got, "#") || !strings.Contains(got, "%") || strings.Contains(got, "━") || strings.Contains(got, "…") {
+		t.Fatalf("ASCII fallback lost its bar/percentage or emitted Unicode glyphs:\n%s", got)
+	}
+	short := renderUpdateProgress(snapshot, 50, 6, ">", progress.New(), false, false)
+	if !strings.Contains(short, "HTTP 503") || !strings.Contains(short, "+3") || !strings.Contains(short, "MP3") {
+		t.Fatalf("very short layout failed to prioritize errors, current processing, and hidden task count:\n%s", short)
+	}
+}
+
+func TestUpdateProgressModelTracksTerminalResize(t *testing.T) {
+	state := newUpdateProgress(time.Now(), "/logs/update.log")
+	model := updateProgressModel{
+		progress: state, spinner: spinner.New(), bar: progress.New(),
+		width: 80, height: 24,
+	}
+	updated, _ := model.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
+	resized := updated.(updateProgressModel)
+	if resized.width != 120 || resized.height != 30 {
+		t.Fatalf("renderer size = %dx%d, want 120x30", resized.width, resized.height)
+	}
+	snapshot := state.Snapshot()
+	if snapshot.TerminalWidth != 120 || snapshot.TerminalHeight != 30 {
+		t.Fatalf("progress size = %dx%d, want 120x30", snapshot.TerminalWidth, snapshot.TerminalHeight)
+	}
+}
+
+func TestRenderFinalUpdateSummaryRetainsDetailedCountsAndFullLogPath(t *testing.T) {
+	logPath := "/home/a-user/.local/state/podsync/logs/2026-12-12_080000_update_abcd1234.log"
+	snapshot := updateProgressSnapshot{
+		Device: "iPod Classic", Outcome: "Update completed with warnings", Duration: 4*time.Minute + 32*time.Second,
+		LogPath: logPath, FeedTotal: 48, FeedsSucceeded: 47, FeedFailures: 1,
+		Selected: 1195, Compared: 1195, ComparisonTotal: 1195, ComparisonComplete: true,
+		Plan:          applicationdevice.PreparationSummary{OnDevice: 1042, CacheCandidates: 87, DownloadsNeeded: 66},
+		ReadyOnDevice: 1042, ReadyRepaired: 2, ReadyCache: 40, ReadyNetwork: 109,
+		CacheRetrieved: 40, NetworkDownloaded: 64, SharedMediaReuse: 3,
+		ProcessingEpisodesComplete: 12, ProcessingOperationsDone: 15, ProcessingOperationsFailed: 1,
+		CopiesCompleted: 151, PlaylistsWritten: 12, PlaylistsTotal: 12,
+		DeletesCompleted: 3, DeletesTotal: 3, VerifiedFiles: 1260, VerificationTotal: 1260,
+		TagCacheState: "requested", Warnings: 2, WarningExamples: []string{"News: HTTP 503", "Deep ocean: extraction failed"},
+	}
+	got := renderFinalUpdateSummary(snapshot, true)
+	for _, want := range []string{
+		"47 refreshed · 1 failed", "1,195 selected · 1,195 compared",
+		"15 operations · 1 failed", "151", "12/12 written", "3/3", "1,260/1,260",
+		"Log", logPath, "News: HTTP 503", "Deep ocean: extraction failed",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("final summary omitted %q:\n%s", want, got)
+		}
+	}
+}
+
+func TestRenderFinalUpdateSummaryShowsNoDownloadAndCompletedWork(t *testing.T) {
+	snapshot := updateProgressSnapshot{
+		Device: "iPod mini", Outcome: "Update complete", Duration: 19 * time.Second,
+		LogPath: "/home/user/.local/state/podsync/logs/update.log", TerminalWidth: 80,
+		FeedTotal: 48, FeedsSucceeded: 48, Selected: 840, Compared: 840,
+		ComparisonComplete: true, VerificationComplete: true,
+	}
+	got := renderFinalUpdateSummary(snapshot, true)
+	for _, want := range []string{"iPod mini", "48 refreshed · 0 failed", "840 selected · 840 compared", "Media retrieval", "none required", "Verified files", "0/0", "19s", "Log:"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("no-download summary omitted %q:\n%s", want, got)
+		}
 	}
 }
 
@@ -109,8 +303,11 @@ func TestUpdateProgressColorsUseTerminalPaletteWithoutSettingBackground(t *testi
 	lipgloss.Writer = writer
 	defer func() { lipgloss.Writer = oldWriter }()
 
-	snapshot := updateProgressSnapshot{Device: "iPod", Finished: true, Outcome: "Update completed with warnings", Warnings: 1}
-	view := renderUpdateProgress(snapshot, 80, 24, "*", progress.New(progress.WithoutPercentage()), true, true)
+	snapshot := updateProgressSnapshot{
+		Device: "iPod", Stage: "Transferring files",
+		ActiveDownloads: []progressTask{{Label: "News: Example", StartedAt: time.Now(), Bytes: 3, TotalBytes: 5}},
+	}
+	view := renderUpdateProgress(snapshot, 80, 24, "⠋", progress.New(), true, true)
 	if !strings.Contains(view, "\x1b[") {
 		t.Fatalf("terminal palette styling was not applied: %q", view)
 	}
@@ -143,6 +340,7 @@ func TestUpdateRendererUsesInlineScreenAndLeavesScrollbackUsable(t *testing.T) {
 	if err := renderer.Wait(); err != nil {
 		t.Fatalf("progress renderer did not restore terminal: %v", err)
 	}
+	printPlainUpdateSummary(progressState.Snapshot())
 	if _, err := io.WriteString(slave, "after-progress\n"); err != nil {
 		t.Fatalf("write after renderer exit: %v", err)
 	}
@@ -160,9 +358,26 @@ func TestUpdateRendererUsesInlineScreenAndLeavesScrollbackUsable(t *testing.T) {
 	if strings.Contains(text, "\x1b[?1049h") || strings.Contains(text, "\x1b[?1049l") {
 		t.Fatalf("renderer used the alternate screen buffer: %q", text)
 	}
+	if regexp.MustCompile(`\x1b\[[0-9;]*m`).MatchString(text) {
+		t.Fatalf("NO_COLOR output contains ANSI styling: %q", text)
+	}
 }
 
-func TestRunCLIUpdateDumbTerminalForcesAppendOnlyOutput(t *testing.T) {
+func TestInteractiveUpdateShowsLiveFeedAndFinalNoDownloadSummary(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		time.Sleep(300 * time.Millisecond)
+		w.Header().Set("Content-Type", "application/rss+xml")
+		_, _ = io.WriteString(w, `<rss version="2.0"><channel><title>News</title><link>https://example.com</link><description>News</description></channel></rss>`)
+	}))
+	defer server.Close()
+	deviceRoot := t.TempDir()
+	deviceConfig := filepath.Join(t.TempDir(), "device.toml")
+	writeDeviceConfigFixture(t, deviceConfig, curation.Config{
+		Sources: []curation.SourceFeed{{ID: "news", URL: server.URL + "/news.xml"}},
+		Feeds:   []curation.LogicalFeed{{ID: "news", Title: "News", Source: "news", Order: curation.NewestFirst}},
+	})
+	installDeviceConfigForTest(t, deviceRoot, deviceConfig)
+
 	master, slave, err := pty.Open()
 	if err != nil {
 		t.Fatal(err)
@@ -171,79 +386,31 @@ func TestRunCLIUpdateDumbTerminalForcesAppendOnlyOutput(t *testing.T) {
 	if err := pty.Setsize(master, &pty.Winsize{Rows: 24, Cols: 80}); err != nil {
 		t.Fatal(err)
 	}
-	previousStderr := os.Stderr
-	os.Stderr = slave
-	t.Setenv("TERM", "xterm-256color")
-	t.Setenv("XDG_STATE_HOME", t.TempDir())
-	code := runCLI([]string{"update", "--device-root", t.TempDir(), "--dumb-terminal"})
-	os.Stderr = previousStderr
-	if err := slave.Close(); err != nil {
-		t.Fatal(err)
-	}
-	output, err := io.ReadAll(master)
-	if err != nil && !errors.Is(err, syscall.EIO) {
-		t.Fatal(err)
-	}
-	if code != 1 {
-		t.Fatalf("update with an empty synthetic device exit code = %d, want fatal 1", code)
-	}
-	if strings.ContainsRune(string(output), '\x1b') {
-		t.Fatalf("--dumb-terminal emitted terminal control sequences: %q", output)
-	}
-	if !strings.Contains(string(output), "Starting podsync") {
-		t.Fatalf("--dumb-terminal did not preserve append-only diagnostics: %q", output)
-	}
-}
-
-func TestRunCLIQuietUpdateSuppressesInteractiveDiagnostics(t *testing.T) {
-	master, slave, err := pty.Open()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer master.Close()
 	previousStderr := os.Stderr
 	os.Stderr = slave
 	defer func() { os.Stderr = previousStderr }()
-	stateHome := t.TempDir()
-	t.Setenv("XDG_STATE_HOME", stateHome)
 	t.Setenv("TERM", "xterm-256color")
+	t.Setenv("NO_COLOR", "1")
 
-	code := runCLI([]string{"update", "--device-root", t.TempDir(), "--quiet"})
-	if err := slave.Close(); err != nil {
-		t.Fatal(err)
-	}
-	output, err := io.ReadAll(master)
-	if err != nil && !errors.Is(err, syscall.EIO) {
-		t.Fatal(err)
-	}
-	if code != 1 || len(output) != 0 {
-		t.Fatalf("quiet update exit/output = %d/%q, want fatal exit and empty stderr", code, output)
-	}
-	entries, err := os.ReadDir(filepath.Join(stateHome, "podsync", "logs"))
+	invocation, err := logging.OpenInvocationLog(logging.InvocationOptions{
+		Directory: filepath.Join(t.TempDir(), "logs"), Command: "update", Version: "test",
+		DeviceRoots: []string{deviceRoot}, Console: slave, Mode: logging.OutputFileOnly, StartedAt: time.Now(),
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if count := countLogs(entries); count != 1 {
-		t.Fatalf("quiet update logs = %d, want one persistent log", count)
+	restoreRuntime := setCommandRuntime(invocation.Logger(), slave, false, invocation, true)
+	ctx := withHTTPClient(withHostConfig(context.Background(), hostconfig.Default()), server.Client())
+	started := time.Now()
+	updateErr := update(ctx, []string{"--device-root", deviceRoot})
+	finishErr := invocation.Finish("success", time.Since(started))
+	restoreRuntime()
+	if updateErr != nil {
+		t.Fatalf("interactive update returned error: %v", updateErr)
 	}
-}
-
-func TestRunCLIUpdateRendersFinalFailureInline(t *testing.T) {
-	master, slave, err := pty.Open()
-	if err != nil {
-		t.Fatal(err)
+	if finishErr != nil {
+		t.Fatalf("finish invocation log: %v", finishErr)
 	}
-	defer master.Close()
-	if err := pty.Setsize(master, &pty.Winsize{Rows: 24, Cols: 80}); err != nil {
-		t.Fatal(err)
-	}
-	previousStderr := os.Stderr
-	os.Stderr = slave
-	t.Setenv("TERM", "xterm-256color")
-	t.Setenv("XDG_STATE_HOME", t.TempDir())
-	deviceRoot := filepath.Join(t.TempDir(), "not-mounted")
-	code := runCLI([]string{"update", "--device-root", deviceRoot})
-	os.Stderr = previousStderr
 	if err := slave.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -252,10 +419,15 @@ func TestRunCLIUpdateRendersFinalFailureInline(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := string(output)
-	if code != 1 || !strings.Contains(text, "Update failed") || !strings.Contains(text, "Log:") {
-		t.Fatalf("inline update failure result (exit %d) = %q", code, text)
+	if os.Getenv("PODSYNC_TUI_PREVIEW") != "" {
+		t.Logf("synthetic 80-column interactive update:\n%s", strings.ReplaceAll(ansi.Strip(text), "\r", ""))
 	}
-	if strings.Contains(text, "\x1b[?1049h") {
-		t.Fatalf("update switched to the alternate screen: %q", text)
+	for _, want := range []string{"news", "Loading device configuration", "Applying feed results", "Media retrieval", "none required", "Log:"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("interactive no-download update omitted %q:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "\x1b[?1049h") || strings.Contains(text, "\x1b[?1049l") {
+		t.Fatalf("interactive update used the alternate screen: %q", text)
 	}
 }

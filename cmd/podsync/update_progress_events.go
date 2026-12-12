@@ -12,21 +12,28 @@ import (
 	"github.com/HansMontana/podsync/internal/domain/catalog"
 )
 
+const progressRateSamplingInterval = 500 * time.Millisecond
+
 func (progress *updateProgress) HandleRefresh(event applicationcatalog.RefreshProgress, sourceIDs map[int64]string) {
 	progress.mu.Lock()
 	defer progress.mu.Unlock()
 
 	switch event.Stage {
 	case applicationcatalog.RefreshStateLoadStarted:
-		progress.snapshot.Stage = "Loading feed state"
+		progress.setStageLocked("Loading feed state")
 	case applicationcatalog.RefreshStateLoadCompleted:
 		progress.snapshot.FeedStateLoaded = true
 	case applicationcatalog.RefreshFetchStarted:
-		progress.snapshot.Stage = "Refreshing feeds"
+		progress.setStageLocked("Refreshing feeds")
 		progress.snapshot.FeedTotal = event.Total
+		progress.snapshot.FeedFetchStartedAt = time.Now()
 		progress.sourceIDs = cloneSourceIDs(sourceIDs)
 	case applicationcatalog.RefreshFeedStarted:
-		progress.activeFeeds[event.FeedID] = progressTask{Label: progress.sourceLabelLocked(event.FeedID), StartedAt: time.Now()}
+		label := event.FeedName
+		if label == "" {
+			label = progress.sourceLabelLocked(event.FeedID)
+		}
+		progress.activeFeeds[event.FeedID] = progressTask{ID: fmt.Sprint(event.FeedID), Label: logging.SanitizeDiagnostic(label), StartedAt: time.Now()}
 	case applicationcatalog.RefreshFeedCompleted:
 		delete(progress.activeFeeds, event.FeedID)
 		progress.snapshot.FeedsCompleted = event.Completed
@@ -35,11 +42,11 @@ func (progress *updateProgress) HandleRefresh(event applicationcatalog.RefreshPr
 			progress.addWarningLocked(fmt.Sprintf("Feed refresh failed: %s: %v", progress.sourceLabelLocked(event.FeedID), event.Err))
 		}
 	case applicationcatalog.RefreshApplyStarted:
-		progress.snapshot.Stage = "Applying feed results"
+		progress.setStageLocked("Applying feed results")
 	case applicationcatalog.RefreshApplyCompleted:
 		progress.snapshot.FeedApplyComplete = true
 	case applicationcatalog.RefreshSaveStarted:
-		progress.snapshot.Stage = "Saving feed state"
+		progress.setStageLocked("Saving feed state")
 		progress.snapshot.CatalogSaveState = "saving"
 	case applicationcatalog.RefreshSaveCompleted:
 		progress.snapshot.CatalogSaveState = "saved"
@@ -71,17 +78,39 @@ func (progress *updateProgress) HandlePreparation(event applicationdevice.Prepar
 	label := terminalEpisodeLabel(event.Episode, feedNames)
 	switch event.Stage {
 	case applicationdevice.PreparationComparing:
+		if progress.snapshot.ComparisonStartedAt.IsZero() {
+			progress.snapshot.ComparisonStartedAt = time.Now()
+		}
 		progress.snapshot.Compared = event.Completed
 		progress.snapshot.ComparisonTotal = event.Total
-		progress.snapshot.Stage = "Comparing selected media"
+		progress.setStageLocked("Comparing selected media")
+		if event.Episode.Title != "" {
+			progress.snapshot.CurrentComparison = terminalEpisodeLabel(event.Episode, feedNames)
+		}
+	case applicationdevice.PreparationComparisonItemStarted:
+		progress.snapshot.CurrentComparison = terminalEpisodeLabel(event.Episode, feedNames)
+		progress.setStageLocked("Comparing selected media")
 	case applicationdevice.PreparationCompared:
 		progress.snapshot.Plan = event.Summary
 		progress.snapshot.ComparisonComplete = true
-		progress.snapshot.Stage = "Preparing media"
+		progress.setStageLocked("Preparing media")
+	case applicationdevice.PreparationMediaValidationStarted:
+		progress.snapshot.CurrentComparisonOperation = "validating existing media"
+		progress.snapshot.CurrentComparison = label
+	case applicationdevice.PreparationMediaValidationCompleted:
+		progress.snapshot.CurrentComparisonOperation = ""
+	case applicationdevice.PreparationSignatureSaveStarted:
+		progress.snapshot.SignatureState = "saving"
+	case applicationdevice.PreparationSignatureSaveCompleted:
+		if event.Err != nil {
+			progress.snapshot.SignatureState = "failed"
+		} else {
+			progress.snapshot.SignatureState = "saved"
+		}
 	case applicationdevice.PreparationRevalidationStarted:
-		progress.snapshot.Stage = "Rechecking existing media"
+		progress.setStageLocked("Rechecking existing media")
 	case applicationdevice.PreparationRevalidationCompleted:
-		progress.snapshot.Stage = "Preparing media"
+		progress.setStageLocked("Preparing media")
 	case applicationdevice.PreparationReclassified:
 		switch event.Action {
 		case applicationdevice.PreparationCache:
@@ -93,23 +122,60 @@ func (progress *updateProgress) HandlePreparation(event applicationdevice.Prepar
 		progress.queuedAcquisitions[identity] = struct{}{}
 	case applicationdevice.PreparationAcquisitionStarted:
 		delete(progress.queuedAcquisitions, identity)
-		progress.activeAcquisitions[identity] = progressTask{Label: label, Operation: "acquiring media", StartedAt: time.Now()}
+		progress.activeAcquisitions[identity] = progressTask{ID: identity, Label: label, Operation: "acquiring media", StartedAt: time.Now()}
 	case applicationdevice.PreparationAcquisitionCompleted:
 		delete(progress.queuedAcquisitions, identity)
 		delete(progress.activeAcquisitions, identity)
 	case applicationdevice.PreparationCacheRetrievalStarted:
-		progress.activeCache[identity] = progressTask{Label: label, Operation: "retrieving from cache", StartedAt: time.Now()}
+		progress.activeCache[identity] = progressTask{ID: identity, Label: label, Operation: "retrieving from cache", StartedAt: time.Now()}
 	case applicationdevice.PreparationCacheRetrievalCompleted:
 		delete(progress.activeCache, identity)
 		if event.Err == nil {
 			progress.snapshot.CacheRetrieved++
+		} else {
+			progress.snapshot.CacheRetrievalFailures++
 		}
 	case applicationdevice.PreparationDownloadStarted:
-		progress.activeDownloads[identity] = progressTask{Label: label, Operation: "downloading", StartedAt: time.Now()}
+		progress.activeDownloads[identity] = progressTask{ID: identity, Label: label, Operation: "downloading", StartedAt: time.Now()}
+	case applicationdevice.PreparationDownloadProgress:
+		task, exists := progress.activeDownloads[identity]
+		if !exists {
+			task = progressTask{ID: identity, Label: label, Operation: "downloading", StartedAt: time.Now()}
+		}
+		if event.Bytes > task.Bytes {
+			progress.snapshot.NetworkBytesReceived += event.Bytes - task.Bytes
+			task.Bytes = event.Bytes
+		}
+		task.TotalBytes = event.TotalBytes
+		now := time.Now()
+		if task.LastSampleAt.IsZero() {
+			task.LastSampleAt = now
+			task.LastSampleBytes = task.Bytes
+		} else if elapsed := now.Sub(task.LastSampleAt); elapsed >= progressRateSamplingInterval {
+			if delta := task.Bytes - task.LastSampleBytes; delta > 0 {
+				task.BytesPerSecond = float64(delta) / elapsed.Seconds()
+				task.LastSampleBytes = task.Bytes
+				task.LastSampleAt = now
+			}
+		}
+		if progress.networkRateAt.IsZero() {
+			progress.networkRateAt = now
+			progress.networkRateBytes = progress.snapshot.NetworkBytesReceived
+		} else if elapsed := now.Sub(progress.networkRateAt); elapsed >= progressRateSamplingInterval {
+			if delta := progress.snapshot.NetworkBytesReceived - progress.networkRateBytes; delta > 0 {
+				progress.snapshot.NetworkBytesPerSecond = float64(delta) / elapsed.Seconds()
+				progress.snapshot.NetworkRateSampleAt = now
+				progress.networkRateBytes = progress.snapshot.NetworkBytesReceived
+				progress.networkRateAt = now
+			}
+		}
+		progress.activeDownloads[identity] = task
 	case applicationdevice.PreparationDownloadCompleted:
 		delete(progress.activeDownloads, identity)
 		if event.Err == nil {
 			progress.snapshot.NetworkDownloaded++
+		} else {
+			progress.snapshot.NetworkDownloadFailures++
 		}
 	case applicationdevice.PreparationAcquired:
 		if event.SharedAcquisition {
@@ -118,11 +184,26 @@ func (progress *updateProgress) HandlePreparation(event applicationdevice.Prepar
 	case applicationdevice.PreparationProcessingQueued:
 		key := processingReportKey{episode: identity, operation: event.Operation}
 		progress.processingAttempted[identity] = struct{}{}
-		progress.waitingProcessing[key] = progressTask{Label: label, Operation: string(event.Operation), StartedAt: time.Now()}
+		progress.waitingProcessing[key] = progressTask{ID: identity + ":" + string(event.Operation), Label: label, Operation: string(event.Operation), StartedAt: time.Now()}
 	case applicationdevice.PreparationProcessingStarted:
 		key := processingReportKey{episode: identity, operation: event.Operation}
 		delete(progress.waitingProcessing, key)
-		progress.activeProcessing[key] = progressTask{Label: label, Operation: string(event.Operation), StartedAt: time.Now()}
+		started := time.Now()
+		progress.activeProcessing[key] = progressTask{ID: identity + ":" + string(event.Operation), Label: label, Operation: string(event.Operation), StartedAt: started, OuterStartedAt: started}
+	case applicationdevice.PreparationProcessingDetail:
+		key := processingReportKey{episode: identity, operation: event.Operation}
+		if task, exists := progress.activeProcessing[key]; exists {
+			if event.DetailStarted {
+				task.Detail = event.Detail
+				task.Operation = event.Detail
+				task.StartedAt = time.Now()
+			} else {
+				task.Detail = ""
+				task.Operation = string(event.Operation)
+				task.StartedAt = task.OuterStartedAt
+			}
+			progress.activeProcessing[key] = task
+		}
 	case applicationdevice.PreparationProcessingCompleted:
 		key := processingReportKey{episode: identity, operation: event.Operation}
 		delete(progress.waitingProcessing, key)
@@ -177,86 +258,6 @@ func (progress *updateProgress) HandlePreparation(event applicationdevice.Prepar
 	progress.snapshot.ProcessingEpisodesComplete = len(progress.processedEpisodes)
 }
 
-func (progress *updateProgress) HandleFile(event applicationdevice.FileProgress) {
-	progress.mu.Lock()
-	defer progress.mu.Unlock()
-	key := updateFileProgressKey{phase: event.Phase, batch: event.Batch}
-	current := progress.fileProgress[key]
-	if current.startedAt.IsZero() {
-		current.startedAt = time.Now()
-	}
-	if event.Total > current.total {
-		current.total = event.Total
-	}
-	if event.Completed > current.completed {
-		current.completed = event.Completed
-	}
-	if event.Completed == 0 {
-		current.relative = ""
-	} else if event.Relative != "" {
-		current.relative = event.Relative
-	}
-	progress.fileProgress[key] = current
-	progress.snapshot.Stage = fileProgressLabel(event.Phase)
-	progress.snapshot.CurrentCopy = current.relative
-	progress.snapshot.CurrentBatch = event.Batch
-	progress.snapshot.CurrentBatchStartedAt = current.startedAt
-	progress.recalculateFileProgressLocked()
-}
-
-func fileProgressLabel(phase string) string {
-	switch phase {
-	case "copy":
-		return "Transferring media to the iPod"
-	case "playlist":
-		return "Updating playlists"
-	case "delete":
-		return "Reconciling managed files"
-	default:
-		return "Applying device files"
-	}
-}
-
-func (progress *updateProgress) recalculateFileProgressLocked() {
-	progress.snapshot.CopiesCompleted = 0
-	progress.snapshot.CopiesTotal = 0
-	progress.snapshot.PlaylistsWritten = 0
-	progress.snapshot.PlaylistsTotal = 0
-	progress.snapshot.DeletesCompleted = 0
-	progress.snapshot.DeletesTotal = 0
-	progress.snapshot.BatchCopiesCompleted = 0
-	progress.snapshot.BatchCopiesTotal = 0
-	progress.snapshot.BatchPlaylistsCompleted = 0
-	progress.snapshot.BatchPlaylistsTotal = 0
-	progress.snapshot.BatchDeletesCompleted = 0
-	progress.snapshot.BatchDeletesTotal = 0
-	for key, value := range progress.fileProgress {
-		switch key.phase {
-		case "copy":
-			progress.snapshot.CopiesCompleted += value.completed
-			progress.snapshot.CopiesTotal += value.total
-			if key.batch == progress.snapshot.CurrentBatch {
-				progress.snapshot.BatchCopiesCompleted = value.completed
-				progress.snapshot.BatchCopiesTotal = value.total
-			}
-		case "playlist":
-			progress.snapshot.PlaylistsWritten += value.completed
-			progress.snapshot.PlaylistsTotal += value.total
-			if key.batch == progress.snapshot.CurrentBatch {
-				progress.snapshot.BatchPlaylistsCompleted = value.completed
-				progress.snapshot.BatchPlaylistsTotal = value.total
-			}
-		case "delete":
-			progress.snapshot.DeletesCompleted += value.completed
-			progress.snapshot.DeletesTotal += value.total
-			if key.batch == progress.snapshot.CurrentBatch {
-				progress.snapshot.BatchDeletesCompleted = value.completed
-				progress.snapshot.BatchDeletesTotal = value.total
-			}
-		}
-	}
-}
-
 func (progress *updateProgress) AddWarning(message string) {
 	progress.mu.Lock()
 	progress.addWarningLocked(message)
@@ -264,7 +265,7 @@ func (progress *updateProgress) AddWarning(message string) {
 }
 
 func (progress *updateProgress) addWarningLocked(message string) {
-	message = logging.SanitizeTerminalText(strings.Join(strings.Fields(message), " "))
+	message = logging.SanitizeTerminalText(logging.SanitizeDiagnostic(strings.Join(strings.Fields(message), " ")))
 	if message == "" {
 		return
 	}
@@ -284,6 +285,9 @@ func (progress *updateProgress) Finish(err error) {
 	progress.mu.Lock()
 	progress.snapshot.Finished = true
 	progress.snapshot.Duration = time.Since(progress.snapshot.StartedAt)
+	if err == nil || commandExitCode(err) == 2 {
+		progress.recordCompletedStageLocked(progress.snapshot.Stage)
+	}
 	if err == nil {
 		progress.snapshot.Outcome = "Update complete"
 	} else if commandExitCode(err) == 2 {
@@ -301,6 +305,7 @@ func (progress *updateProgress) Finish(err error) {
 func (progress *updateProgress) Snapshot() updateProgressSnapshot {
 	progress.mu.RLock()
 	snapshot := progress.snapshot
+	snapshot.CompletedPhases = append([]completedProgressPhase(nil), progress.snapshot.CompletedPhases...)
 	snapshot.ActiveFeeds = sortedProgressTasks(progress.activeFeeds)
 	snapshot.ActiveAcquisitions = sortedStringTasks(progress.activeAcquisitions)
 	snapshot.ActiveDownloads = sortedStringTasks(progress.activeDownloads)
@@ -319,7 +324,7 @@ func sortedProgressTasks(tasks map[int64]progressTask) []progressTask {
 	for _, task := range tasks {
 		result = append(result, task)
 	}
-	sort.Slice(result, func(i, j int) bool { return result[i].Label < result[j].Label })
+	sortProgressTasks(result)
 	return result
 }
 
@@ -328,7 +333,7 @@ func sortedStringTasks(tasks map[string]progressTask) []progressTask {
 	for _, task := range tasks {
 		result = append(result, task)
 	}
-	sort.Slice(result, func(i, j int) bool { return result[i].Label < result[j].Label })
+	sortProgressTasks(result)
 	return result
 }
 
@@ -337,15 +342,22 @@ func sortedProcessingTasks(tasks map[processingReportKey]progressTask) []progres
 	for _, task := range tasks {
 		result = append(result, task)
 	}
-	sort.Slice(result, func(i, j int) bool {
-		if result[i].Label == result[j].Label {
-			return result[i].Operation < result[j].Operation
-		}
-		return result[i].Label < result[j].Label
-	})
+	sortProgressTasks(result)
 	return result
 }
 
+func sortProgressTasks(tasks []progressTask) {
+	sort.SliceStable(tasks, func(i, j int) bool {
+		if tasks[i].StartedAt.Equal(tasks[j].StartedAt) {
+			if tasks[i].Label == tasks[j].Label {
+				return tasks[i].Operation < tasks[j].Operation
+			}
+			return tasks[i].Label < tasks[j].Label
+		}
+		return tasks[i].StartedAt.Before(tasks[j].StartedAt)
+	})
+}
+
 func terminalEpisodeLabel(episode catalog.Episode, feedNames map[int64]string) string {
-	return logging.SanitizeTerminalText(episodeLabel(episode, feedNames))
+	return logging.SanitizeTerminalText(logging.SanitizeDiagnostic(episodeLabel(episode, feedNames)))
 }

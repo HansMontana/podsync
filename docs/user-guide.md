@@ -159,6 +159,13 @@ capabilities are detected. Colors use the terminal's ANSI palette without
 setting a background or forcing RGB, so the terminal theme controls their
 appearance. Other commands do not use the animated display.
 
+The live display aligns operation, task, progress, counters, and elapsed time.
+It shows active feed and media workers, processing operations, and the current
+device-copy batch. Download and copy bytes and rates are measured at their I/O
+boundaries; a percentage is shown only when the corresponding total is known.
+Completed phases remain in scrollback, followed by a full update summary and
+the persistent log path.
+
 Use the global `--quiet` option to suppress podsync diagnostic and progress
 output on stderr. Explicit command output on stdout—such as help, version, or a
 feed list—remains available, and exit statuses are unchanged. Diagnostic logs

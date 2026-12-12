@@ -23,6 +23,7 @@ type PreparationStage uint8
 const (
 	PreparationComparing PreparationStage = iota + 1
 	PreparationCompared
+	PreparationComparisonItemStarted
 	PreparationReclassified
 	PreparationStarted
 	PreparationAcquisitionQueued
@@ -31,12 +32,18 @@ const (
 	PreparationCacheRetrievalStarted
 	PreparationCacheRetrievalCompleted
 	PreparationDownloadStarted
+	PreparationDownloadProgress
 	PreparationDownloadCompleted
 	PreparationAcquired
 	PreparationProcessingQueued
 	PreparationProcessingStarted
 	PreparationProcessingCompleted
 	PreparationProcessingCancelled
+	PreparationProcessingDetail
+	PreparationMediaValidationStarted
+	PreparationMediaValidationCompleted
+	PreparationSignatureSaveStarted
+	PreparationSignatureSaveCompleted
 	PreparationEpisodeReady
 	PreparationEpisodeSkipped
 	PreparationEpisodeFailed
@@ -50,6 +57,7 @@ const (
 	ProcessingExtractAudio    ProcessingOperation = "extract audio"
 	ProcessingNormalizeMP3    ProcessingOperation = "normalize MP3"
 	ProcessingRepairDeviceMP3 ProcessingOperation = "repair device MP3"
+	ProcessingValidateMedia   ProcessingOperation = "validate media"
 )
 
 type PreparationSummary struct {
@@ -66,6 +74,10 @@ type PreparationEvent struct {
 	Episode           catalog.Episode
 	Action            PreparationAction
 	Operation         ProcessingOperation
+	Detail            string
+	DetailStarted     bool
+	Bytes             int64
+	TotalBytes        int64
 	Source            deviceport.MediaSource
 	SharedAcquisition bool
 	Summary           PreparationSummary

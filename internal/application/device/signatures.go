@@ -22,7 +22,10 @@ func saveEpisodeSignatures(deviceRoot string, episodes []catalog.Episode, previo
 		relative := resolvedEpisodePath(current, resolver, options.EpisodePaths)
 		signatures[relative] = mediaSignature(current)
 	}
-	if err := options.Files.SaveMediaSignatures(deviceRoot, signatures); err != nil {
+	reportPreparation(options.ReportPreparation, PreparationEvent{Stage: PreparationSignatureSaveStarted})
+	err := options.Files.SaveMediaSignatures(deviceRoot, signatures)
+	reportPreparation(options.ReportPreparation, PreparationEvent{Stage: PreparationSignatureSaveCompleted, Err: err})
+	if err != nil {
 		return fmt.Errorf("save media signatures: %w", err)
 	}
 	return nil

@@ -160,20 +160,29 @@ func TestApplyFilePlanReportsCopyAndPlaylistProgress(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if len(progress) != 4 {
+	if len(progress) != 7 {
 		t.Fatalf("got progress %+v", progress)
 	}
 	if progress[0].Phase != "copy" || progress[0].Completed != 0 || progress[0].Total != 1 {
-		t.Fatalf("got copy start progress %+v", progress[0])
+		t.Fatalf("got copy phase progress %+v", progress[0])
 	}
-	if progress[1].Phase != "copy" || progress[1].Completed != 1 || progress[1].Total != 1 {
-		t.Fatalf("got copy progress %+v", progress[1])
+	if !progress[1].Started || progress[1].Relative != plan.Copies[0].Relative || progress[1].TotalBytes != 5 {
+		t.Fatalf("got current-copy start progress %+v", progress[1])
 	}
-	if progress[2].Phase != "playlist" || progress[2].Completed != 0 || progress[2].Total != 1 {
-		t.Fatalf("got playlist start progress %+v", progress[2])
+	if progress[2].Bytes != 5 || progress[2].TotalBytes != 5 || progress[2].Completed != 0 {
+		t.Fatalf("got copy-byte progress %+v", progress[2])
 	}
-	if progress[3].Phase != "playlist" || progress[3].Completed != 1 || progress[3].Total != 1 {
-		t.Fatalf("got playlist progress %+v", progress[3])
+	if progress[3].Phase != "copy" || progress[3].Completed != 1 || progress[3].Total != 1 {
+		t.Fatalf("got copy-completion progress %+v", progress[3])
+	}
+	if progress[4].Phase != "playlist" || progress[4].Completed != 0 || progress[4].Total != 1 {
+		t.Fatalf("got playlist phase progress %+v", progress[4])
+	}
+	if !progress[5].Started || progress[5].Relative != plan.Playlists[0].Relative {
+		t.Fatalf("got playlist start progress %+v", progress[5])
+	}
+	if progress[6].Phase != "playlist" || progress[6].Completed != 1 || progress[6].Total != 1 {
+		t.Fatalf("got playlist completion progress %+v", progress[6])
 	}
 }
 
@@ -244,7 +253,7 @@ func TestApplyFilePlanLeavesIdenticalFilesUntouchedAndReplacesChangedPlaylist(t 
 	if data, err := os.ReadFile(changedPlaylistFullPath); err != nil || string(data) != string(changedPlaylistContent) {
 		t.Fatalf("changed playlist content = %q, error %v", data, err)
 	}
-	if len(progress) != 2 || progress[0].Phase != "playlist" || progress[0].Completed != 0 || progress[0].Total != 1 || progress[1].Phase != "playlist" || progress[1].Completed != 1 || progress[1].Total != 1 || progress[1].Relative != changedPlaylistPath {
+	if len(progress) != 4 || progress[0].Phase != "playlist" || progress[0].Completed != 0 || progress[0].Total != 1 || !progress[1].Started || progress[1].Relative != changedPlaylistPath || progress[2].Phase != "playlist" || progress[2].Completed != 1 || progress[2].Total != 1 || progress[2].Relative != changedPlaylistPath || progress[3].Phase != "manifest" || !progress[3].Unchanged {
 		t.Fatalf("playlist progress = %+v, want one changed playlist", progress)
 	}
 }
@@ -272,6 +281,35 @@ func TestVerifyManagedFiles(t *testing.T) {
 	}
 	if err := VerifyManagedFiles(root, []string{"Podcasts/podcast/missing.mp3"}); err == nil {
 		t.Fatal("VerifyManagedFiles() accepted a missing file")
+	}
+}
+
+func TestVerifyManagedFilesReportsEachValidatedPath(t *testing.T) {
+	root := t.TempDir()
+	managed := []string{"Podcasts/news/one.mp3", "Podcasts/news/two.mp3"}
+	for _, relative := range managed {
+		path := filepath.Join(root, filepath.FromSlash(relative))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("audio"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var progress []FileProgress
+	if err := VerifyManagedFilesWithProgress(root, managed, func(event FileProgress) {
+		progress = append(progress, event)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(progress) != 3 || progress[0].Phase != "verify" || progress[0].Total != 2 || progress[0].Completed != 0 {
+		t.Fatalf("verification start progress = %+v", progress)
+	}
+	for index, relative := range managed {
+		event := progress[index+1]
+		if event.Phase != "verify" || event.Completed != index+1 || event.Total != 2 || event.Relative != relative {
+			t.Errorf("verification progress %d = %+v, want %d/2 for %q", index+1, event, index+1, relative)
+		}
 	}
 }
 

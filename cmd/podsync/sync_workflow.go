@@ -381,7 +381,7 @@ func syncDeviceContext(ctx context.Context, options syncOptions) error {
 		progressState.SetStage("Applying media to the iPod")
 	}
 	result, err := applicationdevice.EpisodesWithResolverAndProgressAndWarningsWithOptionsResult(ctx, mediaDownloadHTTPClient(httpClientFromContext(ctx)), tempDir, layout.Root, episodes, playlistFiles, managed, feedNames, resolver, episodeOptions, nil, func(event applicationdevice.FileProgress) {
-		if event.Phase == "playlist" && event.Completed > 0 {
+		if event.Phase == "playlist" && !event.Started && event.Err == nil && event.Completed > 0 {
 			playlistWrites++
 		}
 		fileProgress.Handle(event)
@@ -400,6 +400,7 @@ func syncDeviceContext(ctx context.Context, options syncOptions) error {
 	}
 	if progressState != nil {
 		progressState.SetStage("Persisting device state")
+		progressState.SetDeviceStateState("saving")
 	}
 	if err := devicefs.VerifyRootIdentity(layout.Root, identity); err != nil {
 		return fmt.Errorf("before persisting sync state: %w", err)
@@ -440,7 +441,11 @@ func syncDeviceContext(ctx context.Context, options syncOptions) error {
 		}
 	}
 	if progressState != nil {
+		progressState.SetDeviceStateState("saved")
+	}
+	if progressState != nil {
 		progressState.SetStage("Updating Rockbox TagCache")
+		progressState.SetTagCacheState("requesting")
 	}
 	tagCacheUpdateRequested := cfg.Integrations.Rockbox.TagCacheUpdateMarker && (result.MediaChanged || pendingTagCacheUpdate)
 	if err := maybeRequestRockboxTagCacheUpdate(layout, cfg.Integrations.Rockbox.TagCacheUpdateMarker, result.MediaChanged, pendingTagCacheUpdate); err != nil {

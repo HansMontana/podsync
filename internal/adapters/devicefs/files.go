@@ -23,10 +23,15 @@ type PlaylistFile struct {
 }
 
 type FileProgress struct {
-	Phase     string
-	Completed int
-	Total     int
-	Relative  string
+	Phase      string
+	Started    bool
+	Completed  int
+	Total      int
+	Relative   string
+	Bytes      int64
+	TotalBytes int64
+	Unchanged  bool
+	Err        error
 }
 
 type FileProgressFunc func(FileProgress)
@@ -42,26 +47,67 @@ type FilePlan struct {
 // VerifyManagedFiles checks that every manifest entry is a valid, non-empty
 // regular file without changing the device.
 func VerifyManagedFiles(deviceRoot string, managed []string) error {
+	return VerifyManagedFilesWithProgressContext(context.Background(), deviceRoot, managed, nil)
+}
+
+func VerifyManagedFilesWithProgress(deviceRoot string, managed []string, progress FileProgressFunc) error {
+	return VerifyManagedFilesWithProgressContext(context.Background(), deviceRoot, managed, progress)
+}
+
+func VerifyManagedFilesWithProgressContext(ctx context.Context, deviceRoot string, managed []string, progress FileProgressFunc) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if _, err := BuildFilePlan(managed, nil, nil, nil); err != nil {
 		return fmt.Errorf("validate managed paths: %w", err)
 	}
-	for _, relative := range managed {
+	if progress != nil && len(managed) > 0 {
+		progress(FileProgress{Phase: "verify", Total: len(managed)})
+	}
+	for index, relative := range managed {
+		if err := ctx.Err(); err != nil {
+			if progress != nil {
+				progress(FileProgress{Phase: "verify", Completed: index, Total: len(managed), Relative: relative, Err: err})
+			}
+			return err
+		}
 		path, err := SafeDevicePath(deviceRoot, relative, false)
 		if err != nil {
+			if progress != nil {
+				progress(FileProgress{Phase: "verify", Completed: index, Total: len(managed), Relative: relative, Err: err})
+			}
 			return fmt.Errorf("resolve managed path %q: %w", relative, err)
 		}
 		info, err := os.Lstat(path)
 		if os.IsNotExist(err) {
-			return fmt.Errorf("managed file is missing: %q", relative)
+			err = fmt.Errorf("managed file is missing: %q", relative)
+			if progress != nil {
+				progress(FileProgress{Phase: "verify", Completed: index, Total: len(managed), Relative: relative, Err: err})
+			}
+			return err
 		}
 		if err != nil {
+			if progress != nil {
+				progress(FileProgress{Phase: "verify", Completed: index, Total: len(managed), Relative: relative, Err: err})
+			}
 			return fmt.Errorf("inspect managed file %q: %w", relative, err)
 		}
 		if info.Mode()&os.ModeSymlink != 0 {
-			return fmt.Errorf("managed file is a symlink: %q", relative)
+			err = fmt.Errorf("managed file is a symlink: %q", relative)
+			if progress != nil {
+				progress(FileProgress{Phase: "verify", Completed: index, Total: len(managed), Relative: relative, Err: err})
+			}
+			return err
 		}
 		if !info.Mode().IsRegular() || info.Size() == 0 {
-			return fmt.Errorf("managed file is not a non-empty regular file: %q", relative)
+			err = fmt.Errorf("managed file is not a non-empty regular file: %q", relative)
+			if progress != nil {
+				progress(FileProgress{Phase: "verify", Completed: index, Total: len(managed), Relative: relative, Err: err})
+			}
+			return err
+		}
+		if progress != nil {
+			progress(FileProgress{Phase: "verify", Completed: index + 1, Total: len(managed), Relative: relative})
 		}
 	}
 	return nil
@@ -122,11 +168,15 @@ func ApplyFilePlanWithProgress(ctx context.Context, deviceRoot string, plan File
 		progress(FileProgress{Phase: "copy", Total: copyTotal})
 	}
 	for i, copy := range plan.Copies {
-		if err := copyFile(ctx, deviceRoot, copy, plan.VerifyDevice); err != nil {
+		bytesCopied, totalBytes, err := copyFileWithProgress(ctx, deviceRoot, copy, plan.VerifyDevice, i, copyTotal, progress)
+		if err != nil {
+			if progress != nil {
+				progress(FileProgress{Phase: "copy", Completed: i, Total: copyTotal, Relative: copy.Relative, Bytes: bytesCopied, TotalBytes: totalBytes, Err: err})
+			}
 			return err
 		}
 		if progress != nil {
-			progress(FileProgress{Phase: "copy", Completed: i + 1, Total: copyTotal, Relative: copy.Relative})
+			progress(FileProgress{Phase: "copy", Completed: i + 1, Total: copyTotal, Relative: copy.Relative, Bytes: bytesCopied, TotalBytes: totalBytes})
 		}
 	}
 	var manifest *PlaylistFile
@@ -164,7 +214,13 @@ func ApplyFilePlanWithProgress(ctx context.Context, deviceRoot string, plan File
 		if !playlistWrites[i] {
 			continue
 		}
+		if progress != nil {
+			progress(FileProgress{Phase: "playlist", Started: true, Completed: playlistCompleted, Total: playlistTotal, Relative: playlist.Relative})
+		}
 		if err := writeFile(ctx, deviceRoot, playlist.Relative, playlist.Content, plan.VerifyDevice); err != nil {
+			if progress != nil {
+				progress(FileProgress{Phase: "playlist", Completed: playlistCompleted, Total: playlistTotal, Relative: playlist.Relative, Err: err})
+			}
 			return err
 		}
 		playlistCompleted++
@@ -178,19 +234,35 @@ func ApplyFilePlanWithProgress(ctx context.Context, deviceRoot string, plan File
 	for i, relative := range plan.Deletes {
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			err := ctx.Err()
+			if progress != nil {
+				progress(FileProgress{Phase: "delete", Completed: i, Total: len(plan.Deletes), Relative: relative, Err: err})
+			}
+			return err
 		default:
 		}
 		if plan.VerifyDevice != nil {
 			if err := plan.VerifyDevice(); err != nil {
+				if progress != nil {
+					progress(FileProgress{Phase: "delete", Completed: i, Total: len(plan.Deletes), Relative: relative, Err: err})
+				}
 				return fmt.Errorf("verify device before deleting %q: %w", relative, err)
 			}
 		}
+		if progress != nil {
+			progress(FileProgress{Phase: "delete", Started: true, Completed: i, Total: len(plan.Deletes), Relative: relative})
+		}
 		destination, err := SafeDevicePath(deviceRoot, relative, false)
 		if err != nil {
+			if progress != nil {
+				progress(FileProgress{Phase: "delete", Completed: i, Total: len(plan.Deletes), Relative: relative, Err: err})
+			}
 			return fmt.Errorf("delete %q: %w", relative, err)
 		}
 		if err := os.Remove(destination); err != nil && !os.IsNotExist(err) {
+			if progress != nil {
+				progress(FileProgress{Phase: "delete", Completed: i, Total: len(plan.Deletes), Relative: relative, Err: err})
+			}
 			return fmt.Errorf("delete %q: %w", relative, err)
 		}
 		if progress != nil {
@@ -206,9 +278,20 @@ func ApplyFilePlanWithProgress(ctx context.Context, deviceRoot string, plan File
 			return fmt.Errorf("compare managed manifest: %w", err)
 		}
 		if !unchanged {
+			if progress != nil {
+				progress(FileProgress{Phase: "manifest", Started: true, Total: 1, Relative: manifest.Relative})
+			}
 			if err := writeFile(ctx, deviceRoot, manifest.Relative, manifest.Content, plan.VerifyDevice); err != nil {
+				if progress != nil {
+					progress(FileProgress{Phase: "manifest", Total: 1, Relative: manifest.Relative, Err: err})
+				}
 				return err
 			}
+			if progress != nil {
+				progress(FileProgress{Phase: "manifest", Completed: 1, Total: 1, Relative: manifest.Relative})
+			}
+		} else if progress != nil {
+			progress(FileProgress{Phase: "manifest", Completed: 1, Total: 1, Relative: manifest.Relative, Unchanged: true})
 		}
 	}
 	return nil
@@ -240,74 +323,6 @@ func fileMatchesContent(root, relative string, content []byte) (bool, error) {
 		return false, nil
 	}
 	return bytes.Equal(existing, content), nil
-}
-
-func copyFile(ctx context.Context, root string, copy FileCopy, verifyDevice func() error) error {
-	input, err := os.Open(copy.Source)
-	if err != nil {
-		return fmt.Errorf("open copy source %q: %w", copy.Source, err)
-	}
-	defer input.Close()
-	return writeFromReader(ctx, root, copy.Relative, input, verifyDevice)
-}
-
-func writeFile(ctx context.Context, root, relative string, content []byte, verifyDevice func() error) error {
-	return writeFromReader(ctx, root, relative, bytes.NewReader(content), verifyDevice)
-}
-
-func writeFromReader(ctx context.Context, root, relative string, reader io.Reader, verifyDevice func() error) error {
-	destination, err := SafeDevicePath(root, relative, true)
-	if err != nil {
-		return fmt.Errorf("resolve destination: %w", err)
-	}
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	default:
-	}
-	temporary, err := os.CreateTemp(filepath.Dir(destination), ".podsync-*")
-	if err != nil {
-		return fmt.Errorf("create temporary destination: %w", err)
-	}
-	temporaryPath := temporary.Name()
-	defer os.Remove(temporaryPath)
-	if _, err := io.Copy(temporary, contextReader{ctx: ctx, reader: reader}); err != nil {
-		_ = temporary.Close()
-		return fmt.Errorf("write temporary destination: %w", err)
-	}
-	if err := temporary.Sync(); err != nil {
-		_ = temporary.Close()
-		return fmt.Errorf("sync temporary destination: %w", err)
-	}
-	if err := temporary.Close(); err != nil {
-		return fmt.Errorf("close temporary destination: %w", err)
-	}
-	if verifyDevice != nil {
-		if err := verifyDevice(); err != nil {
-			return fmt.Errorf("verify device before installing %q: %w", relative, err)
-		}
-	}
-	if err := os.Rename(temporaryPath, destination); err != nil {
-		return fmt.Errorf("install %q: %w", relative, err)
-	}
-	if err := syncDirectory(filepath.Dir(destination)); err != nil {
-		return fmt.Errorf("sync destination directory: %w", err)
-	}
-	return nil
-}
-
-type contextReader struct {
-	ctx    context.Context
-	reader io.Reader
-}
-
-func (r contextReader) Read(p []byte) (int, error) {
-	select {
-	case <-r.ctx.Done():
-		return 0, r.ctx.Err()
-	default:
-		return r.reader.Read(p)
-	}
 }
 
 var playlistPathPattern = regexp.MustCompile(`^Playlists/.+\.m3u8$`)

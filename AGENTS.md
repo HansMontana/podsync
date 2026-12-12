@@ -654,6 +654,10 @@ selected episode once across chunked preparation and finalization.
   and uses append-only output even when stderr is a capable terminal.
 - Interactive progress styling uses semantic colors from the terminal's ANSI
   palette, never sets a background or forces RGB, and respects `NO_COLOR`.
+- Keep progress columns aligned by terminal-cell width. Preserve active operations
+  when the terminal is short, retain concise completed phases in normal
+  scrollback, and print the complete final summary and log path after the live
+  renderer stops.
 - The animated update display is CLI presentation only. Application and domain
   packages report typed progress and never import a terminal UI library. Keep
   normal terminal scrollback; do not use the alternate screen or keyboard
@@ -671,6 +675,11 @@ selected episode once across chunked preparation and finalization.
   distinct episode outcomes, processing operations/episodes, and completed
   device copies as separate units. Preserve the global comparison followed by
   sequential bounded chunk application.
+- Byte progress must come from measured I/O at download and device-copy
+  boundaries. Use HTTP content length only when the response provides a reliable
+  total; RSS enclosure lengths remain advisory. Count the already-read download
+  prefix exactly once, coalesce byte callbacks, and omit percentages or rates
+  when the necessary measurements are unavailable.
 
 ## Dependency and Go-version discipline
 

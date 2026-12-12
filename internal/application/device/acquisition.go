@@ -322,12 +322,14 @@ func emitAcquisitionProgress(emit PreparationReporter, item *episodePreparation,
 		stage = PreparationCacheRetrievalCompleted
 	case deviceport.MediaAcquisitionDownloadStarted:
 		stage = PreparationDownloadStarted
+	case deviceport.MediaAcquisitionDownloadProgress:
+		stage = PreparationDownloadProgress
 	case deviceport.MediaAcquisitionDownloadCompleted:
 		stage = PreparationDownloadCompleted
 	default:
 		return
 	}
-	emit(PreparationEvent{Stage: stage, Episode: item.episode, Action: item.action, Err: event.Err})
+	emit(PreparationEvent{Stage: stage, Episode: item.episode, Action: item.action, Bytes: event.Bytes, TotalBytes: event.TotalBytes, Err: event.Err})
 }
 
 func prepareAcquiredEpisode(ctx context.Context, stagingDir string, item *episodePreparation, feedNames map[int64]string, resolver PathResolver, operations MediaOperations, media deviceport.DownloadedMedia, source deviceport.MediaSource, processing chan struct{}, emit PreparationReporter) acquisitionOutcome {
@@ -346,7 +348,13 @@ func prepareAcquiredEpisode(ctx context.Context, stagingDir string, item *episod
 			return outcome
 		}
 		emit(PreparationEvent{Stage: PreparationProcessingStarted, Episode: item.episode, Action: item.action, Operation: ProcessingExtractAudio, Source: source})
-		prepared, _, prepareErr := operations.PrepareEpisode(ctx, item.episode, stagingDir, media)
+		prepared, _, prepareErr := operations.PrepareEpisode(ctx, item.episode, stagingDir, media, func(detail deviceport.MediaProcessingEvent) {
+			emit(PreparationEvent{
+				Stage: PreparationProcessingDetail, Episode: item.episode, Action: item.action,
+				Operation: ProcessingExtractAudio, Detail: detail.Name,
+				DetailStarted: detail.Stage == deviceport.MediaProcessingStarted, Err: detail.Err,
+			})
+		})
 		emit(PreparationEvent{Stage: PreparationProcessingCompleted, Episode: item.episode, Action: item.action, Operation: ProcessingExtractAudio, Source: source, Err: prepareErr})
 		releaseProcessingSlot(processing)
 		if prepared.Path != "" && prepared.Path != media.Path {

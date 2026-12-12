@@ -87,7 +87,7 @@ func (operations *gatedMediaOperations) AcquireEpisode(ctx context.Context, _ *h
 	return deviceport.DownloadedMedia{Path: file.Name(), Source: deviceport.MediaSourceNetwork}, false, nil
 }
 
-func (*gatedMediaOperations) PrepareEpisode(_ context.Context, _ catalog.Episode, _ string, acquired deviceport.DownloadedMedia) (deviceport.DownloadedMedia, bool, error) {
+func (*gatedMediaOperations) PrepareEpisode(_ context.Context, _ catalog.Episode, _ string, acquired deviceport.DownloadedMedia, _ deviceport.MediaProcessingReporter) (deviceport.DownloadedMedia, bool, error) {
 	return acquired, false, nil
 }
 
@@ -138,7 +138,7 @@ func (operations *latencyMediaOperations) AcquireEpisode(ctx context.Context, _ 
 	return deviceport.DownloadedMedia{Path: file.Name(), Source: deviceport.MediaSourceNetwork}, false, nil
 }
 
-func (*latencyMediaOperations) PrepareEpisode(_ context.Context, _ catalog.Episode, _ string, acquired deviceport.DownloadedMedia) (deviceport.DownloadedMedia, bool, error) {
+func (*latencyMediaOperations) PrepareEpisode(_ context.Context, _ catalog.Episode, _ string, acquired deviceport.DownloadedMedia, _ deviceport.MediaProcessingReporter) (deviceport.DownloadedMedia, bool, error) {
 	return acquired, false, nil
 }
 
@@ -189,7 +189,7 @@ func (operations *orderedAcquisitionOperations) AcquireEpisode(ctx context.Conte
 	return deviceport.DownloadedMedia{Path: file.Name(), Source: deviceport.MediaSourceNetwork}, false, nil
 }
 
-func (*orderedAcquisitionOperations) PrepareEpisode(_ context.Context, _ catalog.Episode, _ string, acquired deviceport.DownloadedMedia) (deviceport.DownloadedMedia, bool, error) {
+func (*orderedAcquisitionOperations) PrepareEpisode(_ context.Context, _ catalog.Episode, _ string, acquired deviceport.DownloadedMedia, _ deviceport.MediaProcessingReporter) (deviceport.DownloadedMedia, bool, error) {
 	return acquired, false, nil
 }
 
@@ -281,7 +281,7 @@ func (operations *gatedProcessingMediaOperations) AcquireEpisode(ctx context.Con
 	return deviceport.DownloadedMedia{Path: file.Name(), Source: deviceport.MediaSourceNetwork, VideoCandidate: true}, false, nil
 }
 
-func (operations *gatedProcessingMediaOperations) PrepareEpisode(ctx context.Context, _ catalog.Episode, _ string, acquired deviceport.DownloadedMedia) (deviceport.DownloadedMedia, bool, error) {
+func (operations *gatedProcessingMediaOperations) PrepareEpisode(ctx context.Context, _ catalog.Episode, _ string, acquired deviceport.DownloadedMedia, _ deviceport.MediaProcessingReporter) (deviceport.DownloadedMedia, bool, error) {
 	active := operations.activeProcessing.Add(1)
 	for maximum := operations.maximumProcessing.Load(); active > maximum; maximum = operations.maximumProcessing.Load() {
 		if operations.maximumProcessing.CompareAndSwap(maximum, active) {

@@ -22,7 +22,7 @@ type MediaOperations interface {
 	// consuming the candidate lease when one is provided.
 	AcquireEpisode(context.Context, *http.Client, catalog.Episode, string, *deviceport.CachedMediaCandidate, deviceport.MediaAcquisitionReporter) (deviceport.DownloadedMedia, bool, error)
 	// PrepareEpisode converts an acquired video candidate into audio when enabled.
-	PrepareEpisode(context.Context, catalog.Episode, string, deviceport.DownloadedMedia) (deviceport.DownloadedMedia, bool, error)
+	PrepareEpisode(context.Context, catalog.Episode, string, deviceport.DownloadedMedia, deviceport.MediaProcessingReporter) (deviceport.DownloadedMedia, bool, error)
 	NeedsNormalization(string, catalog.Episode) (bool, error)
 	NormalizeMP3(context.Context, string, string, catalog.Episode) (bool, error)
 }

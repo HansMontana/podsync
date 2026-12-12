@@ -24,15 +24,33 @@ const (
 	MediaAcquisitionCacheStarted MediaAcquisitionStage = iota + 1
 	MediaAcquisitionCacheCompleted
 	MediaAcquisitionDownloadStarted
+	MediaAcquisitionDownloadProgress
 	MediaAcquisitionDownloadCompleted
 )
 
 type MediaAcquisitionEvent struct {
-	Stage MediaAcquisitionStage
-	Err   error
+	Stage      MediaAcquisitionStage
+	Bytes      int64
+	TotalBytes int64
+	Err        error
 }
 
 type MediaAcquisitionReporter func(MediaAcquisitionEvent)
+
+type MediaProcessingStage uint8
+
+const (
+	MediaProcessingStarted MediaProcessingStage = iota + 1
+	MediaProcessingCompleted
+)
+
+type MediaProcessingEvent struct {
+	Stage MediaProcessingStage
+	Name  string
+	Err   error
+}
+
+type MediaProcessingReporter func(MediaProcessingEvent)
 
 // DownloadedMedia describes staged original or prepared media and its output
 // extension. Extension is empty when source-derived naming is appropriate.
@@ -55,11 +73,16 @@ type PlaylistFile struct {
 }
 
 type FileProgress struct {
-	Phase     string
-	Batch     int
-	Completed int
-	Total     int
-	Relative  string
+	Phase      string
+	Batch      int
+	Started    bool
+	Completed  int
+	Total      int
+	Relative   string
+	Bytes      int64
+	TotalBytes int64
+	Unchanged  bool
+	Err        error
 }
 
 type FileProgressFunc func(FileProgress)
