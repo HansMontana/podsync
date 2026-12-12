@@ -13,6 +13,7 @@ var commandRuntime = struct {
 	logger           *logging.Logger
 	diagnosticOutput io.Writer
 	quiet            bool
+	plain            bool
 	invocation       *logging.InvocationLog
 	interactive      bool
 }{}
@@ -37,11 +38,30 @@ func commandDiagnosticOutput() io.Writer {
 	return sanitizedDiagnosticWriter{output: output}
 }
 
+// commandPresentationOutput is limited to presentation with already-sanitized
+// text and trusted application styling. Diagnostics use commandDiagnosticOutput.
+func commandPresentationOutput() io.Writer {
+	commandRuntime.RLock()
+	output := commandRuntime.diagnosticOutput
+	commandRuntime.RUnlock()
+	if output == nil {
+		output = os.Stderr
+	}
+	return output
+}
+
 func commandQuiet() bool {
 	commandRuntime.RLock()
 	quiet := commandRuntime.quiet
 	commandRuntime.RUnlock()
 	return quiet
+}
+
+func commandPlain() bool {
+	commandRuntime.RLock()
+	plain := commandRuntime.plain
+	commandRuntime.RUnlock()
+	return plain
 }
 
 func commandInvocation() *logging.InvocationLog {
@@ -62,6 +82,18 @@ func setCommandInteractive(interactive bool) {
 	commandRuntime.Lock()
 	commandRuntime.interactive = interactive
 	commandRuntime.Unlock()
+}
+
+func setCommandPlain(plain bool) func() {
+	commandRuntime.Lock()
+	previous := commandRuntime.plain
+	commandRuntime.plain = plain
+	commandRuntime.Unlock()
+	return func() {
+		commandRuntime.Lock()
+		commandRuntime.plain = previous
+		commandRuntime.Unlock()
+	}
 }
 
 func setCommandOutputMode(mode logging.OutputMode) {

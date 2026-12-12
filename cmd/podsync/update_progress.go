@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	syncpkg "sync"
 	"time"
@@ -25,6 +26,7 @@ type progressTask struct {
 	BytesPerSecond  float64
 	LastSampleBytes int64
 	LastSampleAt    time.Time
+	Slot            int
 }
 
 type updateFileProgressKey struct {
@@ -33,22 +35,25 @@ type updateFileProgressKey struct {
 }
 
 type updateFileProgressState struct {
-	completed        int
-	total            int
-	relative         string
-	startedAt        time.Time
-	currentStartedAt time.Time
-	currentActive    bool
-	bytes            int64
-	totalBytes       int64
-	bytesPerSecond   float64
-	lastSampleBytes  int64
-	lastSampleAt     time.Time
-	currentError     string
+	completed          int
+	total              int
+	relative           string
+	startedAt          time.Time
+	currentStartedAt   time.Time
+	currentCompletedAt time.Time
+	completedAt        time.Time
+	currentActive      bool
+	bytes              int64
+	totalBytes         int64
+	bytesPerSecond     float64
+	lastSampleBytes    int64
+	lastSampleAt       time.Time
+	currentError       string
 }
 
 type completedProgressPhase struct {
 	Name     string
+	Result   string
 	Warnings int
 }
 
@@ -62,12 +67,13 @@ type updateProgressSnapshot struct {
 	CompletedPhases            []completedProgressPhase
 	Device                     string
 	DeviceReady                bool
-	HostConfigReady            bool
 	DeviceConfigReady          bool
 	PlaybackReady              bool
 	FeedStateLoaded            bool
 	FeedTotal                  int
 	FeedFetchStartedAt         time.Time
+	FeedFetchCompletedAt       time.Time
+	FeedSlotCount              int
 	FeedsCompleted             int
 	FeedsSucceeded             int
 	FeedFailures               int
@@ -79,6 +85,7 @@ type updateProgressSnapshot struct {
 	Compared                   int
 	ComparisonTotal            int
 	ComparisonStartedAt        time.Time
+	ComparisonCompletedAt      time.Time
 	ComparisonComplete         bool
 	CurrentComparison          string
 	CurrentComparisonOperation string
@@ -119,6 +126,7 @@ type updateProgressSnapshot struct {
 	CurrentCopy                string
 	CurrentFilePhase           string
 	CurrentFileStartedAt       time.Time
+	CurrentFileCompletedAt     time.Time
 	CurrentFileActive          bool
 	CurrentFileBytes           int64
 	CurrentFileTotalBytes      int64
@@ -127,7 +135,10 @@ type updateProgressSnapshot struct {
 	CurrentFileError           string
 	CurrentBatch               int
 	CurrentBatchStartedAt      time.Time
+	CurrentBatchCompletedAt    time.Time
 	CurrentPhaseStartedAt      time.Time
+	CurrentPhaseCompletedAt    time.Time
+	AcquisitionSlotCount       int
 	PlaylistsWritten           int
 	PlaylistsTotal             int
 	BatchPlaylistsCompleted    int
@@ -160,8 +171,10 @@ type updateProgress struct {
 
 	sourceIDs           map[int64]string
 	activeFeeds         map[int64]progressTask
+	feedTaskSlots       map[string]int
 	queuedAcquisitions  map[string]struct{}
 	activeAcquisitions  map[string]progressTask
+	acquisitionSlots    map[string]int
 	activeDownloads     map[string]progressTask
 	activeCache         map[string]progressTask
 	waitingProcessing   map[processingReportKey]progressTask
@@ -172,8 +185,6 @@ type updateProgress struct {
 	terminalEpisodes    map[string]struct{}
 	fileProgress        map[updateFileProgressKey]updateFileProgressState
 	warningExamplesSeen map[string]struct{}
-	completedStagesSeen map[string]struct{}
-	activePhaseWarnings int
 	networkRateBytes    int64
 	networkRateAt       time.Time
 	deviceRateBytes     int64
@@ -185,8 +196,10 @@ func newUpdateProgress(started time.Time, logPath string) *updateProgress {
 		snapshot:            updateProgressSnapshot{StartedAt: started, StageStartedAt: started, TerminalWidth: 80, TerminalHeight: 24, LogPath: logging.SanitizeDiagnostic(logPath), Stage: "Preparing update"},
 		sourceIDs:           make(map[int64]string),
 		activeFeeds:         make(map[int64]progressTask),
+		feedTaskSlots:       make(map[string]int),
 		queuedAcquisitions:  make(map[string]struct{}),
 		activeAcquisitions:  make(map[string]progressTask),
+		acquisitionSlots:    make(map[string]int),
 		activeDownloads:     make(map[string]progressTask),
 		activeCache:         make(map[string]progressTask),
 		waitingProcessing:   make(map[processingReportKey]progressTask),
@@ -197,7 +210,6 @@ func newUpdateProgress(started time.Time, logPath string) *updateProgress {
 		terminalEpisodes:    make(map[string]struct{}),
 		fileProgress:        make(map[updateFileProgressKey]updateFileProgressState),
 		warningExamplesSeen: make(map[string]struct{}),
-		completedStagesSeen: make(map[string]struct{}),
 	}
 }
 
@@ -220,25 +232,54 @@ func (progress *updateProgress) setStageLocked(stage string) {
 	if stage == "" || stage == progress.snapshot.Stage {
 		return
 	}
-	progress.recordCompletedStageLocked(progress.snapshot.Stage)
 	progress.snapshot.Stage = stage
 	progress.snapshot.StageStartedAt = time.Now()
-	progress.activePhaseWarnings = progress.snapshot.Warnings
 }
 
-func (progress *updateProgress) recordCompletedStageLocked(stage string) {
-	if stage == "" || stage == "Preparing update" {
-		return
+func (progress *updateProgress) completePhaseLocked(name, result string, warnings int) {
+	progress.snapshot.CompletedPhases = append(progress.snapshot.CompletedPhases, completedProgressPhase{Name: name, Result: result, Warnings: warnings})
+}
+
+func (progress *updateProgress) CompletePhase(name, result string, warnings int) {
+	progress.mu.Lock()
+	progress.completePhaseLocked(name, result, warnings)
+	progress.mu.Unlock()
+}
+
+func (progress *updateProgress) CompleteSyncResult(result applicationdevice.EpisodeSyncResult) {
+	snapshot := progress.Snapshot()
+	warnings := 0
+	if result.FailureError() != nil {
+		warnings = 1
 	}
-	if _, exists := progress.completedStagesSeen[stage]; exists {
-		return
+	workedEpisodes := snapshot.ReadyRepaired + snapshot.ReadyCache + snapshot.ReadyNetwork
+	workedEpisodes = max(workedEpisodes, snapshot.ProcessingEpisodesComplete)
+	acquisitionAttempted := workedEpisodes > 0 || snapshot.CacheRetrieved > 0 || snapshot.CacheRetrievalFailures > 0 || snapshot.NetworkDownloaded > 0 || snapshot.NetworkDownloadFailures > 0 || snapshot.SharedMediaReuse > 0 || snapshot.ProcessingOperationsFailed > 0
+	acquisitionResult := "not required"
+	if workedEpisodes > 0 {
+		acquisitionResult = fmt.Sprintf("%s episodes prepared", formatCount(workedEpisodes))
+	} else if acquisitionAttempted {
+		acquisitionResult = "work attempted; none prepared"
 	}
-	warnings := progress.snapshot.Warnings - progress.activePhaseWarnings
-	if warnings < 0 {
-		warnings = 0
+	progress.CompletePhase("Acquire and prepare media", acquisitionResult, warnings)
+
+	transferResult := "none required"
+	if snapshot.CopiesCompleted > 0 {
+		transferResult = fmt.Sprintf("%s files, %s", formatCount(snapshot.CopiesCompleted), formatBytes(snapshot.DeviceBytesCopied))
 	}
-	progress.snapshot.CompletedPhases = append(progress.snapshot.CompletedPhases, completedProgressPhase{Name: stage, Warnings: warnings})
-	progress.completedStagesSeen[stage] = struct{}{}
+	progress.CompletePhase("Transfer media", transferResult, 0)
+
+	playlistResult := "no changes"
+	if snapshot.PlaylistsTotal > 0 {
+		playlistResult = fmt.Sprintf("%s/%s", formatCount(snapshot.PlaylistsWritten), formatCount(snapshot.PlaylistsTotal))
+	}
+	progress.CompletePhase("Update playlists", playlistResult, 0)
+
+	deleteResult := "no changes"
+	if snapshot.DeletesTotal > 0 {
+		deleteResult = fmt.Sprintf("%s files removed", formatCount(snapshot.DeletesCompleted))
+	}
+	progress.CompletePhase("Reconcile managed files", deleteResult, 0)
 }
 
 func (progress *updateProgress) SetTerminalSize(width, height int) {
@@ -256,15 +297,10 @@ func (progress *updateProgress) SetDeviceReady(root string) {
 	progress.mu.Unlock()
 }
 
-func (progress *updateProgress) SetHostConfigReady() {
-	progress.mu.Lock()
-	progress.snapshot.HostConfigReady = true
-	progress.mu.Unlock()
-}
-
 func (progress *updateProgress) SetDeviceConfigReady() {
 	progress.mu.Lock()
 	progress.snapshot.DeviceConfigReady = true
+	progress.completePhaseLocked("Device and configuration", "Ready", 0)
 	progress.mu.Unlock()
 }
 
@@ -286,6 +322,9 @@ func (progress *updateProgress) SetRefreshReport(report applicationcatalog.Refre
 	progress.snapshot.FeedsSucceeded = report.Refreshed
 	progress.snapshot.FeedFailures = len(report.Failures)
 	progress.snapshot.RefreshReportReady = true
+	if progress.snapshot.FeedTotal > 0 {
+		progress.completePhaseLocked("Refresh podcast feeds", fmt.Sprintf("%s/%s", formatCount(report.Refreshed), formatCount(progress.snapshot.FeedTotal)), len(report.Failures))
+	}
 	progress.mu.Unlock()
 }
 
@@ -307,6 +346,27 @@ func (progress *updateProgress) SetVerifiedFiles(total int) {
 	progress.snapshot.VerificationTotal = total
 	progress.snapshot.VerificationCompleted = total
 	progress.snapshot.VerificationComplete = true
+	result := fmt.Sprintf("%s/%s", formatCount(total), formatCount(total))
+	if total == 0 {
+		result = "no managed files"
+	}
+	progress.completePhaseLocked("Verify managed files", result, 0)
 	progress.setStageLocked("Device verification complete")
 	progress.mu.Unlock()
+}
+
+func assignProgressSlot(slots map[string]int, id string) int {
+	if slot, exists := slots[id]; exists {
+		return slot
+	}
+	used := make(map[int]struct{}, len(slots))
+	for _, slot := range slots {
+		used[slot] = struct{}{}
+	}
+	for slot := 0; ; slot++ {
+		if _, occupied := used[slot]; !occupied {
+			slots[id] = slot
+			return slot
+		}
+	}
 }

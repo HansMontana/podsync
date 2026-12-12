@@ -24,18 +24,19 @@ func update(ctx context.Context, args []string) error {
 		}()
 	}
 	settings := hostConfigFromContext(ctx)
-	flags := newFlagSet("update", "Usage: podsync update [-d, --device-root PATH] [-T, --temp-dir PATH] [-m, --max-download-mib N] [-r, --repair-metadata] [-e, --extract-video-audio] [--dumb-terminal]")
+	flags := newFlagSet("update", "Usage: podsync update [-d, --device-root PATH] [-T, --temp-dir PATH] [-m, --max-download-mib N] [-r, --repair-metadata] [-e, --extract-video-audio] [-p, --plain]")
 	deviceRoot := flags.StringOption("device-root", "d", settings.Device.Root, "mounted iPod root (auto-detected if omitted)")
 	tempDir := flags.StringOption("temp-dir", "T", settings.Temp.Directory, "host-side temporary directory parent")
 	maxDownloadMiB := flags.Int64Option("max-download-mib", "m", settings.Downloads.MaxSizeMiB, "maximum download size in MiB")
 	repairMetadata := flags.BoolOption("repair-metadata", "r", false, "inspect existing MP3 tags and repair missing fields")
 	extractVideoAudio := flags.BoolOption("extract-video-audio", "e", false, "extract audio from video responses for audio-declared feeds")
-	dumbTerminal := flags.Bool("dumb-terminal", false, "disable animated terminal progress and styling")
+	plainOption := flags.BoolOption("plain", "p", false, "use append-only diagnostic output without animation or styling")
 	if help, err := parseFlags(flags, args); err != nil {
 		return err
 	} else if help {
 		return nil
 	}
+	plainOutput := commandPlain() || *plainOption
 	maxDownloadSize, err := hostconfig.BytesFromMiB(*maxDownloadMiB)
 	if err != nil {
 		return err
@@ -57,12 +58,12 @@ func update(ctx context.Context, args []string) error {
 		extractVideoAudio: *extractVideoAudio,
 		repairMetadata:    *repairMetadata,
 	}
-	if interactiveCandidate && *dumbTerminal {
+	if interactiveCandidate && plainOutput {
 		setCommandOutputMode(logging.OutputMirror)
 		setCommandInteractive(false)
 		interactiveCandidate = false
 	}
-	if !interactiveCandidate || *dumbTerminal || commandQuiet() {
+	if !interactiveCandidate || plainOutput || commandQuiet() {
 		return runUpdate(ctx, options)
 	}
 	invocation := commandInvocation()
@@ -74,7 +75,6 @@ func update(ctx context.Context, args []string) error {
 		return runUpdate(ctx, options)
 	}
 	progressState := newUpdateProgress(time.Now(), invocation.Path())
-	progressState.SetHostConfigReady()
 	progressState.SetStage("Discovering device")
 	for _, warning := range cacheWarnings {
 		progressState.AddWarning(warning)

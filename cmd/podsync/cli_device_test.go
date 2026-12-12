@@ -136,11 +136,11 @@ func TestCLIRejectsUnexpectedArguments(t *testing.T) {
 	}
 }
 
-func TestUpdateHelpIncludesDumbTerminalOverride(t *testing.T) {
+func TestUpdateHelpIncludesTerminalOutputOptions(t *testing.T) {
 	help := captureStdout(t, func() error {
 		return run([]string{"help", "update"})
 	})
-	if !strings.Contains(help, "--dumb-terminal") || !strings.Contains(help, "--quiet") {
+	if !strings.Contains(help, "-p, --plain") || !strings.Contains(help, "-q, --quiet") || strings.Contains(help, "--dumb-terminal") {
 		t.Fatalf("update help omits terminal output options: %s", help)
 	}
 }
@@ -151,6 +151,9 @@ func TestCLIRenamedFlagsDoNotAcceptOldNames(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "flag provided but not defined") {
 			t.Errorf("sync %s was accepted or returned an unexpected error: %v", option, err)
 		}
+	}
+	if err := runWithSettings([]string{"update", "--dumb-terminal"}, nil, hostconfig.Default()); err == nil || !strings.Contains(err.Error(), "flag provided but not defined") {
+		t.Errorf("unreleased --dumb-terminal was accepted or returned an unexpected error: %v", err)
 	}
 }
 

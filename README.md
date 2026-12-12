@@ -110,10 +110,10 @@ development checks are in
 [CONTRIBUTING.md](CONTRIBUTING.md).
 
 Interactive `podsync update` shows inline progress when stderr is a suitable
-terminal. Use `podsync update --dumb-terminal` to force append-only output, or
-`--quiet` to suppress podsync diagnostics on stderr while preserving explicit
-stdout results. Every invocation writes a host-side diagnostic log when the
-platform log directory is available. See
+terminal. Use `podsync update -p, --plain` to force append-only output, or
+`-q, --quiet` to suppress podsync diagnostics on stderr while preserving
+explicit stdout results. Every invocation writes a host-side diagnostic log
+when the platform log directory is available. See
 [diagnostics and terminal output](docs/user-guide.md#diagnostics-and-terminal-output)
 for log locations, retention, and troubleshooting.
 

@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"runtime"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -50,7 +51,8 @@ func main() {
 
 func runCLI(rawArgs []string) int {
 	started := time.Now()
-	args, quiet := parseGlobalOptions(rawArgs)
+	args, outputOptions, optionErr := parseOutputOptions(rawArgs)
+	quiet := outputOptions.Quiet
 	command := commandName(args)
 	settings := hostconfig.Default()
 	var configErr error
@@ -69,7 +71,7 @@ func runCLI(rawArgs []string) int {
 	if rootsErr != nil {
 		logDirectoryErr = errors.Join(logDirectoryErr, rootsErr)
 	}
-	interactive := updateRendererEnabled(args, quiet, configErr == nil && logDirectoryErr == nil, isatty.IsTerminal(os.Stderr.Fd()), os.Getenv("TERM"))
+	interactive := updateRendererEnabled(args, quiet, outputOptions.Plain, configErr == nil && logDirectoryErr == nil, isatty.IsTerminal(os.Stderr.Fd()), os.Getenv("TERM"))
 	mode := logging.OutputMirror
 	if quiet {
 		mode = logging.OutputQuiet
@@ -103,6 +105,8 @@ func runCLI(rawArgs []string) int {
 	}
 	restoreRuntime := setCommandRuntime(logger, diagnosticOutput, quiet, invocation, interactive)
 	defer restoreRuntime()
+	restorePlain := setCommandPlain(outputOptions.Plain)
+	defer restorePlain()
 	if logErr != nil {
 		interactive = false
 		setCommandInteractive(false)
@@ -111,7 +115,16 @@ func runCLI(rawArgs []string) int {
 	}
 
 	var commandErr error
-	if configErr != nil {
+	if optionErr != nil {
+		if !quiet {
+			if help, err := commandHelpText(command); err == nil {
+				_, _ = fmt.Fprintln(commandDiagnosticOutput(), help)
+			} else {
+				printUsage(commandDiagnosticOutput())
+			}
+		}
+		commandErr = optionErr
+	} else if configErr != nil {
 		commandErr = fmt.Errorf("load host config: %w", configErr)
 	} else {
 		commandErr = runWithSettings(args, nil, settings)
@@ -151,17 +164,89 @@ func runCLI(rawArgs []string) int {
 	return exitCode
 }
 
-func parseGlobalOptions(args []string) ([]string, bool) {
+type commandOutputOptions struct {
+	Quiet bool
+	Plain bool
+}
+
+func parseOutputOptions(args []string) ([]string, commandOutputOptions, error) {
 	filtered := make([]string, 0, len(args))
-	quiet := false
-	for _, arg := range args {
-		if arg == "--quiet" {
-			quiet = true
+	var options commandOutputOptions
+	var optionErr error
+	command := ""
+	for index := 0; index < len(args); index++ {
+		arg := args[index]
+		if arg == "--" {
+			filtered = append(filtered, args[index:]...)
+			break
+		}
+		if consumesOptionValue(arg) {
+			filtered = append(filtered, arg)
+			if !strings.Contains(arg, "=") && index+1 < len(args) {
+				index++
+				filtered = append(filtered, args[index])
+			}
 			continue
+		}
+		if command == "" && !strings.HasPrefix(arg, "-") {
+			command = arg
+		}
+		value, matched, err := outputBooleanOption(arg, "--quiet", "-q")
+		if matched {
+			if err != nil {
+				if optionErr == nil {
+					optionErr = fmt.Errorf("invalid value for --quiet: %w", err)
+				}
+				continue
+			}
+			options.Quiet = value
+			continue
+		}
+		if command == "update" {
+			value, matched, err = outputBooleanOption(arg, "--plain", "-p")
+			if matched {
+				if err != nil {
+					if optionErr == nil {
+						optionErr = fmt.Errorf("invalid value for --plain: %w", err)
+					}
+					continue
+				}
+				options.Plain = value
+				continue
+			}
 		}
 		filtered = append(filtered, arg)
 	}
-	return filtered, quiet
+	return filtered, options, optionErr
+}
+
+func outputBooleanOption(arg, long, short string) (bool, bool, error) {
+	if arg == long || arg == short {
+		return true, true, nil
+	}
+	for _, prefix := range []string{long + "=", short + "="} {
+		if strings.HasPrefix(arg, prefix) {
+			value, err := strconv.ParseBool(strings.TrimPrefix(arg, prefix))
+			return value, true, err
+		}
+	}
+	return false, false, nil
+}
+
+func consumesOptionValue(arg string) bool {
+	if strings.Contains(arg, "=") {
+		return false
+	}
+	switch arg {
+	case "--config", "-config", "-c",
+		"--device-root", "-device-root", "-d",
+		"--temp-dir", "-temp-dir", "-T",
+		"--max-download-mib", "-max-download-mib", "-m",
+		"--id", "-id", "-i":
+		return true
+	default:
+		return false
+	}
 }
 
 func commandName(args []string) string {
@@ -192,14 +277,23 @@ func invocationDeviceRoots(args []string, settings hostconfig.Config) ([]string,
 	if settings.Device.Root != "" {
 		roots = append(roots, settings.Device.Root)
 	}
-	for index, arg := range args {
-		if arg == "-d" || arg == "--device-root" || arg == "-device-root" {
+	for index := 0; index < len(args); index++ {
+		arg := args[index]
+		if arg == "--" {
+			break
+		}
+		if consumesOptionValue(arg) {
+			if arg == "-d" || arg == "--device-root" || arg == "-device-root" {
+				if index+1 < len(args) {
+					roots = append(roots, args[index+1])
+				}
+			}
 			if index+1 < len(args) {
-				roots = append(roots, args[index+1])
+				index++
 			}
 			continue
 		}
-		for _, prefix := range []string{"--device-root=", "-device-root="} {
+		for _, prefix := range []string{"--device-root=", "-device-root=", "-d="} {
 			if strings.HasPrefix(arg, prefix) {
 				roots = append(roots, strings.TrimPrefix(arg, prefix))
 			}

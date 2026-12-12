@@ -127,8 +127,8 @@ Long options use two dashes. The short forms are:
 | `-e` | `--extract-video-audio` | Extract audio from video responses |
 | `-c` | `--config` | Input file for config validation/installation commands |
 | `-i` | `--id` | Feed or briefing ID |
-| — | `--quiet` | Suppress podsync diagnostics and progress on stderr; preserve explicit stdout output |
-| — | `--dumb-terminal` | `update` only: force append-only output instead of the inline progress display |
+| `-q` | `--quiet` | Suppress podsync diagnostics and progress on stderr; preserve explicit stdout output |
+| `-p` | `--plain` | `update` only: use append-only diagnostic output without animation or styling |
 
 For unchanged long options, the previous single-dash spelling remains accepted
 for existing scripts. Renamed options listed above do not accept their old names.
@@ -150,26 +150,30 @@ rather than treating the failure as an empty feed.
 
 ## Diagnostics and Terminal Output
 
-`podsync update` automatically uses a compact inline progress display when
-stderr is attached to a suitable terminal and `TERM` is not empty or `dumb`.
-It uses the normal terminal buffer, so scrollback remains available. `NO_COLOR`
-disables color without disabling progress. `podsync update --dumb-terminal`
-forces conventional append-only diagnostic output even when terminal
-capabilities are detected. Colors use the terminal's ANSI palette without
-setting a background or forcing RGB, so the terminal theme controls their
-appearance. Other commands do not use the animated display.
+`podsync update` automatically uses an inline progress display when stderr is
+attached to a suitable terminal, `TERM` is not empty or `dumb`, and persistent
+logging is available. It uses the normal terminal buffer, so scrollback remains
+available. `NO_COLOR` disables color without disabling progress. Use
+`podsync update -p, --plain` for append-only diagnostics without animation or
+terminal styling, including on a capable terminal. Other commands remain
+append-only. Colors use the terminal's ANSI palette without setting a
+background or forcing RGB, so the terminal theme controls their appearance.
 
 The live display aligns operation, task, progress, counters, and elapsed time.
-It shows active feed and media workers, processing operations, and the current
-device-copy batch. Download and copy bytes and rates are measured at their I/O
-boundaries; a percentage is shown only when the corresponding total is known.
-Completed phases remain in scrollback, followed by a full update summary and
-the persistent log path.
+It shows concurrent feed and media workers in stable positions, processing
+operations, and the current device-copy batch. Download and copy bytes and
+rates are measured at their I/O boundaries; a percentage is shown only when
+the corresponding total is known. Concise completed major operations remain in
+scrollback, followed by a full update summary and the persistent log path.
+Automatic non-interactive and systemd output remains append-only and is
+captured by the service journal.
 
-Use the global `--quiet` option to suppress podsync diagnostic and progress
-output on stderr. Explicit command output on stdout—such as help, version, or a
-feed list—remains available, and exit statuses are unchanged. Diagnostic logs
-are still written when the host log directory is available.
+Use the global `-q, --quiet` option to suppress podsync diagnostic and progress
+output on stderr. Quiet takes precedence over plain mode. Explicit command
+output on stdout—such as help, version, or a feed list—remains available, and
+exit statuses are unchanged. Persistent diagnostic logs are still written
+when the host log directory is available. Plain mode changes presentation only;
+both options leave synchronization behavior unchanged.
 
 Each command invocation writes a separate host-side diagnostic log, including
 short-lived and unsuccessful commands. Logs are independent of the episode
@@ -185,8 +189,8 @@ ten files. There is no secondary size limit. If a configured log location is
 on the selected iPod, podsync rejects it and falls back to stderr rather than
 writing diagnostics to the device.
 
-For a failed update, use the `Log:` path in the interactive final summary or
-the stderr failure output. With `--quiet`, inspect the most recent log directly,
+For a failed update, use the `Diagnostic log` path in the interactive final
+summary or the stderr failure output. With `-q, --quiet`, inspect the most recent log directly,
 for example:
 
 ```bash
@@ -206,7 +210,7 @@ termination; a hard kill may leave no final outcome record.
 In unattended systemd use, stderr remains append-only and is captured by the
 journal, while the same diagnostics are also written to the invocation log.
 Logs belong to the service user, so configure its `HOME` and, if needed,
-absolute `XDG_STATE_HOME`. `--quiet` suppresses diagnostic stderr output and
+absolute `XDG_STATE_HOME`. `-q, --quiet` suppresses diagnostic stderr output and
 therefore also suppresses those messages in the journal; the persistent log
 continues to be written.
 

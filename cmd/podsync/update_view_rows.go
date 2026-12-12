@@ -2,6 +2,8 @@ package main
 
 import (
 	"fmt"
+	"sort"
+	"strings"
 	"time"
 
 	"charm.land/bubbles/v2/progress"
@@ -29,13 +31,10 @@ type updateProgressRow struct {
 	hasProgress bool
 	priority    int
 	order       int
+	spacer      bool
 }
 
 func renderUpdateProgress(snapshot updateProgressSnapshot, width, height int, activity string, bar progress.Model, colors, unicode bool) string {
-	return renderUpdateProgressWithBars(snapshot, width, height, activity, bar, nil, colors, unicode)
-}
-
-func renderUpdateProgressWithBars(snapshot updateProgressSnapshot, width, height int, activity string, bar progress.Model, bars map[string]progress.Model, colors, unicode bool) string {
 	if width < 1 {
 		width = 80
 	}
@@ -63,9 +62,9 @@ func renderUpdateProgressWithBars(snapshot updateProgressSnapshot, width, height
 	if stageStarted.IsZero() {
 		stageStarted = snapshot.StartedAt
 	}
-	lines = append(lines, fmt.Sprintf("%s %s  %s", activity, stage, elapsed(time.Since(stageStarted))))
+	lines = append(lines, fmt.Sprintf("%s %s  %s", activity, stage, elapsed(elapsedSince(stageStarted, time.Time{}))))
 	rows := fitUpdateRows(updateProgressRows(snapshot), height-len(lines))
-	lines = append(lines, renderUpdateRows(rows, width, activity, bar, bars, colors, unicode)...)
+	lines = append(lines, renderUpdateRows(rows, width, activity, bar, colors, unicode)...)
 	return joinProgressLines(lines, width, height, unicode)
 }
 
@@ -85,9 +84,6 @@ func updateProgressRows(snapshot updateProgressSnapshot) []updateProgressRow {
 		return updateRowActive
 	}
 
-	if snapshot.HostConfigReady && !snapshot.DeviceReady {
-		add(updateProgressRow{state: updateRowComplete, phase: "Host config", label: "loaded", priority: 3})
-	}
 	if !snapshot.DeviceReady {
 		add(updateProgressRow{state: updateRowActive, phase: "Discover", label: "mounted device", priority: 2})
 	} else if !snapshot.DeviceConfigReady {
@@ -96,7 +92,7 @@ func updateProgressRows(snapshot updateProgressSnapshot) []updateProgressRow {
 		add(updateProgressRow{state: updateRowActive, phase: "Rockbox", label: "loading playback state", priority: 2})
 	}
 
-	if snapshot.FeedTotal > 0 {
+	if snapshot.FeedTotal > 0 && !snapshot.RefreshReportReady {
 		state := updateRowActive
 		if snapshot.FeedsCompleted >= snapshot.FeedTotal {
 			state = updateRowComplete
@@ -104,10 +100,7 @@ func updateProgressRows(snapshot updateProgressSnapshot) []updateProgressRow {
 				state = updateRowWarning
 			}
 		}
-		elapsedTime := time.Duration(0)
-		if !snapshot.FeedFetchStartedAt.IsZero() {
-			elapsedTime = time.Since(snapshot.FeedFetchStartedAt)
-		}
+		elapsedTime := elapsedSince(snapshot.FeedFetchStartedAt, snapshot.FeedFetchCompletedAt)
 		add(updateProgressRow{
 			key:   "feed-fetch",
 			state: state, phase: "Fetch feeds", label: "source requests",
@@ -116,134 +109,65 @@ func updateProgressRows(snapshot updateProgressSnapshot) []updateProgressRow {
 			hasProgress: true, priority: 2,
 		})
 		for _, task := range snapshot.ActiveFeeds {
+			if task.ID == "" && task.Label == "" {
+				add(updateProgressRow{spacer: true, priority: 3})
+				continue
+			}
 			add(updateProgressRow{key: taskProgressKey("feed", task), state: updateRowActive, phase: "Feed", label: task.Label, count: "fetching", elapsed: time.Since(task.StartedAt), priority: 2})
 		}
-		if snapshot.FeedsCompleted >= snapshot.FeedTotal {
-			applyState := stateRow(snapshot.FeedApplyComplete)
-			add(updateProgressRow{state: applyState, phase: "Apply feeds", label: "fetched results", priority: 2})
+		if snapshot.FeedsCompleted >= snapshot.FeedTotal && !snapshot.FeedApplyComplete {
+			add(updateProgressRow{state: updateRowActive, phase: "Apply feeds", label: "fetched results", priority: 2})
 		}
-		if snapshot.CatalogSaveState != "" {
-			saveState := updateRowActive
-			if snapshot.CatalogSaveState == "saved" || snapshot.CatalogSaveState == "unchanged" {
-				saveState = updateRowComplete
-			}
-			add(updateProgressRow{state: saveState, phase: "Save catalog", label: snapshot.CatalogSaveState, priority: 2})
-		}
-		if snapshot.RefreshReportReady {
-			resultState := updateRowComplete
-			if snapshot.FeedFailures > 0 {
-				resultState = updateRowWarning
-			}
-			add(updateProgressRow{
-				state: resultState, phase: "Refresh result",
-				label: fmt.Sprintf("%s succeeded · %s failed", formatCount(snapshot.FeedsSucceeded), formatCount(snapshot.FeedFailures)), priority: 3,
-			})
+		if snapshot.CatalogSaveState == "saving" {
+			add(updateProgressRow{state: updateRowActive, phase: "Save catalog", label: snapshot.CatalogSaveState, priority: 2})
 		}
 	}
 
-	if snapshot.ComparisonTotal > 0 {
-		state := stateRow(snapshot.ComparisonComplete)
+	if snapshot.ComparisonTotal > 0 && !snapshot.ComparisonComplete {
 		label := snapshot.CurrentComparison
-		if snapshot.ComparisonComplete {
-			label = "selected episodes"
-		}
 		if label == "" {
 			label = "selected episodes"
 		}
-		if snapshot.CurrentComparisonOperation != "" && !snapshot.ComparisonComplete {
+		if snapshot.CurrentComparisonOperation != "" {
 			label = snapshot.CurrentComparisonOperation + ": " + label
 		}
 		add(updateProgressRow{
 			key:   "comparison",
-			state: state, phase: "Compare", label: label,
+			state: updateRowActive, phase: "Compare", label: label,
 			count:    fmt.Sprintf("%s/%s", formatCount(snapshot.Compared), formatCount(snapshot.ComparisonTotal)),
-			elapsed:  time.Since(snapshot.ComparisonStartedAt),
+			elapsed:  elapsedSince(snapshot.ComparisonStartedAt, snapshot.ComparisonCompletedAt),
 			fraction: float64(snapshot.Compared) / float64(snapshot.ComparisonTotal), hasProgress: true, priority: 2,
 		})
 	}
-	if snapshot.ComparisonComplete {
-		add(updateProgressRow{
-			state: updateRowComplete, phase: "Preflight",
-			label: fmt.Sprintf("device %s · repair %s", formatCount(snapshot.Plan.OnDevice), formatCount(snapshot.Plan.RepairExisting)), priority: 3,
-		})
-		add(updateProgressRow{
-			state: updateRowComplete, phase: "Candidates",
-			label: fmt.Sprintf("cache %s · downloads %s", formatCount(snapshot.Plan.CacheCandidates+snapshot.LateCacheCandidates), formatCount(snapshot.Plan.DownloadsNeeded+snapshot.LateDownloads)), priority: 3,
-		})
-	}
-	if snapshot.CacheRetrieved > 0 || snapshot.CacheRetrievalFailures > 0 || snapshot.NetworkDownloaded > 0 || snapshot.NetworkDownloadFailures > 0 || snapshot.SharedMediaReuse > 0 || snapshot.NetworkBytesReceived > 0 {
-		add(updateProgressRow{
-			state: updateRowComplete, phase: "Retrieved",
-			label: fmt.Sprintf("cache %s · network %s · shared episodes %s",
-				formatCount(snapshot.CacheRetrieved), formatCount(snapshot.NetworkDownloaded), formatCount(snapshot.SharedMediaReuse)),
-			count: fmt.Sprintf("%s received", formatBytes(snapshot.NetworkBytesReceived)),
-			rate:  recentRate(snapshot.NetworkBytesPerSecond, snapshot.NetworkRateSampleAt), priority: 3,
-		})
-	}
-	for _, task := range snapshot.ActiveDownloads {
-		row := updateProgressRow{
-			key:   taskProgressKey("download", task),
-			state: updateRowActive, phase: "Download", label: task.Label,
-			count: formatByteCount(task.Bytes, task.TotalBytes), rate: recentRate(task.BytesPerSecond, task.LastSampleAt),
-			elapsed: time.Since(task.StartedAt), priority: 2,
-		}
-		if task.TotalBytes > 0 {
-			row.hasProgress = true
-			row.fraction = float64(task.Bytes) / float64(task.TotalBytes)
-		}
+	workerRows, workerProcessing := acquisitionProgressRows(snapshot)
+	for _, row := range workerRows {
 		add(row)
-	}
-	for _, task := range snapshot.ActiveCacheRetrievals {
-		add(updateProgressRow{key: taskProgressKey("cache", task), state: updateRowActive, phase: "Cache", label: task.Label, count: "retrieving", elapsed: time.Since(task.StartedAt), priority: 2})
-	}
-	if len(snapshot.ActiveDownloads)+len(snapshot.ActiveCacheRetrievals) == 0 {
-		for _, task := range snapshot.ActiveAcquisitions {
-			add(updateProgressRow{key: taskProgressKey("acquire", task), state: updateRowActive, phase: "Acquire", label: task.Label, count: task.Operation, elapsed: time.Since(task.StartedAt), priority: 2})
-		}
 	}
 	if snapshot.AcquisitionWaitingEpisodes > 0 {
 		add(updateProgressRow{state: updateRowPending, phase: "Acquire", label: "selected episodes queued", count: fmt.Sprint(snapshot.AcquisitionWaitingEpisodes), priority: 3})
 	}
 	for _, task := range snapshot.ActiveProcessing {
+		if _, renderedInWorkerSlot := workerProcessing[task.ID]; renderedInWorkerSlot {
+			continue
+		}
 		add(updateProgressRow{key: taskProgressKey("process", task), state: updateRowActive, phase: shortProcessingName(task.Operation), label: task.Label, count: "processing", elapsed: time.Since(task.StartedAt), priority: 1})
 	}
 	if snapshot.ProcessingWaiting > 0 {
 		add(updateProgressRow{state: updateRowPending, phase: "Process", label: "operations queued", count: fmt.Sprint(snapshot.ProcessingWaiting), priority: 3})
 	}
-	if snapshot.ProcessingEpisodesComplete > 0 || snapshot.ProcessingOperationsDone > 0 || snapshot.ProcessingOperationsFailed > 0 {
-		state := updateRowComplete
-		if snapshot.ProcessingOperationsFailed > 0 {
-			state = updateRowWarning
+	if snapshot.CurrentFilePhase == "copy" && snapshot.BatchCopiesTotal > 0 {
+		state := updateRowActive
+		if snapshot.BatchCopiesCompleted >= snapshot.BatchCopiesTotal {
+			state = updateRowComplete
 		}
 		add(updateProgressRow{
-			state: state, phase: "Processed",
-			label: fmt.Sprintf("%s episodes · %s operations · %s failed", formatCount(snapshot.ProcessingEpisodesComplete), formatCount(snapshot.ProcessingOperationsDone), formatCount(snapshot.ProcessingOperationsFailed)), priority: 3,
-		})
-	}
-	prepared := snapshot.ReadyOnDevice + snapshot.ReadyRepaired + snapshot.ReadyCache + snapshot.ReadyNetwork
-	if prepared > 0 {
-		add(updateProgressRow{
-			state: updateRowComplete, phase: "Prepared",
-			label: fmt.Sprintf("device %s · repairs %s · cache %s · network/shared %s",
-				formatCount(snapshot.ReadyOnDevice), formatCount(snapshot.ReadyRepaired), formatCount(snapshot.ReadyCache), formatCount(snapshot.ReadyNetwork)),
-			count: fmt.Sprintf("%s episodes", formatCount(prepared)), priority: 3,
-		})
-	}
-	if snapshot.CurrentFilePhase == "copy" && snapshot.BatchCopiesTotal > 0 {
-		add(updateProgressRow{
 			key:   fmt.Sprintf("copy-batch:%d", snapshot.CurrentBatch),
-			state: updateRowActive, phase: fmt.Sprintf("Batch %d", snapshot.CurrentBatch),
-			label:    "device copies · " + formatBytes(snapshot.DeviceBytesCopied),
-			count:    fmt.Sprintf("%s/%s · %s", formatCount(snapshot.BatchCopiesCompleted), formatCount(snapshot.BatchCopiesTotal), formatCount(snapshot.CopiesCompleted)),
+			state: state, phase: fmt.Sprintf("Batch %d", snapshot.CurrentBatch),
+			label:    "device copies, " + formatBytes(snapshot.DeviceBytesCopied),
+			count:    fmt.Sprintf("%s/%s, %s", formatCount(snapshot.BatchCopiesCompleted), formatCount(snapshot.BatchCopiesTotal), formatCount(snapshot.CopiesCompleted)),
 			rate:     recentRate(snapshot.DeviceBytesPerSecond, snapshot.DeviceRateSampleAt),
-			elapsed:  time.Since(snapshot.CurrentBatchStartedAt),
+			elapsed:  elapsedSince(snapshot.CurrentBatchStartedAt, snapshot.CurrentBatchCompletedAt),
 			fraction: float64(snapshot.BatchCopiesCompleted) / float64(snapshot.BatchCopiesTotal), hasProgress: true, priority: 2,
-		})
-	} else if snapshot.CopiesTotal > 0 || snapshot.CopiesCompleted > 0 {
-		add(updateProgressRow{
-			state: updateRowComplete, phase: "Transfer",
-			label: "files copied · " + formatBytes(snapshot.DeviceBytesCopied), count: formatCount(snapshot.CopiesCompleted),
-			rate: recentRate(snapshot.DeviceBytesPerSecond, snapshot.DeviceRateSampleAt), priority: 3,
 		})
 	}
 	if snapshot.CurrentFilePhase == "copy" && snapshot.CurrentCopy != "" {
@@ -251,7 +175,7 @@ func updateProgressRows(snapshot updateProgressSnapshot) []updateProgressRow {
 			key:   "copy-file:" + snapshot.CurrentCopy,
 			state: updateRowActive, phase: "Copy", label: snapshot.CurrentCopy,
 			count: formatByteCount(snapshot.CurrentFileBytes, snapshot.CurrentFileTotalBytes),
-			rate:  recentRate(snapshot.CurrentFileBytesPerSecond, snapshot.CurrentFileRateSampleAt), elapsed: time.Since(snapshot.CurrentFileStartedAt), priority: 1,
+			rate:  recentRate(snapshot.CurrentFileBytesPerSecond, snapshot.CurrentFileRateSampleAt), elapsed: elapsedSince(snapshot.CurrentFileStartedAt, snapshot.CurrentFileCompletedAt), priority: 1,
 		}
 		if snapshot.CurrentFileTotalBytes > 0 {
 			row.hasProgress = true
@@ -266,7 +190,7 @@ func updateProgressRows(snapshot updateProgressSnapshot) []updateProgressRow {
 		}
 		add(row)
 	}
-	if snapshot.PlaylistsTotal > 0 {
+	if snapshot.CurrentFilePhase == "playlist" && snapshot.PlaylistsTotal > 0 && snapshot.PlaylistsWritten < snapshot.PlaylistsTotal {
 		state := stateRow(snapshot.PlaylistsWritten >= snapshot.PlaylistsTotal)
 		add(updateProgressRow{
 			key:   fmt.Sprintf("playlists:%d", snapshot.CurrentBatch),
@@ -276,7 +200,7 @@ func updateProgressRows(snapshot updateProgressSnapshot) []updateProgressRow {
 			fraction: float64(snapshot.PlaylistsWritten) / float64(snapshot.PlaylistsTotal), hasProgress: true, priority: 2,
 		})
 	}
-	if snapshot.DeletesTotal > 0 {
+	if snapshot.CurrentFilePhase == "delete" && snapshot.DeletesTotal > 0 && snapshot.DeletesCompleted < snapshot.DeletesTotal {
 		state := stateRow(snapshot.DeletesCompleted >= snapshot.DeletesTotal)
 		add(updateProgressRow{
 			key:   fmt.Sprintf("deletes:%d", snapshot.CurrentBatch),
@@ -293,7 +217,9 @@ func updateProgressRows(snapshot updateProgressSnapshot) []updateProgressRow {
 		} else if snapshot.ManifestState == "failed" {
 			state = updateRowFatal
 		}
-		add(updateProgressRow{state: state, phase: "Manifest", label: snapshot.ManifestState, elapsed: phaseElapsed(snapshot, "manifest"), priority: 2})
+		if state != updateRowComplete {
+			add(updateProgressRow{state: state, phase: "Manifest", label: snapshot.ManifestState, elapsed: phaseElapsed(snapshot, "manifest"), priority: 2})
+		}
 	}
 	if snapshot.SignatureState != "" {
 		state := updateRowComplete
@@ -302,16 +228,20 @@ func updateProgressRows(snapshot updateProgressSnapshot) []updateProgressRow {
 		} else if snapshot.SignatureState == "failed" {
 			state = updateRowFatal
 		}
-		add(updateProgressRow{state: state, phase: "Signatures", label: snapshot.SignatureState, priority: 2})
+		if state != updateRowComplete {
+			add(updateProgressRow{state: state, phase: "Signatures", label: snapshot.SignatureState, priority: 2})
+		}
 	}
 	if snapshot.DeviceStateState != "" {
 		state := updateRowComplete
 		if snapshot.DeviceStateState == "saving" {
 			state = updateRowActive
 		}
-		add(updateProgressRow{state: state, phase: "Device state", label: snapshot.DeviceStateState, priority: 2})
+		if state != updateRowComplete {
+			add(updateProgressRow{state: state, phase: "Device state", label: snapshot.DeviceStateState, priority: 2})
+		}
 	}
-	if snapshot.VerificationTotal > 0 {
+	if snapshot.VerificationTotal > 0 && !snapshot.VerificationComplete {
 		state := stateRow(snapshot.VerificationCompleted >= snapshot.VerificationTotal)
 		add(updateProgressRow{
 			key:   "verification",
@@ -320,8 +250,6 @@ func updateProgressRows(snapshot updateProgressSnapshot) []updateProgressRow {
 			elapsed:  phaseElapsed(snapshot, "verify"),
 			fraction: float64(snapshot.VerificationCompleted) / float64(snapshot.VerificationTotal), hasProgress: true, priority: 2,
 		})
-	} else if snapshot.VerificationComplete {
-		add(updateProgressRow{state: updateRowComplete, phase: "Verify", label: "no managed files", count: "0", priority: 2})
 	}
 	if snapshot.TagCacheState != "" {
 		state := updateRowComplete
@@ -330,12 +258,14 @@ func updateProgressRows(snapshot updateProgressSnapshot) []updateProgressRow {
 		} else if snapshot.TagCacheState == "failed" {
 			state = updateRowWarning
 		}
-		add(updateProgressRow{state: state, phase: "Rockbox", label: "TagCache " + snapshot.TagCacheState, priority: 2})
+		if state == updateRowActive || state == updateRowWarning || state == updateRowFatal {
+			add(updateProgressRow{state: state, phase: "Rockbox", label: "TagCache " + snapshot.TagCacheState, priority: 2})
+		}
 	}
 	if snapshot.EpisodesSkipped > 0 || snapshot.EpisodesFailed > 0 {
 		add(updateProgressRow{
 			state: updateRowWarning, phase: "Episodes",
-			label: fmt.Sprintf("%d skipped · %d failed", snapshot.EpisodesSkipped, snapshot.EpisodesFailed), priority: 0,
+			label: fmt.Sprintf("%d skipped, %d failed", snapshot.EpisodesSkipped, snapshot.EpisodesFailed), priority: 0,
 		})
 	}
 	for _, warning := range takeStrings(snapshot.WarningExamples, 2) {
@@ -351,6 +281,118 @@ func taskProgressKey(prefix string, task progressTask) string {
 		key = task.Label
 	}
 	return prefix + ":" + key
+}
+
+func acquisitionProgressRows(snapshot updateProgressSnapshot) ([]updateProgressRow, map[string]struct{}) {
+	processingByEpisode := make(map[string]progressTask, len(snapshot.ActiveProcessing))
+	for _, task := range snapshot.ActiveProcessing {
+		if separator := strings.LastIndex(task.ID, ":"); separator > 0 {
+			processingByEpisode[task.ID[:separator]] = task
+		}
+	}
+	tasks := make(map[string]progressTask)
+	phase := make(map[string]string)
+	renderedProcessing := make(map[string]struct{})
+	add := func(task progressTask, kind string) {
+		if task.ID == "" {
+			task.ID = task.Label
+		}
+		if kind == "acquire" {
+			if processing, exists := processingByEpisode[task.ID]; exists {
+				renderedProcessing[processing.ID] = struct{}{}
+				processing.ID = task.ID
+				processing.Slot = task.Slot
+				processing.Label = task.Label
+				task = processing
+				kind = "processing"
+			}
+		}
+		if existing, exists := phase[task.ID]; exists && acquisitionKindRank(kind) <= acquisitionKindRank(existing) {
+			return
+		}
+		tasks[task.ID] = task
+		phase[task.ID] = kind
+	}
+	for _, task := range snapshot.ActiveAcquisitions {
+		add(task, "acquire")
+	}
+	for _, task := range snapshot.ActiveCacheRetrievals {
+		add(task, "cache")
+	}
+	for _, task := range snapshot.ActiveDownloads {
+		add(task, "download")
+	}
+	if len(tasks) == 0 {
+		return nil, renderedProcessing
+	}
+	orderedTasks := make([]progressTask, 0, len(tasks))
+	for _, task := range tasks {
+		orderedTasks = append(orderedTasks, task)
+	}
+	sort.Slice(orderedTasks, func(i, j int) bool {
+		if orderedTasks[i].Slot != orderedTasks[j].Slot {
+			return orderedTasks[i].Slot < orderedTasks[j].Slot
+		}
+		return orderedTasks[i].ID < orderedTasks[j].ID
+	})
+	bySlot := make(map[int]updateProgressRow, len(tasks))
+	maximumSlot := -1
+	for _, task := range orderedTasks {
+		slot := task.Slot
+		for {
+			if _, occupied := bySlot[slot]; !occupied {
+				break
+			}
+			slot++
+		}
+		maximumSlot = max(maximumSlot, slot)
+		row := updateProgressRow{
+			key: taskProgressKey(phase[task.ID], task), state: updateRowActive,
+			phase: "Acquire", label: task.Label, elapsed: time.Since(task.StartedAt), priority: 2,
+		}
+		switch phase[task.ID] {
+		case "download":
+			row.phase = "Download"
+			row.count = formatByteCount(task.Bytes, task.TotalBytes)
+			row.rate = recentRate(task.BytesPerSecond, task.LastSampleAt)
+			if task.TotalBytes > 0 {
+				row.hasProgress = true
+				row.fraction = float64(task.Bytes) / float64(task.TotalBytes)
+			}
+		case "cache":
+			row.phase = "Cache"
+			row.count = "retrieving"
+		case "processing":
+			row.phase = shortProcessingName(task.Operation)
+			row.count = "processing"
+		default:
+			row.count = task.Operation
+		}
+		bySlot[slot] = row
+	}
+	slotCount := max(snapshot.AcquisitionSlotCount, maximumSlot+1)
+	rows := make([]updateProgressRow, 0, slotCount)
+	for slot := 0; slot < slotCount; slot++ {
+		if row, exists := bySlot[slot]; exists {
+			rows = append(rows, row)
+		} else {
+			rows = append(rows, updateProgressRow{spacer: true, priority: 3})
+		}
+	}
+	return rows, renderedProcessing
+}
+
+func acquisitionKindRank(kind string) int {
+	switch kind {
+	case "download":
+		return 3
+	case "cache":
+		return 2
+	case "processing":
+		return 1
+	default:
+		return 0
+	}
 }
 
 func (snapshot updateProgressSnapshot) CurrentPhaseFile(phase, relative string) string {

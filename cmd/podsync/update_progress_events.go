@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -27,16 +29,25 @@ func (progress *updateProgress) HandleRefresh(event applicationcatalog.RefreshPr
 		progress.setStageLocked("Refreshing feeds")
 		progress.snapshot.FeedTotal = event.Total
 		progress.snapshot.FeedFetchStartedAt = time.Now()
+		progress.feedTaskSlots = make(map[string]int)
+		progress.snapshot.FeedSlotCount = 0
 		progress.sourceIDs = cloneSourceIDs(sourceIDs)
 	case applicationcatalog.RefreshFeedStarted:
 		label := event.FeedName
 		if label == "" {
 			label = progress.sourceLabelLocked(event.FeedID)
 		}
-		progress.activeFeeds[event.FeedID] = progressTask{ID: fmt.Sprint(event.FeedID), Label: logging.SanitizeDiagnostic(label), StartedAt: time.Now()}
+		id := fmt.Sprint(event.FeedID)
+		slot := assignProgressSlot(progress.feedTaskSlots, id)
+		progress.snapshot.FeedSlotCount = max(progress.snapshot.FeedSlotCount, slot+1)
+		progress.activeFeeds[event.FeedID] = progressTask{ID: id, Label: logging.SanitizeDiagnostic(label), StartedAt: time.Now(), Slot: slot}
 	case applicationcatalog.RefreshFeedCompleted:
 		delete(progress.activeFeeds, event.FeedID)
+		delete(progress.feedTaskSlots, fmt.Sprint(event.FeedID))
 		progress.snapshot.FeedsCompleted = event.Completed
+		if event.Total > 0 && event.Completed >= event.Total {
+			progress.snapshot.FeedFetchCompletedAt = time.Now()
+		}
 		if event.Err != nil {
 			progress.snapshot.FeedFailures++
 			progress.addWarningLocked(fmt.Sprintf("Feed refresh failed: %s: %v", progress.sourceLabelLocked(event.FeedID), event.Err))
@@ -92,7 +103,11 @@ func (progress *updateProgress) HandlePreparation(event applicationdevice.Prepar
 		progress.setStageLocked("Comparing selected media")
 	case applicationdevice.PreparationCompared:
 		progress.snapshot.Plan = event.Summary
+		progress.snapshot.Compared = event.Total
+		progress.snapshot.ComparisonTotal = event.Total
 		progress.snapshot.ComparisonComplete = true
+		progress.snapshot.ComparisonCompletedAt = time.Now()
+		progress.completePhaseLocked("Compare selected episodes", fmt.Sprintf("%s/%s", formatCount(progress.snapshot.Compared), formatCount(progress.snapshot.ComparisonTotal)), 0)
 		progress.setStageLocked("Preparing media")
 	case applicationdevice.PreparationMediaValidationStarted:
 		progress.snapshot.CurrentComparisonOperation = "validating existing media"
@@ -122,12 +137,17 @@ func (progress *updateProgress) HandlePreparation(event applicationdevice.Prepar
 		progress.queuedAcquisitions[identity] = struct{}{}
 	case applicationdevice.PreparationAcquisitionStarted:
 		delete(progress.queuedAcquisitions, identity)
-		progress.activeAcquisitions[identity] = progressTask{ID: identity, Label: label, Operation: "acquiring media", StartedAt: time.Now()}
+		slot := assignProgressSlot(progress.acquisitionSlots, identity)
+		progress.snapshot.AcquisitionSlotCount = max(progress.snapshot.AcquisitionSlotCount, slot+1)
+		progress.activeAcquisitions[identity] = progressTask{ID: identity, Label: label, Operation: "acquiring media", StartedAt: time.Now(), Slot: slot}
 	case applicationdevice.PreparationAcquisitionCompleted:
 		delete(progress.queuedAcquisitions, identity)
 		delete(progress.activeAcquisitions, identity)
+		delete(progress.acquisitionSlots, identity)
 	case applicationdevice.PreparationCacheRetrievalStarted:
-		progress.activeCache[identity] = progressTask{ID: identity, Label: label, Operation: "retrieving from cache", StartedAt: time.Now()}
+		slot := assignProgressSlot(progress.acquisitionSlots, identity)
+		progress.snapshot.AcquisitionSlotCount = max(progress.snapshot.AcquisitionSlotCount, slot+1)
+		progress.activeCache[identity] = progressTask{ID: identity, Label: label, Operation: "retrieving from cache", StartedAt: time.Now(), Slot: slot}
 	case applicationdevice.PreparationCacheRetrievalCompleted:
 		delete(progress.activeCache, identity)
 		if event.Err == nil {
@@ -136,11 +156,15 @@ func (progress *updateProgress) HandlePreparation(event applicationdevice.Prepar
 			progress.snapshot.CacheRetrievalFailures++
 		}
 	case applicationdevice.PreparationDownloadStarted:
-		progress.activeDownloads[identity] = progressTask{ID: identity, Label: label, Operation: "downloading", StartedAt: time.Now()}
+		slot := assignProgressSlot(progress.acquisitionSlots, identity)
+		progress.snapshot.AcquisitionSlotCount = max(progress.snapshot.AcquisitionSlotCount, slot+1)
+		progress.activeDownloads[identity] = progressTask{ID: identity, Label: label, Operation: "downloading", StartedAt: time.Now(), Slot: slot}
 	case applicationdevice.PreparationDownloadProgress:
 		task, exists := progress.activeDownloads[identity]
 		if !exists {
-			task = progressTask{ID: identity, Label: label, Operation: "downloading", StartedAt: time.Now()}
+			slot := assignProgressSlot(progress.acquisitionSlots, identity)
+			progress.snapshot.AcquisitionSlotCount = max(progress.snapshot.AcquisitionSlotCount, slot+1)
+			task = progressTask{ID: identity, Label: label, Operation: "downloading", StartedAt: time.Now(), Slot: slot}
 		}
 		if event.Bytes > task.Bytes {
 			progress.snapshot.NetworkBytesReceived += event.Bytes - task.Bytes
@@ -285,13 +309,13 @@ func (progress *updateProgress) Finish(err error) {
 	progress.mu.Lock()
 	progress.snapshot.Finished = true
 	progress.snapshot.Duration = time.Since(progress.snapshot.StartedAt)
-	if err == nil || commandExitCode(err) == 2 {
-		progress.recordCompletedStageLocked(progress.snapshot.Stage)
-	}
 	if err == nil {
 		progress.snapshot.Outcome = "Update complete"
 	} else if commandExitCode(err) == 2 {
 		progress.snapshot.Outcome = "Update completed with warnings"
+		progress.snapshot.FinalError = logging.SanitizeDiagnostic(err.Error())
+	} else if errors.Is(err, context.Canceled) {
+		progress.snapshot.Outcome = "Update cancelled"
 		progress.snapshot.FinalError = logging.SanitizeDiagnostic(err.Error())
 	} else {
 		progress.snapshot.Outcome = "Update failed"
@@ -307,12 +331,22 @@ func (progress *updateProgress) Snapshot() updateProgressSnapshot {
 	snapshot := progress.snapshot
 	snapshot.CompletedPhases = append([]completedProgressPhase(nil), progress.snapshot.CompletedPhases...)
 	snapshot.ActiveFeeds = sortedProgressTasks(progress.activeFeeds)
+	if snapshot.FeedTotal > snapshot.FeedsCompleted && len(snapshot.ActiveFeeds) > 0 && snapshot.FeedSlotCount > 0 {
+		active := make([]progressTask, snapshot.FeedSlotCount)
+		for _, task := range snapshot.ActiveFeeds {
+			if task.Slot >= 0 && task.Slot < len(active) {
+				active[task.Slot] = task
+			}
+		}
+		snapshot.ActiveFeeds = active
+	}
 	snapshot.ActiveAcquisitions = sortedStringTasks(progress.activeAcquisitions)
 	snapshot.ActiveDownloads = sortedStringTasks(progress.activeDownloads)
 	snapshot.ActiveCacheRetrievals = sortedStringTasks(progress.activeCache)
 	snapshot.ActiveProcessing = sortedProcessingTasks(progress.activeProcessing)
 	snapshot.AcquisitionWaitingEpisodes = len(progress.queuedAcquisitions)
 	snapshot.ProcessingWaiting = len(progress.waitingProcessing)
+	snapshot.AcquisitionSlotCount = progress.snapshot.AcquisitionSlotCount
 	snapshot.ProcessingEpisodesComplete = len(progress.processedEpisodes)
 	snapshot.WarningExamples = append([]string(nil), progress.snapshot.WarningExamples...)
 	progress.mu.RUnlock()
@@ -348,11 +382,17 @@ func sortedProcessingTasks(tasks map[processingReportKey]progressTask) []progres
 
 func sortProgressTasks(tasks []progressTask) {
 	sort.SliceStable(tasks, func(i, j int) bool {
-		if tasks[i].StartedAt.Equal(tasks[j].StartedAt) {
-			if tasks[i].Label == tasks[j].Label {
-				return tasks[i].Operation < tasks[j].Operation
-			}
+		if tasks[i].Slot != tasks[j].Slot {
+			return tasks[i].Slot < tasks[j].Slot
+		}
+		if tasks[i].ID != tasks[j].ID && tasks[i].ID != "" && tasks[j].ID != "" {
+			return tasks[i].ID < tasks[j].ID
+		}
+		if tasks[i].Label != tasks[j].Label {
 			return tasks[i].Label < tasks[j].Label
+		}
+		if tasks[i].Operation != tasks[j].Operation {
+			return tasks[i].Operation < tasks[j].Operation
 		}
 		return tasks[i].StartedAt.Before(tasks[j].StartedAt)
 	})

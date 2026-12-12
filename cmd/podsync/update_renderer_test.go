@@ -32,6 +32,7 @@ func TestUpdateRendererSelectionHonorsTTYAndOverrides(t *testing.T) {
 		name         string
 		args         []string
 		quiet        bool
+		plain        bool
 		logAvailable bool
 		stderrTTY    bool
 		term         string
@@ -41,15 +42,14 @@ func TestUpdateRendererSelectionHonorsTTYAndOverrides(t *testing.T) {
 		{name: "redirected stderr", args: []string{"update"}, logAvailable: true, term: "xterm-256color"},
 		{name: "dumb term", args: []string{"update"}, logAvailable: true, stderrTTY: true, term: "dumb"},
 		{name: "empty term", args: []string{"update"}, logAvailable: true, stderrTTY: true},
-		{name: "explicit dumb terminal", args: []string{"update", "--dumb-terminal"}, logAvailable: true, stderrTTY: true, term: "xterm-256color"},
-		{name: "explicit false keeps autodetection", args: []string{"update", "--dumb-terminal=false"}, logAvailable: true, stderrTTY: true, term: "xterm-256color", want: true},
+		{name: "plain output", args: []string{"update"}, plain: true, logAvailable: true, stderrTTY: true, term: "xterm-256color"},
 		{name: "quiet overrides tty", args: []string{"update"}, quiet: true, logAvailable: true, stderrTTY: true, term: "xterm-256color"},
 		{name: "no log disables renderer", args: []string{"update"}, stderrTTY: true, term: "xterm-256color"},
 		{name: "only update animates", args: []string{"sync"}, logAvailable: true, stderrTTY: true, term: "xterm-256color"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			if got := updateRendererEnabled(test.args, test.quiet, test.logAvailable, test.stderrTTY, test.term); got != test.want {
+			if got := updateRendererEnabled(test.args, test.quiet, test.plain, test.logAvailable, test.stderrTTY, test.term); got != test.want {
 				t.Fatalf("updateRendererEnabled() = %v, want %v", got, test.want)
 			}
 		})
@@ -186,17 +186,53 @@ func TestRenderUpdateProgressShowsAllFourActiveFeeds(t *testing.T) {
 	}
 }
 
-func TestRenderUpdateProgressLabelsPreflightUnitsExplicitly(t *testing.T) {
+func TestRenderUpdateProgressKeepsAcquisitionSlotsWhenWorkersAreReplaced(t *testing.T) {
+	makeTask := func(id, label string, slot int) progressTask {
+		return progressTask{ID: id, Label: label, Slot: slot, StartedAt: time.Now(), Bytes: 5, TotalBytes: 15}
+	}
+	first := updateProgressSnapshot{
+		DeviceReady: true, DeviceConfigReady: true, PlaybackReady: true,
+		Stage: "Acquiring media", AcquisitionSlotCount: 4,
+		ActiveDownloads: []progressTask{
+			makeTask("one", "Episode one", 0), makeTask("two", "Episode two", 1),
+			makeTask("three", "Episode three", 2), makeTask("four", "Episode four", 3),
+		},
+	}
+	second := first
+	second.ActiveDownloads = []progressTask{
+		makeTask("one", "Episode one", 0), makeTask("five", "Episode five", 1),
+		makeTask("three", "Episode three", 2), makeTask("four", "Episode four", 3),
+	}
+	firstView := strings.Split(renderUpdateProgress(first, 120, 24, "⠋", progress.New(), false, true), "\n")
+	secondView := strings.Split(renderUpdateProgress(second, 120, 24, "⠋", progress.New(), false, true), "\n")
+	lineIndex := func(lines []string, label string) int {
+		for index, line := range lines {
+			if strings.Contains(line, label) {
+				return index
+			}
+		}
+		return -1
+	}
+	for _, label := range []string{"Episode one", "Episode three", "Episode four"} {
+		if before, after := lineIndex(firstView, label), lineIndex(secondView, label); before < 0 || after != before {
+			t.Errorf("surviving task %q moved from row %d to %d\nfirst:\n%s\nsecond:\n%s", label, before, after, strings.Join(firstView, "\n"), strings.Join(secondView, "\n"))
+		}
+	}
+	if got := lineIndex(secondView, "Episode five"); got != lineIndex(firstView, "Episode two") {
+		t.Fatalf("replacement task moved to row %d instead of reusing row %d", got, lineIndex(firstView, "Episode two"))
+	}
+}
+
+func TestRenderUpdateProgressReplacesCompletedComparisonWithActiveAcquisition(t *testing.T) {
 	snapshot := updateProgressSnapshot{
 		Device: "iPod", Stage: "Preparing media", Selected: 1195, Compared: 1195,
 		ComparisonTotal: 1195, ComparisonComplete: true,
-		Plan: applicationdevice.PreparationSummary{OnDevice: 1042, RepairExisting: 3, CacheCandidates: 87, DownloadsNeeded: 66},
+		Plan:            applicationdevice.PreparationSummary{OnDevice: 1042, RepairExisting: 3, CacheCandidates: 87, DownloadsNeeded: 66},
+		ActiveDownloads: []progressTask{{ID: "episode-1", Label: "News: Current episode", StartedAt: time.Now(), Bytes: 5, TotalBytes: 15}},
 	}
 	view := renderUpdateProgress(snapshot, 80, 24, "⠋", progress.New(), false, true)
-	for _, want := range []string{"device 1,042 · repair 3", "cache 87 · downloads 66"} {
-		if !strings.Contains(view, want) {
-			t.Errorf("preflight presentation omits %q:\n%s", want, view)
-		}
+	if strings.Contains(view, "Preflight") || strings.Contains(view, "Candidates") || !strings.Contains(view, "Current episode") {
+		t.Fatalf("completed planning details remained in the live region or current acquisition is missing:\n%s", view)
 	}
 }
 
@@ -273,7 +309,7 @@ func TestRenderFinalUpdateSummaryRetainsDetailedCountsAndFullLogPath(t *testing.
 	for _, want := range []string{
 		"47 refreshed · 1 failed", "1,195 selected · 1,195 compared",
 		"15 operations · 1 failed", "151", "12/12 written", "3/3", "1,260/1,260",
-		"Log", logPath, "News: HTTP 503", "Deep ocean: extraction failed",
+		"Diagnostic log", logPath, "News: HTTP 503", "Deep ocean: extraction failed",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("final summary omitted %q:\n%s", want, got)
@@ -289,7 +325,7 @@ func TestRenderFinalUpdateSummaryShowsNoDownloadAndCompletedWork(t *testing.T) {
 		ComparisonComplete: true, VerificationComplete: true,
 	}
 	got := renderFinalUpdateSummary(snapshot, true)
-	for _, want := range []string{"iPod mini", "48 refreshed · 0 failed", "840 selected · 840 compared", "Media retrieval", "none required", "Verified files", "0/0", "19s", "Log:"} {
+	for _, want := range []string{"iPod mini", "48 refreshed · 0 failed", "840 selected · 840 compared", "Media retrieval", "none required", "Transferred files", "Verified files", "0/0", "19s", "Diagnostic log"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("no-download summary omitted %q:\n%s", want, got)
 		}
@@ -352,7 +388,7 @@ func TestUpdateRendererUsesInlineScreenAndLeavesScrollbackUsable(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := string(output)
-	if !strings.Contains(text, "podsync") || !strings.Contains(text, "Log:") || !strings.Contains(text, "after-progress") {
+	if !strings.Contains(text, "podsync") || !strings.Contains(text, "Diagnostic log") || !strings.Contains(text, "after-progress") {
 		t.Fatalf("inline final view/scrollback marker missing from PTY output: %q", text)
 	}
 	if strings.Contains(text, "\x1b[?1049h") || strings.Contains(text, "\x1b[?1049l") {
@@ -422,10 +458,13 @@ func TestInteractiveUpdateShowsLiveFeedAndFinalNoDownloadSummary(t *testing.T) {
 	if os.Getenv("PODSYNC_TUI_PREVIEW") != "" {
 		t.Logf("synthetic 80-column interactive update:\n%s", strings.ReplaceAll(ansi.Strip(text), "\r", ""))
 	}
-	for _, want := range []string{"news", "Loading device configuration", "Applying feed results", "Media retrieval", "none required", "Log:"} {
+	for _, want := range []string{"news", "Device and configuration", "Refresh podcast feeds", "Compare selected episodes", "Media retrieval", "none required", "Diagnostic log"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("interactive no-download update omitted %q:\n%s", want, text)
 		}
+	}
+	if count := strings.Count(ansi.Strip(text), "Refresh podcast feeds"); count != 1 {
+		t.Fatalf("refresh result appeared %d times in scrollback, want one: %q", count, ansi.Strip(text))
 	}
 	if strings.Contains(text, "\x1b[?1049h") || strings.Contains(text, "\x1b[?1049l") {
 		t.Fatalf("interactive update used the alternate screen: %q", text)

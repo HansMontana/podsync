@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -30,7 +31,15 @@ func TestUpdateProgressTracksConcurrentAcquisitionAndFeedOutcomes(t *testing.T) 
 	progress.HandlePreparation(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationDownloadStarted, Episode: second}, nil)
 
 	snapshot := progress.Snapshot()
-	if snapshot.FeedTotal != 2 || snapshot.FeedsCompleted != 1 || snapshot.FeedFailures != 0 || len(snapshot.ActiveFeeds) != 1 || snapshot.ActiveFeeds[0].Label != "science" {
+	activeFeeds := 0
+	var activeFeed string
+	for _, task := range snapshot.ActiveFeeds {
+		if task.ID != "" {
+			activeFeeds++
+			activeFeed = task.Label
+		}
+	}
+	if snapshot.FeedTotal != 2 || snapshot.FeedsCompleted != 1 || snapshot.FeedFailures != 0 || activeFeeds != 1 || activeFeed != "science" {
 		t.Fatalf("feed state = %+v", snapshot)
 	}
 	if snapshot.CurrentComparison != "news: Morning report" {
@@ -38,6 +47,69 @@ func TestUpdateProgressTracksConcurrentAcquisitionAndFeedOutcomes(t *testing.T) 
 	}
 	if len(snapshot.ActiveDownloads) != 2 || snapshot.AcquisitionWaitingEpisodes != 0 {
 		t.Fatalf("acquisition state = downloads %d, waiting episodes %d", len(snapshot.ActiveDownloads), snapshot.AcquisitionWaitingEpisodes)
+	}
+}
+
+func TestStageTransitionsDoNotClaimSuccessfulCompletion(t *testing.T) {
+	progress := newUpdateProgress(time.Now(), "")
+	progress.SetStage("Discovering device")
+	progress.SetStage("Loading device configuration")
+	if got := len(progress.Snapshot().CompletedPhases); got != 0 {
+		t.Fatalf("stage transitions recorded %d successful phases, want none", got)
+	}
+	progress.CompletePhase("Device and configuration", "Ready", 0)
+	phases := progress.Snapshot().CompletedPhases
+	if len(phases) != 1 || phases[0].Name != "Device and configuration" || phases[0].Result != "Ready" {
+		t.Fatalf("explicit completed phase = %+v", phases)
+	}
+}
+
+func TestUpdateProgressReusesStableFeedAndAcquisitionSlots(t *testing.T) {
+	progress := newUpdateProgress(time.Now(), "")
+	progress.HandleRefresh(applicationcatalog.RefreshProgress{Stage: applicationcatalog.RefreshFetchStarted, Total: 5}, nil)
+	for id := int64(1); id <= 4; id++ {
+		progress.HandleRefresh(applicationcatalog.RefreshProgress{Stage: applicationcatalog.RefreshFeedStarted, FeedID: id, FeedName: formatCount(int(id))}, nil)
+	}
+	progress.HandleRefresh(applicationcatalog.RefreshProgress{Stage: applicationcatalog.RefreshFeedCompleted, FeedID: 2, Completed: 1, Total: 5}, nil)
+	progress.HandleRefresh(applicationcatalog.RefreshProgress{Stage: applicationcatalog.RefreshFeedStarted, FeedID: 5, FeedName: "5"}, nil)
+	feedSnapshot := progress.Snapshot()
+	for index, want := range []string{"1", "5", "3", "4"} {
+		if got := feedSnapshot.ActiveFeeds[index].Label; got != want {
+			t.Errorf("feed slot %d = %q, want %q; tasks: %+v", index, got, want, feedSnapshot.ActiveFeeds)
+		}
+	}
+
+	episodes := make([]catalog.Episode, 6)
+	for index := range episodes {
+		episodes[index] = catalog.Episode{FeedID: 1, GUID: formatCount(index + 1), Title: formatCount(index + 1)}
+	}
+	for _, episode := range episodes[:4] {
+		progress.HandlePreparation(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationAcquisitionStarted, Episode: episode}, nil)
+		progress.HandlePreparation(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationDownloadStarted, Episode: episode}, nil)
+	}
+	for _, index := range []int{1, 2} {
+		episode := episodes[index]
+		progress.HandlePreparation(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationDownloadCompleted, Episode: episode}, nil)
+		progress.HandlePreparation(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationAcquisitionCompleted, Episode: episode}, nil)
+	}
+	for _, episode := range episodes[4:] {
+		progress.HandlePreparation(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationAcquisitionStarted, Episode: episode}, nil)
+		progress.HandlePreparation(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationDownloadStarted, Episode: episode}, nil)
+	}
+	rows, _ := acquisitionProgressRows(progress.Snapshot())
+	for index, want := range []string{"1", "5", "6", "4"} {
+		if got := rows[index].label; got != want {
+			t.Errorf("acquisition slot %d = %q, want %q; rows: %+v", index, got, want, rows)
+		}
+	}
+
+	episode := episodes[0]
+	progress.HandlePreparation(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationDownloadCompleted, Episode: episode}, nil)
+	progress.HandlePreparation(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationProcessingQueued, Episode: episode, Operation: applicationdevice.ProcessingExtractAudio}, nil)
+	progress.HandlePreparation(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationProcessingStarted, Episode: episode, Operation: applicationdevice.ProcessingExtractAudio}, nil)
+	processingRows, renderedProcessing := acquisitionProgressRows(progress.Snapshot())
+	if processingRows[0].phase != "Extract" || processingRows[0].label != "1" || len(renderedProcessing) != 1 {
+		t.Fatalf("processing did not retain its acquisition worker slot: rows=%+v processing=%v", processingRows, renderedProcessing)
 	}
 }
 
@@ -84,6 +156,15 @@ func TestUpdateProgressRecordsProcessingFailureWithoutCountingEpisode(t *testing
 	}
 }
 
+func TestUpdateProgressDistinguishesCancellationFromFatalFailure(t *testing.T) {
+	progress := newUpdateProgress(time.Now(), "")
+	progress.Finish(context.Canceled)
+	snapshot := progress.Snapshot()
+	if snapshot.Outcome != "Update cancelled" || commandExitCode(context.Canceled) != 1 {
+		t.Fatalf("cancelled update outcome/exit = %q/%d", snapshot.Outcome, commandExitCode(context.Canceled))
+	}
+}
+
 func TestUpdateProgressTracksMeasuredNetworkAndDeviceBytes(t *testing.T) {
 	progress := newUpdateProgress(time.Now(), "/logs/update.log")
 	episode := catalog.Episode{FeedID: 1, GUID: "bytes", Title: "Large episode"}
@@ -107,6 +188,30 @@ func TestUpdateProgressTracksMeasuredNetworkAndDeviceBytes(t *testing.T) {
 	snapshot = progress.Snapshot()
 	if snapshot.CopiesCompleted != 1 || snapshot.DeviceBytesCopied != 8192 || snapshot.CurrentFileActive {
 		t.Fatalf("completed copy progress = %+v", snapshot)
+	}
+}
+
+func TestCompletedOperationElapsedTimesStayFrozen(t *testing.T) {
+	started := time.Now().Add(-40 * time.Millisecond)
+	completed := started.Add(25 * time.Millisecond)
+	feedElapsed := elapsedSince(started, completed)
+	time.Sleep(20 * time.Millisecond)
+	if got := elapsedSince(started, completed); got != feedElapsed || got != 25*time.Millisecond {
+		t.Fatalf("completed feed elapsed time = %s then %s, want frozen 25ms", feedElapsed, got)
+	}
+
+	progress := newUpdateProgress(time.Now(), "")
+	progress.HandleFile(applicationdevice.FileProgress{Phase: "copy", Total: 1})
+	progress.HandleFile(applicationdevice.FileProgress{Phase: "copy", Started: true, Total: 1, Relative: "Podcasts/news/frozen.mp3"})
+	progress.HandleFile(applicationdevice.FileProgress{Phase: "copy", Total: 1, Completed: 1, Relative: "Podcasts/news/frozen.mp3"})
+	snapshot := progress.Snapshot()
+	first := phaseElapsed(snapshot, "copy")
+	time.Sleep(20 * time.Millisecond)
+	if got := phaseElapsed(progress.Snapshot(), "copy"); got != first {
+		t.Fatalf("completed copy phase elapsed time changed from %s to %s", first, got)
+	}
+	if snapshot.CurrentFileCompletedAt.IsZero() || snapshot.CurrentPhaseCompletedAt.IsZero() {
+		t.Fatalf("completed copy timestamps were not captured: %+v", snapshot)
 	}
 }
 

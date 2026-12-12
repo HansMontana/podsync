@@ -70,7 +70,7 @@ func TestRunCLIQuietPreservesExplicitStdoutAndPersistentLog(t *testing.T) {
 	stateHome := t.TempDir()
 	t.Setenv("XDG_STATE_HOME", stateHome)
 
-	for _, args := range [][]string{{"--quiet", "version"}, {"version", "--quiet"}} {
+	for _, args := range [][]string{{"--quiet", "version"}, {"version", "--quiet"}, {"-q", "version"}, {"version", "-q"}} {
 		code, stdout, stderr := runCLIWithCapturedStreams(t, args)
 		if code != 0 {
 			t.Fatalf("runCLI(%v) exit code = %d", args, code)
@@ -87,8 +87,8 @@ func TestRunCLIQuietPreservesExplicitStdoutAndPersistentLog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := countLogs(entries); got != 2 {
-		t.Fatalf("quiet invocation logs = %d, want two", got)
+	if got := countLogs(entries); got != 4 {
+		t.Fatalf("quiet invocation logs = %d, want four", got)
 	}
 	for _, entry := range entries {
 		if !strings.HasSuffix(entry.Name(), ".log") {
@@ -101,6 +101,24 @@ func TestRunCLIQuietPreservesExplicitStdoutAndPersistentLog(t *testing.T) {
 		if !strings.Contains(string(contents), "Command outcome: success") {
 			t.Errorf("quiet invocation log missing outcome: %s", contents)
 		}
+	}
+}
+
+func TestRunCLIInvalidPlainValueShowsUpdateUsageAndKeepsLog(t *testing.T) {
+	stateHome := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", stateHome)
+	code, stdout, stderr := runCLIWithCapturedStreams(t, []string{"update", "--plain=invalid"})
+	if code != 1 || stdout != "" {
+		t.Fatalf("invalid plain option exit/stdout = %d/%q, want error without stdout", code, stdout)
+	}
+	for _, want := range []string{"invalid value for --plain", "Usage: podsync update", "-p, --plain", "-q, --quiet"} {
+		if !strings.Contains(stderr, want) {
+			t.Errorf("invalid plain option stderr omits %q: %q", want, stderr)
+		}
+	}
+	entries, err := os.ReadDir(filepath.Join(stateHome, "podsync", "logs"))
+	if err != nil || countLogs(entries) != 1 {
+		t.Fatalf("invalid plain option invocation logs = %v, error %v; want one log", entries, err)
 	}
 }
 

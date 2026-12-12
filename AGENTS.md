@@ -647,17 +647,27 @@ selected episode once across chunked preparation and finalization.
   iPod state directory, episode cache, or temporary staging area.
 - Retain ten recent invocation logs globally per user, protecting files held by
   active invocations. Logging failure must not block synchronization; fall back
-  to stderr unless the user requested `--quiet`.
-- Preserve command stdout contracts. `--quiet` suppresses podsync diagnostics
+  to stderr unless the user requested `-q, --quiet`.
+- Preserve command stdout contracts. `-q, --quiet` suppresses podsync diagnostics
   and progress on stderr while retaining explicit command output on stdout and
-  exit status. `podsync update --dumb-terminal` disables its inline renderer
-  and uses append-only output even when stderr is a capable terminal.
+  exit status. `podsync update -p, --plain` disables its inline renderer and
+  terminal styling while retaining append-only diagnostics even when stderr is
+  a capable terminal. Quiet takes precedence over plain.
 - Interactive progress styling uses semantic colors from the terminal's ANSI
   palette, never sets a background or forces RGB, and respects `NO_COLOR`.
+- Sanitize external terminal text before applying trusted application styling.
+  Do not pass fully styled output through the terminal sanitizer; keep generic
+  diagnostic writers sanitized and confine trusted presentation output to
+  already-sanitized values.
 - Keep progress columns aligned by terminal-cell width. Preserve active operations
   when the terminal is short, retain concise completed phases in normal
   scrollback, and print the complete final summary and log path after the live
   renderer stops.
+- Scrollback completion lines require explicit operation outcomes. A stage
+  transition only changes the current activity; it does not prove success, and
+  repeated chunk stages must not be deduplicated as completed work. Keep live
+  worker rows ordered by stable task identity/slot and remove completed details
+  after their outcome is printed.
 - The animated update display is CLI presentation only. Application and domain
   packages report typed progress and never import a terminal UI library. Keep
   normal terminal scrollback; do not use the alternate screen or keyboard

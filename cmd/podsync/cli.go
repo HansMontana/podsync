@@ -93,7 +93,7 @@ Commands:
 Options:
   -h, --help       Show help.
   -V, --version    Show the podsync version.
-      --quiet      Suppress podsync diagnostics and progress on stderr.
+  -q, --quiet      Suppress podsync diagnostics and progress on stderr.
 
 Use "podsync help <command>" or "podsync <command> --help" for details.`
 }
@@ -103,6 +103,15 @@ func printUsage(w io.Writer) {
 }
 
 func printCommandHelp(command string) error {
+	text, err := commandHelpText(command)
+	if err != nil {
+		return fmt.Errorf("unknown help topic\n\n%s", usageText())
+	}
+	fmt.Println(text)
+	return nil
+}
+
+func commandHelpText(command string) (string, error) {
 	var text string
 	switch command {
 	case "validate-device-config":
@@ -118,7 +127,7 @@ func printCommandHelp(command string) error {
 	case "refresh":
 		text = "Usage: podsync refresh [-d, --device-root PATH]\n\nReconcile and refresh all source feeds in the installed device configuration."
 	case "update":
-		text = "Usage: podsync update [-d, --device-root PATH] [-T, --temp-dir PATH] [-m, --max-download-mib N] [-r, --repair-metadata] [-e, --extract-video-audio] [--dumb-terminal]\n\nRefresh feeds, sync selected media, and verify the device."
+		text = "Usage: podsync update [-d, --device-root PATH] [-T, --temp-dir PATH] [-m, --max-download-mib N] [-r, --repair-metadata] [-e, --extract-video-audio] [-p, --plain]\n\nRefresh feeds, sync selected media, and verify the device."
 	case "status":
 		text = "Usage: podsync status [-d, --device-root PATH]\n\nShow feed, episode, and playback counts."
 	case "verify":
@@ -136,11 +145,10 @@ func printCommandHelp(command string) error {
 	case "version":
 		text = "Usage: podsync version or podsync -V, --version\n\nShow the podsync version."
 	default:
-		return fmt.Errorf("unknown help topic\n\n%s", usageText())
+		return "", fmt.Errorf("unknown help topic")
 	}
-	text += "\n\nGlobal options:\n  --quiet  Suppress podsync diagnostics and progress on stderr."
-	fmt.Println(text)
-	return nil
+	text += "\n\nGlobal options:\n  -q, --quiet  Suppress podsync diagnostics and progress on stderr."
+	return text, nil
 }
 
 func versionText() string {
@@ -195,7 +203,7 @@ func newFlagSet(name, usage string) *commandFlags {
 		fmt.Fprintf(flags.Output(), "%s\n\nOptions:\n", usage)
 		flags.printDefaults()
 		fmt.Fprintf(flags.Output(), "  %-48s %s\n", "-h, --help", "show this help")
-		fmt.Fprintf(flags.Output(), "  %-48s %s\n", "--quiet", "suppress podsync diagnostics and progress on stderr")
+		fmt.Fprintf(flags.Output(), "  %-48s %s\n", "-q, --quiet", "suppress podsync diagnostics and progress on stderr")
 	}
 	return flags
 }

@@ -123,6 +123,16 @@ func elapsed(duration time.Duration) string {
 	return duration.Round(time.Second).String()
 }
 
+func elapsedSince(startedAt, completedAt time.Time) time.Duration {
+	if startedAt.IsZero() {
+		return 0
+	}
+	if completedAt.IsZero() {
+		return time.Since(startedAt)
+	}
+	return completedAt.Sub(startedAt)
+}
+
 func elapsedCompact(duration time.Duration) string {
 	if duration <= 0 {
 		return ""

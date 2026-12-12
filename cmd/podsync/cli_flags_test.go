@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/HansMontana/podsync/internal/adapters/hostconfig"
 )
 
 func TestCommandFlagAliasesShareValuesAndAppearTogetherInHelp(t *testing.T) {
@@ -74,7 +76,7 @@ func TestCommandFlagAliasesShareValuesAndAppearTogetherInHelp(t *testing.T) {
 		"-m, --max-download-mib int",
 		"-n, --dry-run, --no-action",
 		"-h, --help",
-		"--quiet",
+		"-q, --quiet",
 	} {
 		if !strings.Contains(output.String(), want) {
 			t.Errorf("help output does not contain %q:\n%s", want, output.String())
@@ -94,15 +96,61 @@ func TestCommandExitCodesDistinguishPartialAndFatalFailures(t *testing.T) {
 	}
 }
 
-func TestGlobalQuietOptionCanAppearBeforeOrAfterCommand(t *testing.T) {
-	for _, args := range [][]string{{"--quiet", "update"}, {"update", "--quiet"}} {
-		filtered, quiet := parseGlobalOptions(args)
-		if !quiet || !slices.Equal(filtered, []string{"update"}) {
-			t.Errorf("parseGlobalOptions(%v) = %v, %v; want [update], true", args, filtered, quiet)
-		}
+func TestOutputOptionsParseAliasesPlacementAndPrecedence(t *testing.T) {
+	tests := []struct {
+		name      string
+		args      []string
+		wantArgs  []string
+		wantQuiet bool
+		wantPlain bool
+		wantErr   bool
+	}{
+		{name: "quiet long before command", args: []string{"--quiet", "update"}, wantArgs: []string{"update"}, wantQuiet: true},
+		{name: "quiet short after command", args: []string{"update", "-q"}, wantArgs: []string{"update"}, wantQuiet: true},
+		{name: "quiet explicit false", args: []string{"update", "--quiet=false"}, wantArgs: []string{"update"}},
+		{name: "plain short", args: []string{"update", "-p", "-e"}, wantArgs: []string{"update", "-e"}, wantPlain: true},
+		{name: "plain long", args: []string{"update", "--plain"}, wantArgs: []string{"update"}, wantPlain: true},
+		{name: "plain long explicit false", args: []string{"update", "--plain=false"}, wantArgs: []string{"update"}},
+		{name: "quiet overrides plain", args: []string{"update", "-p", "-q"}, wantArgs: []string{"update"}, wantQuiet: true, wantPlain: true},
+		{name: "last repeated boolean wins", args: []string{"update", "-p", "--plain=false", "--quiet", "-q=false"}, wantArgs: []string{"update"}},
+		{name: "option value resembling quiet", args: []string{"update", "--device-root", "--quiet"}, wantArgs: []string{"update", "--device-root", "--quiet"}},
+		{name: "equals value resembling quiet", args: []string{"update", "--config=--quiet"}, wantArgs: []string{"update", "--config=--quiet"}},
+		{name: "end of options", args: []string{"update", "--", "--quiet", "--plain"}, wantArgs: []string{"update", "--", "--quiet", "--plain"}},
+		{name: "invalid quiet value", args: []string{"update", "--quiet=maybe"}, wantArgs: []string{"update"}, wantErr: true},
+		{name: "invalid plain value", args: []string{"update", "-p=no"}, wantArgs: []string{"update"}, wantErr: true},
+		{name: "invalid output option preserves device arguments", args: []string{"--quiet=maybe", "update", "-d", "/synthetic/ipod"}, wantArgs: []string{"update", "-d", "/synthetic/ipod"}, wantErr: true},
+		{name: "plain remains command scoped", args: []string{"sync", "--plain"}, wantArgs: []string{"sync", "--plain"}},
 	}
-	filtered, quiet := parseGlobalOptions([]string{"update", "--config=--quiet"})
-	if quiet || !slices.Equal(filtered, []string{"update", "--config=--quiet"}) {
-		t.Fatalf("parseGlobalOptions preserved-value case = %v, %v", filtered, quiet)
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			args, options, err := parseOutputOptions(test.args)
+			if (err != nil) != test.wantErr {
+				t.Fatalf("parseOutputOptions() error = %v, wantErr %v", err, test.wantErr)
+			}
+			if !slices.Equal(args, test.wantArgs) || options.Quiet != test.wantQuiet || options.Plain != test.wantPlain {
+				t.Fatalf("parseOutputOptions() = %v, %+v; want %v quiet=%v plain=%v", args, options, test.wantArgs, test.wantQuiet, test.wantPlain)
+			}
+		})
+	}
+}
+
+func TestInvocationDeviceRootsParsesAliasesWithoutReadingOptionValuesAsRoots(t *testing.T) {
+	for _, args := range [][]string{
+		{"update", "-d", "/synthetic/ipod"},
+		{"update", "--device-root=/synthetic/ipod"},
+		{"update", "-d=/synthetic/ipod"},
+		{"update", "--config", "-d"},
+	} {
+		roots, err := invocationDeviceRoots(args, hostconfig.Config{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		containsRoot := slices.Contains(roots, "/synthetic/ipod")
+		if args[len(args)-1] == "-d" && containsRoot {
+			t.Fatalf("option value -d was interpreted as a device root: %v", roots)
+		}
+		if args[len(args)-1] != "-d" && !containsRoot {
+			t.Fatalf("selected device root missing from %v", roots)
+		}
 	}
 }

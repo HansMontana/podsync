@@ -26,8 +26,9 @@ func (progress *updateProgress) HandleFile(event applicationdevice.FileProgress)
 		current.completed = event.Completed
 	}
 	if event.Started {
-		current.relative = event.Relative
+		current.relative = logging.SanitizeTerminalText(event.Relative)
 		current.currentStartedAt = time.Now()
+		current.currentCompletedAt = time.Time{}
 		current.currentActive = true
 		current.bytes = 0
 		current.totalBytes = event.TotalBytes
@@ -36,7 +37,7 @@ func (progress *updateProgress) HandleFile(event applicationdevice.FileProgress)
 		current.lastSampleAt = current.currentStartedAt
 		current.currentError = ""
 	} else if event.Relative != "" {
-		current.relative = event.Relative
+		current.relative = logging.SanitizeTerminalText(event.Relative)
 		if event.Phase == "copy" && event.Bytes > current.bytes {
 			progress.snapshot.DeviceBytesCopied += event.Bytes - current.bytes
 		}
@@ -70,6 +71,10 @@ func (progress *updateProgress) HandleFile(event applicationdevice.FileProgress)
 	}
 	if completedFile {
 		current.currentActive = false
+		current.currentCompletedAt = time.Now()
+	}
+	if current.total > 0 && current.completed >= current.total && current.completedAt.IsZero() {
+		current.completedAt = time.Now()
 	}
 	if event.Relative == "" && event.Completed == 0 && !event.Started {
 		current.relative = ""
@@ -81,15 +86,22 @@ func (progress *updateProgress) HandleFile(event applicationdevice.FileProgress)
 	if event.Err != nil {
 		current.currentError = logging.SanitizeTerminalText(event.Err.Error())
 		current.currentActive = false
+		current.currentCompletedAt = time.Now()
+		if current.completedAt.IsZero() {
+			current.completedAt = current.currentCompletedAt
+		}
 	}
 	if event.Unchanged {
 		current.currentActive = false
+		current.currentCompletedAt = time.Now()
+		current.completedAt = current.currentCompletedAt
 	}
 	progress.fileProgress[key] = current
 	progress.setStageLocked(fileProgressLabel(event.Phase))
 	progress.snapshot.CurrentCopy = current.relative
 	progress.snapshot.CurrentFilePhase = event.Phase
 	progress.snapshot.CurrentFileStartedAt = current.currentStartedAt
+	progress.snapshot.CurrentFileCompletedAt = current.currentCompletedAt
 	progress.snapshot.CurrentFileActive = current.currentActive
 	progress.snapshot.CurrentFileBytes = current.bytes
 	progress.snapshot.CurrentFileTotalBytes = current.totalBytes
@@ -98,6 +110,8 @@ func (progress *updateProgress) HandleFile(event applicationdevice.FileProgress)
 	progress.snapshot.CurrentFileError = current.currentError
 	progress.snapshot.CurrentBatch = event.Batch
 	progress.snapshot.CurrentBatchStartedAt = current.startedAt
+	progress.snapshot.CurrentBatchCompletedAt = current.completedAt
+	progress.snapshot.CurrentPhaseCompletedAt = current.completedAt
 	if event.Phase == "manifest" {
 		switch {
 		case event.Err != nil:
@@ -114,7 +128,7 @@ func (progress *updateProgress) HandleFile(event applicationdevice.FileProgress)
 		progress.snapshot.VerificationTotal = event.Total
 		progress.snapshot.VerificationCompleted = event.Completed
 		progress.snapshot.VerifiedFiles = event.Completed
-		progress.snapshot.CurrentVerification = event.Relative
+		progress.snapshot.CurrentVerification = logging.SanitizeTerminalText(event.Relative)
 		if event.Total > 0 && event.Completed >= event.Total {
 			progress.snapshot.VerificationComplete = true
 		}

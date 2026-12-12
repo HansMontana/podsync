@@ -1,0 +1,131 @@
+package main
+
+import (
+	"errors"
+	"io"
+	"os"
+	"regexp"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"charm.land/bubbles/v2/progress"
+	"charm.land/lipgloss/v2"
+	applicationdevice "github.com/HansMontana/podsync/internal/application/device"
+	"github.com/charmbracelet/colorprofile"
+	"github.com/creack/pty"
+)
+
+func TestRenderFinalUpdateSummaryPreservesTrustedANSIAndSanitizesExternalText(t *testing.T) {
+	master, slave, err := pty.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer slave.Close()
+	defer master.Close()
+	previousStderr := os.Stderr
+	os.Stderr = slave
+	defer func() { os.Stderr = previousStderr }()
+	t.Setenv("TERM", "xterm-256color")
+	t.Setenv("NO_COLOR", "")
+	oldWriter := lipgloss.Writer
+	writer := colorprofile.NewWriter(slave, os.Environ())
+	writer.Profile = colorprofile.ANSI
+	lipgloss.Writer = writer
+	defer func() { lipgloss.Writer = oldWriter }()
+
+	snapshot := updateProgressSnapshot{
+		Device: "HANSPOD\x1b[2J 日本語", Outcome: "Update complete", Duration: time.Second,
+		FinalError:      "publisher error\x1b[31m https://example.test/feed?token=secret",
+		WarningExamples: []string{"Episode: 日本語\x1b[2J https://example.test/audio?key=secret"},
+		LogPath:         "/tmp/podsync\x1b[2J.log", TerminalWidth: 120,
+	}
+
+	rendered := renderFinalUpdateSummary(snapshot, true)
+	if !strings.Contains(rendered, "\x1b[") {
+		t.Fatalf("trusted status styling was not retained: %q", rendered)
+	}
+	if strings.Contains(rendered, `\u001b[1;32m`) || strings.Contains(rendered, "secret") {
+		t.Fatalf("summary contains escaped trusted styling or unredacted external data: %q", rendered)
+	}
+	if !strings.Contains(rendered, `\u001b[2J`) || !strings.Contains(rendered, "日本語") {
+		t.Fatalf("external control text or Unicode was not safely preserved: %q", rendered)
+	}
+}
+
+func TestRenderFinalUpdateSummaryASCIIAndNonInteractiveModes(t *testing.T) {
+	t.Setenv("NO_COLOR", "1")
+	snapshot := updateProgressSnapshot{Outcome: "Update complete", Duration: time.Second, TerminalWidth: 120}
+	ascii := renderFinalUpdateSummary(snapshot, false)
+	if strings.ContainsAny(ascii, "✓⚠✗·━─…") || !strings.Contains(ascii, "+ Update complete") || strings.Contains(ascii, "\x1b[") {
+		t.Fatalf("ASCII summary contains Unicode glyphs or styling: %q", ascii)
+	}
+
+	t.Setenv("TERM", "dumb")
+	var output strings.Builder
+	restore := setCommandRuntime(nil, &output, false, nil, false)
+	printPlainUpdateSummary(snapshot)
+	restore()
+	if output.Len() == 0 || strings.Contains(output.String(), "\x1b[") {
+		t.Fatalf("non-interactive summary output = %q", output.String())
+	}
+}
+
+func TestUpdateRendererShutdownThenColoredSummaryKeepsTrustedANSI(t *testing.T) {
+	master, slave, err := pty.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer master.Close()
+	if err := pty.Setsize(master, &pty.Winsize{Rows: 24, Cols: 120}); err != nil {
+		t.Fatal(err)
+	}
+	previousStderr := os.Stderr
+	os.Stderr = slave
+	defer func() { os.Stderr = previousStderr }()
+	t.Setenv("TERM", "xterm-256color")
+	t.Setenv("NO_COLOR", "")
+	t.Setenv("LANG", "en_US.UTF-8")
+
+	state := newUpdateProgress(time.Now(), "/tmp/update.log")
+	renderer, err := startUpdateRenderer(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state.Finish(nil)
+	if err := renderer.Wait(); err != nil {
+		t.Fatal(err)
+	}
+	restore := setCommandRuntime(nil, slave, false, nil, false)
+	printPlainUpdateSummary(state.Snapshot())
+	restore()
+	if err := slave.Close(); err != nil {
+		t.Fatal(err)
+	}
+	output, err := io.ReadAll(master)
+	if err != nil && !errors.Is(err, syscall.EIO) {
+		t.Fatal(err)
+	}
+	text := string(output)
+	if !regexp.MustCompile(`\x1b\[[0-9;]*m`).MatchString(text) {
+		t.Fatalf("styled final summary after renderer shutdown has no ANSI styling: %q", text)
+	}
+	if strings.Contains(text, `\u001b[1;32m`) {
+		t.Fatalf("trusted ANSI was escaped after renderer shutdown: %q", text)
+	}
+}
+
+func TestLiveFileLabelsSanitizeTerminalControls(t *testing.T) {
+	state := newUpdateProgress(time.Now(), "")
+	state.HandleFile(applicationdevice.FileProgress{
+		Phase: "copy", Started: true, Relative: "Podcasts/日本語\x1b[2J.mp3",
+	})
+	view := renderUpdateProgress(state.Snapshot(), 120, 24, ">", progress.New(), false, true)
+	if strings.Contains(view, "\x1b[2J") {
+		t.Fatalf("live filename contains raw terminal control: %q", view)
+	}
+	if !strings.Contains(view, `\u001b[2J`) || !strings.Contains(view, "日本語") {
+		t.Fatalf("live filename was not safely rendered with Unicode preserved: %q", view)
+	}
+}

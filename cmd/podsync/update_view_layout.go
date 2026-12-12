@@ -67,7 +67,7 @@ func phaseElapsed(snapshot updateProgressSnapshot, phase string) time.Duration {
 	if snapshot.CurrentFilePhase != phase || snapshot.CurrentPhaseStartedAt.IsZero() {
 		return 0
 	}
-	return time.Since(snapshot.CurrentPhaseStartedAt)
+	return elapsedSince(snapshot.CurrentPhaseStartedAt, snapshot.CurrentPhaseCompletedAt)
 }
 
 type progressColumns struct {
@@ -79,11 +79,11 @@ type progressColumns struct {
 	elapsed int
 }
 
-func renderUpdateRows(rows []updateProgressRow, width int, activity string, bar progress.Model, bars map[string]progress.Model, colors, unicode bool) []string {
+func renderUpdateRows(rows []updateProgressRow, width int, activity string, bar progress.Model, colors, unicode bool) []string {
 	columns := progressColumnsForWidth(width)
 	lines := make([]string, 0, len(rows))
 	for _, row := range rows {
-		lines = append(lines, renderUpdateRow(row, columns, width, activity, bar, bars, colors, unicode))
+		lines = append(lines, renderUpdateRow(row, columns, width, activity, bar, colors, unicode))
 	}
 	return lines
 }
@@ -124,7 +124,10 @@ func progressColumnsForWidth(width int) progressColumns {
 	return columns
 }
 
-func renderUpdateRow(row updateProgressRow, columns progressColumns, width int, activity string, bar progress.Model, bars map[string]progress.Model, colors, unicode bool) string {
+func renderUpdateRow(row updateProgressRow, columns progressColumns, width int, activity string, bar progress.Model, colors, unicode bool) string {
+	if row.spacer {
+		return ""
+	}
 	stateColor := updateRowColor(row.state)
 	status := updateRowGlyph(row.state, activity, unicode)
 	phase := fitProgressPhase(row.phase, columns.phase, unicode)
@@ -137,11 +140,6 @@ func renderUpdateRow(row updateProgressRow, columns progressColumns, width int, 
 	if columns.bar > 0 {
 		barText := strings.Repeat(" ", columns.bar)
 		if row.hasProgress {
-			animated := false
-			if current, exists := bars[row.key]; exists {
-				bar = current
-				animated = true
-			}
 			bar.SetWidth(columns.bar)
 			if unicode {
 				bar.Full, bar.Empty = '━', '─'
@@ -157,11 +155,7 @@ func renderUpdateRow(row updateProgressRow, columns progressColumns, width int, 
 				bar.EmptyColor = lipgloss.NoColor{}
 				bar.PercentageStyle = lipgloss.NewStyle()
 			}
-			if animated && row.state == updateRowActive {
-				barText = bar.View()
-			} else {
-				barText = bar.ViewAs(row.fraction)
-			}
+			barText = bar.ViewAs(row.fraction)
 		}
 		parts = append(parts, padProgressText(barText, columns.bar))
 	}
@@ -248,7 +242,7 @@ func outcomeColor(outcome string) string {
 	if strings.Contains(outcome, "failed") {
 		return "red"
 	}
-	if strings.Contains(outcome, "warning") {
+	if strings.Contains(outcome, "warning") || strings.Contains(outcome, "cancel") {
 		return "yellow"
 	}
 	return "green"
