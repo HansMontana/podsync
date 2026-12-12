@@ -83,3 +83,35 @@ func TestLoggerComponentsShareSynchronizedOutput(t *testing.T) {
 		}
 	}
 }
+
+func TestLoggerRedactsURLsAndEscapesControlCharacters(t *testing.T) {
+	var output bytes.Buffer
+	logger := New(&output).WithComponent("test")
+	logger.Warn("fetch https://reader:password@example.com/audio?token=secret#fragment \x1b[31m\nnext")
+
+	got := output.String()
+	if strings.Contains(got, "password") || strings.Contains(got, "token=secret") || strings.Contains(got, "fragment") {
+		t.Fatalf("diagnostic retained URL credentials or query data: %q", got)
+	}
+	if strings.ContainsRune(got, '\x1b') || strings.Contains(got, "\nnext") {
+		t.Fatalf("diagnostic contains control characters or extra lines: %q", got)
+	}
+	if !strings.Contains(got, `https://example.com/audio`) || !strings.Contains(got, `\u001b[31m\nnext`) {
+		t.Fatalf("redacted diagnostic lost useful context or escaping: %q", got)
+	}
+}
+
+func TestLoggerRedactsCredentialAssignments(t *testing.T) {
+	var output bytes.Buffer
+	New(&output).Error(`unknown option --access-token=top-secret Authorization: Bearer abc123`)
+	for _, secret := range []string{"top-secret", "Bearer abc123"} {
+		if strings.Contains(output.String(), secret) {
+			t.Fatalf("diagnostic retained credential %q: %s", secret, output.String())
+		}
+	}
+	for _, want := range []string{"--access-token=<redacted>", "Authorization: <redacted>"} {
+		if !strings.Contains(output.String(), want) {
+			t.Errorf("diagnostic does not contain %q: %s", want, output.String())
+		}
+	}
+}

@@ -111,7 +111,7 @@ func TestDaemonCommandIsRemoved(t *testing.T) {
 	if strings.Contains(usageText(), "daemon") {
 		t.Fatal("top-level help still lists daemon")
 	}
-	if err := run([]string{"daemon"}); err == nil || !strings.Contains(err.Error(), `unknown command "daemon"`) {
+	if err := run([]string{"daemon"}); err == nil || !strings.Contains(err.Error(), "unknown command") {
 		t.Fatalf("daemon command error = %v, want unknown command", err)
 	}
 }

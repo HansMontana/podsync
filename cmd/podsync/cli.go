@@ -15,7 +15,7 @@ import (
 
 func runContext(ctx context.Context, args []string) error {
 	if len(args) == 0 {
-		printUsage(os.Stderr)
+		printUsage(commandDiagnosticOutput())
 		return nil
 	}
 	if args[0] == "--help" || args[0] == "-h" {
@@ -24,14 +24,14 @@ func runContext(ctx context.Context, args []string) error {
 	}
 	if args[0] == "version" || args[0] == "--version" || args[0] == "-V" {
 		if len(args) > 1 {
-			return fmt.Errorf("unexpected argument %q", args[1])
+			return fmt.Errorf("unexpected argument")
 		}
 		fmt.Println(versionText())
 		return nil
 	}
 	if args[0] == "help" {
 		if len(args) > 2 {
-			return fmt.Errorf("unexpected argument %q", args[2])
+			return fmt.Errorf("unexpected argument")
 		}
 		if len(args) == 1 {
 			printUsage(os.Stdout)
@@ -67,7 +67,7 @@ func runContext(ctx context.Context, args []string) error {
 	case "sync":
 		return sync(ctx, args[1:])
 	default:
-		return fmt.Errorf("unknown command %q\n\n%s", args[0], usageText())
+		return fmt.Errorf("unknown command\n\n%s", usageText())
 	}
 }
 
@@ -93,6 +93,7 @@ Commands:
 Options:
   -h, --help       Show help.
   -V, --version    Show the podsync version.
+      --quiet      Suppress diagnostics and progress output.
 
 Use "podsync help <command>" or "podsync <command> --help" for details.`
 }
@@ -135,8 +136,9 @@ func printCommandHelp(command string) error {
 	case "version":
 		text = "Usage: podsync version or podsync -V, --version\n\nShow the podsync version."
 	default:
-		return fmt.Errorf("unknown help topic %q\n\n%s", command, usageText())
+		return fmt.Errorf("unknown help topic\n\n%s", usageText())
 	}
+	text += "\n\nGlobal options:\n  --quiet  Suppress diagnostics and progress output."
 	fmt.Println(text)
 	return nil
 }
@@ -188,11 +190,12 @@ func newFlagSet(name, usage string) *commandFlags {
 		aliases:   make(map[string]string),
 		shortName: make(map[string]string),
 	}
-	flags.SetOutput(os.Stderr)
+	flags.SetOutput(commandDiagnosticOutput())
 	flags.Usage = func() {
 		fmt.Fprintf(flags.Output(), "%s\n\nOptions:\n", usage)
 		flags.printDefaults()
 		fmt.Fprintf(flags.Output(), "  %-48s %s\n", "-h, --help", "show this help")
+		fmt.Fprintf(flags.Output(), "  %-48s %s\n", "--quiet", "suppress diagnostics and progress output")
 	}
 	return flags
 }
@@ -277,7 +280,7 @@ func parseFlags(flags *commandFlags, args []string) (bool, error) {
 		return true, nil
 	}
 	if err == nil && flags.NArg() > 0 {
-		return false, fmt.Errorf("unexpected argument %q", flags.Arg(0))
+		return false, fmt.Errorf("unexpected argument")
 	}
 	return false, err
 }

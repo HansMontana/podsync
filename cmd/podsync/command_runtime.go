@@ -1,0 +1,88 @@
+package main
+
+import (
+	"io"
+	"os"
+	syncpkg "sync"
+
+	"github.com/HansMontana/podsync/internal/adapters/logging"
+)
+
+var commandRuntime = struct {
+	syncpkg.RWMutex
+	logger           *logging.Logger
+	diagnosticOutput io.Writer
+	quiet            bool
+	invocation       *logging.InvocationLog
+}{}
+
+func commandLogger(component string) *logging.Logger {
+	commandRuntime.RLock()
+	logger := commandRuntime.logger
+	commandRuntime.RUnlock()
+	if logger == nil {
+		logger = logging.New(os.Stderr)
+	}
+	return logger.WithComponent(component)
+}
+
+func commandDiagnosticOutput() io.Writer {
+	commandRuntime.RLock()
+	output := commandRuntime.diagnosticOutput
+	commandRuntime.RUnlock()
+	if output == nil {
+		output = os.Stderr
+	}
+	return sanitizedDiagnosticWriter{output: output}
+}
+
+func commandQuiet() bool {
+	commandRuntime.RLock()
+	quiet := commandRuntime.quiet
+	commandRuntime.RUnlock()
+	return quiet
+}
+
+func commandInvocation() *logging.InvocationLog {
+	commandRuntime.RLock()
+	invocation := commandRuntime.invocation
+	commandRuntime.RUnlock()
+	return invocation
+}
+
+type sanitizedDiagnosticWriter struct {
+	output io.Writer
+}
+
+func (writer sanitizedDiagnosticWriter) Write(data []byte) (int, error) {
+	clean := []byte(logging.SanitizeTerminalText(string(data)))
+	n, err := writer.output.Write(clean)
+	if err != nil {
+		return 0, err
+	}
+	if n != len(clean) {
+		return 0, io.ErrShortWrite
+	}
+	return len(data), nil
+}
+
+func setCommandRuntime(logger *logging.Logger, diagnosticOutput io.Writer, quiet bool, invocation *logging.InvocationLog) func() {
+	commandRuntime.Lock()
+	previousLogger := commandRuntime.logger
+	previousOutput := commandRuntime.diagnosticOutput
+	previousQuiet := commandRuntime.quiet
+	previousInvocation := commandRuntime.invocation
+	commandRuntime.logger = logger
+	commandRuntime.diagnosticOutput = diagnosticOutput
+	commandRuntime.quiet = quiet
+	commandRuntime.invocation = invocation
+	commandRuntime.Unlock()
+	return func() {
+		commandRuntime.Lock()
+		commandRuntime.logger = previousLogger
+		commandRuntime.diagnosticOutput = previousOutput
+		commandRuntime.quiet = previousQuiet
+		commandRuntime.invocation = previousInvocation
+		commandRuntime.Unlock()
+	}
+}

@@ -11,7 +11,6 @@ import (
 
 	devicefs "github.com/HansMontana/podsync/internal/adapters/devicefs"
 	"github.com/HansMontana/podsync/internal/adapters/hostconfig"
-	"github.com/HansMontana/podsync/internal/adapters/logging"
 	"github.com/HansMontana/podsync/internal/adapters/media"
 	"github.com/HansMontana/podsync/internal/adapters/mediaops"
 	"github.com/HansMontana/podsync/internal/adapters/playlists"
@@ -82,7 +81,7 @@ func syncDeviceContext(ctx context.Context, options syncOptions) error {
 	tempDir := options.tempDir
 	maxDownloadSize := options.maxDownloadSize
 	dryRun := options.dryRun
-	logger := logging.New(os.Stderr).WithComponent("sync")
+	logger := commandLogger("sync")
 	logger.Info("Starting sync")
 	if options.cacheMaxBytes > 0 {
 		if err := validateCacheDirectory(deviceRoot, options.cacheDirectory); err != nil {

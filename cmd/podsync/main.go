@@ -2,16 +2,22 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"os/signal"
+	"runtime"
+	"strings"
 	"syscall"
 	"time"
 
+	devicefs "github.com/HansMontana/podsync/internal/adapters/devicefs"
 	"github.com/HansMontana/podsync/internal/adapters/hostconfig"
 	"github.com/HansMontana/podsync/internal/adapters/httpclient"
 	"github.com/HansMontana/podsync/internal/adapters/logging"
+	"github.com/HansMontana/podsync/internal/version"
 )
 
 type httpClientContextKey struct{}
@@ -38,37 +44,176 @@ func mediaDownloadHTTPClient(client *http.Client) *http.Client {
 }
 
 func main() {
-	logger := commandLogger("cli")
-	started := time.Now()
-	command := "help"
-	if len(os.Args) > 1 {
-		command = os.Args[1]
-	}
-	logger.Info("Starting podsync command " + command)
-	settings := hostconfig.Default()
-	if commandUsesHostConfig(os.Args[1:]) {
-		var err error
-		settings, err = hostconfig.LoadDefault()
-		if err != nil {
-			logger.Error("Command failed: load host config: " + err.Error())
-			os.Exit(1)
-		}
-	}
-	if err := runWithSettings(os.Args[1:], nil, settings); err != nil {
-		exitCode := commandExitCode(err)
-		if exitCode == 2 {
-			logger.Warn("Command completed with partial success: " + err.Error())
-		} else {
-			logger.Error("Command failed: " + err.Error())
-		}
-		os.Exit(exitCode)
-	}
-	logger.Info(fmt.Sprintf("Command %s complete", command))
-	logger.Info(fmt.Sprintf("Command time: %s", time.Since(started).Round(time.Millisecond)))
+	os.Exit(runCLI(os.Args[1:]))
 }
 
-func commandLogger(component string) *logging.Logger {
-	return logging.New(os.Stderr).WithComponent(component)
+func runCLI(rawArgs []string) int {
+	started := time.Now()
+	args, quiet := parseGlobalOptions(rawArgs)
+	command := commandName(args)
+	settings := hostconfig.Default()
+	var configErr error
+	if commandUsesHostConfig(args) {
+		settings, configErr = hostconfig.LoadDefault()
+	}
+	deviceRoots, rootsErr := invocationDeviceRoots(args, settings)
+	home, homeErr := os.UserHomeDir()
+	var logDirectory string
+	var logDirectoryErr error
+	if homeErr == nil {
+		logDirectory, logDirectoryErr = logging.LogDirectory(runtime.GOOS, home, os.Getenv("XDG_STATE_HOME"))
+	} else {
+		logDirectoryErr = homeErr
+	}
+	if rootsErr != nil {
+		logDirectoryErr = errors.Join(logDirectoryErr, rootsErr)
+	}
+	mode := logging.OutputMirror
+	if quiet {
+		mode = logging.OutputQuiet
+	}
+	var invocation *logging.InvocationLog
+	var logErr error
+	if logDirectoryErr == nil {
+		invocation, logErr = logging.OpenInvocationLog(logging.InvocationOptions{
+			Directory:   logDirectory,
+			Command:     command,
+			Version:     version.Version,
+			DeviceRoots: deviceRoots,
+			Console:     os.Stderr,
+			Mode:        mode,
+			StartedAt:   started,
+		})
+	} else {
+		logErr = logDirectoryErr
+	}
+	diagnosticOutput := io.Writer(os.Stderr)
+	if quiet {
+		diagnosticOutput = io.Discard
+	}
+	var logger *logging.Logger
+	if invocation != nil {
+		logger = invocation.Logger()
+	} else {
+		logger = logging.New(diagnosticOutput)
+	}
+	restoreRuntime := setCommandRuntime(logger, diagnosticOutput, quiet, invocation)
+	defer restoreRuntime()
+	if logErr != nil {
+		logger.Warn("Persistent invocation logging unavailable: " + logErr.Error())
+		logger.WithComponent("cli").Info("Starting podsync command " + command)
+	}
+
+	var commandErr error
+	if configErr != nil {
+		commandErr = fmt.Errorf("load host config: %w", configErr)
+	} else {
+		commandErr = runWithSettings(args, nil, settings)
+	}
+	exitCode := commandExitCode(commandErr)
+	outcome := "success"
+	if commandErr != nil {
+		if exitCode == 2 {
+			outcome = "partial success"
+			logger.WithComponent("cli").Warn("Command completed with partial success: " + commandErr.Error())
+		} else {
+			outcome = "failure"
+			logger.WithComponent("cli").Error("Command failed: " + commandErr.Error())
+		}
+		if invocation != nil && !quiet {
+			logger.WithComponent("cli").Info("Diagnostic log: " + invocation.Path())
+		}
+	} else if invocation == nil {
+		logger.WithComponent("cli").Info(fmt.Sprintf("Command %s complete", command))
+	}
+	if invocation != nil {
+		if err := invocation.Finish(outcome, time.Since(started)); err != nil && !quiet {
+			message := logging.SanitizeTerminalText("podsync: warning: finalize invocation log: " + err.Error() + "\n")
+			_, _ = io.WriteString(os.Stderr, message)
+		}
+	} else {
+		logger.WithComponent("cli").Info("Command outcome: " + outcome)
+		logger.WithComponent("cli").Info(fmt.Sprintf("Command duration: %s", time.Since(started).Round(time.Millisecond)))
+	}
+	return exitCode
+}
+
+func parseGlobalOptions(args []string) ([]string, bool) {
+	filtered := make([]string, 0, len(args))
+	quiet := false
+	for _, arg := range args {
+		if arg == "--quiet" {
+			quiet = true
+			continue
+		}
+		filtered = append(filtered, arg)
+	}
+	return filtered, quiet
+}
+
+func commandName(args []string) string {
+	if len(args) == 0 {
+		return "help"
+	}
+	switch args[0] {
+	case "--help", "-h":
+		return "help"
+	case "--version", "-V", "version":
+		return "version"
+	case "help":
+		return "help"
+	case "feed":
+		if len(args) > 1 && args[1] == "list" {
+			return "feed-list"
+		}
+		return "feed"
+	case "validate-device-config", "validate-host-config", "install-device-config", "install-host-config", "reconcile", "refresh", "update", "status", "verify", "playlist", "briefing", "sync":
+		return args[0]
+	default:
+		return "unknown"
+	}
+}
+
+func invocationDeviceRoots(args []string, settings hostconfig.Config) ([]string, error) {
+	var roots []string
+	if settings.Device.Root != "" {
+		roots = append(roots, settings.Device.Root)
+	}
+	for index, arg := range args {
+		if arg == "-d" || arg == "--device-root" || arg == "-device-root" {
+			if index+1 < len(args) {
+				roots = append(roots, args[index+1])
+			}
+			continue
+		}
+		for _, prefix := range []string{"--device-root=", "-device-root="} {
+			if strings.HasPrefix(arg, prefix) {
+				roots = append(roots, strings.TrimPrefix(arg, prefix))
+			}
+		}
+	}
+	potential, err := devicefs.PotentialRoots()
+	if err != nil {
+		return roots, err
+	}
+	roots = append(roots, potential...)
+	return uniqueDeviceRoots(roots), nil
+}
+
+func uniqueDeviceRoots(roots []string) []string {
+	seen := make(map[string]struct{}, len(roots))
+	unique := make([]string, 0, len(roots))
+	for _, root := range roots {
+		if root == "" {
+			continue
+		}
+		if _, exists := seen[root]; exists {
+			continue
+		}
+		seen[root] = struct{}{}
+		unique = append(unique, root)
+	}
+	return unique
 }
 
 func run(args []string) error {

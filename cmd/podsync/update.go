@@ -5,12 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"os"
 	"time"
 
 	devicefs "github.com/HansMontana/podsync/internal/adapters/devicefs"
 	"github.com/HansMontana/podsync/internal/adapters/hostconfig"
-	"github.com/HansMontana/podsync/internal/adapters/logging"
 )
 
 func update(ctx context.Context, args []string) error {
@@ -58,7 +56,7 @@ type updateOptions struct {
 }
 
 func runUpdate(ctx context.Context, options updateOptions) error {
-	logger := logging.New(os.Stderr).WithComponent("update")
+	logger := commandLogger("update")
 	started := time.Now()
 	logger.Info("Starting update")
 	deviceSetupStarted := time.Now()

@@ -22,7 +22,7 @@ func feedCommand(ctx context.Context, args []string) error {
 	case "list":
 		return listFeeds(ctx, args[1:])
 	default:
-		return fmt.Errorf("unknown feed command %q\n\n%s", args[0], usageText())
+		return fmt.Errorf("unknown feed command\n\n%s", usageText())
 	}
 }
 
