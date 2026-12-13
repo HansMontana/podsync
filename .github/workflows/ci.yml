@@ -37,3 +37,85 @@ jobs:
 
       - name: Run go vet
         run: go vet ./...
+
+  installer:
+    name: Installer (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            target: linux-amd64
+            goos: linux
+            goarch: amd64
+            release_os: Linux
+            release_arch: x86_64
+          - os: macos-15
+            target: darwin-arm64
+            goos: darwin
+            goarch: arm64
+            release_os: Darwin
+            release_arch: arm64
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Check shell syntax
+        run: |
+          /bin/bash --version
+          bash -n scripts/install-podsync.sh
+          bash -n tests/install-podsync-test.sh
+          for fixture in tests/fixtures/*; do sh -n "$fixture"; done
+
+      - name: Run installer fixture tests
+        run: bash tests/install-podsync-test.sh
+
+      - name: Build and verify a local release asset set
+        env:
+          TARGET: ${{ matrix.target }}
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          RELEASE_OS: ${{ matrix.release_os }}
+          RELEASE_ARCH: ${{ matrix.release_arch }}
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d "${TMPDIR:-/tmp}/podsync-ci-release.XXXXXX")"
+          trap 'rm -rf "$work"' EXIT
+          version=v0.0.0
+          artifact="podsync_${version#v}_${TARGET}"
+          dir="$work/dist/$artifact"
+          mkdir -p "$dir"
+          cp scripts/install-podsync.sh "$work/dist/install-podsync.sh"
+          cp configs/host.template.toml "$dir/host.template.toml"
+          cp configs/device.template.toml "$dir/device.template.toml"
+          cp LICENSE "$dir/LICENSE"
+          CGO_ENABLED=0 GOOS="$GOOS" GOARCH="$GOARCH" go build \
+            -trimpath \
+            -ldflags "-s -w -X github.com/HansMontana/podsync/internal/version.Version=${version}" \
+            -o "$dir/podsync" ./cmd/podsync
+          tar -C "$dir" -czf "$work/dist/$artifact.tar.gz" \
+            podsync host.template.toml device.template.toml LICENSE
+          if command -v sha256sum >/dev/null 2>&1; then
+            (cd "$work/dist" && sha256sum *.tar.gz install-podsync.sh > checksums.txt)
+          else
+            (cd "$work/dist" && shasum -a 256 *.tar.gz install-podsync.sh > checksums.txt)
+          fi
+          bash tests/install-podsync-release-smoke-test.sh \
+            "$work/dist" "$version" "$TARGET" "$RELEASE_OS" "$RELEASE_ARCH"
+
+      - name: Run ShellCheck
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes shellcheck
+          shellcheck scripts/install-podsync.sh tests/install-podsync-test.sh \
+            tests/install-podsync-release-smoke-test.sh tests/fixtures/*

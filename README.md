@@ -15,14 +15,31 @@ mount or eject it.
 
 ## Install
 
-Download the archive for your platform from
-[GitHub Releases](https://github.com/HansMontana/podsync/releases/latest).
-Download the archive for your platform and `checksums.txt` from the same
-release. Verify the archive before extracting it:
+The installer supports a fresh installation and upgrades of an existing
+`~/.local/bin/podsync`. The standalone `install-podsync.sh` release asset will
+be available with the first release containing this feature. Download the
+script before running it:
+
+```bash
+curl -fLO https://github.com/HansMontana/podsync/releases/latest/download/install-podsync.sh
+bash install-podsync.sh
+```
+
+Run `bash install-podsync.sh` again later to check for and install upgrades. It
+does not require root or a connected iPod, and it does not modify shell startup
+files. If `~/.local/bin` is not on `PATH`, the installer prints instructions.
+See the [installation guide](docs/installation.md) for platform support,
+integrity limitations, recovery, and rollback details.
+
+### Manual installation
+
+To install manually, download the archive for your platform and
+`checksums.txt` from [GitHub Releases](https://github.com/HansMontana/podsync/releases/latest).
+Verify the archive before extracting it:
 
 ```bash
 set -eu
-artifact=podsync_0.3.1_linux-amd64.tar.gz # replace with your release and platform
+artifact=podsync_VERSION_linux-amd64.tar.gz # replace VERSION and platform for your release
 expected="$(awk -v name="$artifact" '$2 == name {print $1}' checksums.txt)"
 if command -v sha256sum >/dev/null 2>&1; then
   actual="$(sha256sum "$artifact" | awk '{print $1}')"
@@ -40,10 +57,12 @@ tar -xzf "$artifact"
 Each archive contains the executable, `host.template.toml`,
 `device.template.toml`, and a copy of the GPL license. The two templates are also
 published as standalone, checksummed release assets. `checksums.txt` covers the
-archives and both standalone templates; verify a downloaded template using the
-same `expected`/`actual` comparison above with its filename (without extracting
-it). macOS binaries are experimental, unsigned, and not notarized; verify the
-checksum before opening one.
+archives, both templates, and (for releases containing this feature) the
+installer; verify a downloaded template using the same `expected`/`actual`
+comparison above with its filename (without extracting it). A checksum verifies
+integrity relative to the published checksum; it does not independently
+authenticate a compromised release. macOS binaries are experimental, unsigned,
+and not notarized; verify the checksum before opening one.
 
 Alternatively, build from source with Go 1.26.0 or later:
 
@@ -152,7 +171,9 @@ instructions.
 ## Releases
 
 Releases use semantic-version tags and publish Linux amd64/arm64 and macOS Intel
-and Apple Silicon archives with SHA-256 checksums. The macOS artifacts are
+and Apple Silicon archives, standalone configuration templates, and (for
+releases containing this feature) the version-independent `install-podsync.sh`
+installer, all covered by SHA-256 checksums. The macOS artifacts are
 experimental CLI builds. Prebuilt binaries include SQLite and require no
 separate Go, C compiler, or SQLite installation. Checksums help detect
 corruption but do not independently authenticate a compromised release source.
