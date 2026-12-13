@@ -30,6 +30,7 @@ func (progress *updateProgress) HandleRefresh(event applicationcatalog.RefreshPr
 		progress.snapshot.FeedTotal = event.Total
 		progress.snapshot.FeedFetchStartedAt = time.Now()
 		progress.feedTaskSlots = make(map[string]int)
+		progress.completedFeeds = make(map[int]progressTask)
 		progress.snapshot.FeedSlotCount = 0
 		progress.sourceIDs = cloneSourceIDs(sourceIDs)
 	case applicationcatalog.RefreshFeedStarted:
@@ -39,14 +40,25 @@ func (progress *updateProgress) HandleRefresh(event applicationcatalog.RefreshPr
 		}
 		id := fmt.Sprint(event.FeedID)
 		slot := assignProgressSlot(progress.feedTaskSlots, id)
+		delete(progress.completedFeeds, slot)
 		progress.snapshot.FeedSlotCount = max(progress.snapshot.FeedSlotCount, slot+1)
 		progress.activeFeeds[event.FeedID] = progressTask{ID: id, Label: logging.SanitizeDiagnostic(label), StartedAt: time.Now(), Slot: slot}
 	case applicationcatalog.RefreshFeedCompleted:
+		if task, exists := progress.activeFeeds[event.FeedID]; exists {
+			task.CompletedAt = time.Now()
+			task.Result = "done"
+			if event.Err != nil {
+				task.Result = "failed"
+				task.Warning = true
+			}
+			progress.completedFeeds[task.Slot] = task
+		}
 		delete(progress.activeFeeds, event.FeedID)
 		delete(progress.feedTaskSlots, fmt.Sprint(event.FeedID))
 		progress.snapshot.FeedsCompleted = event.Completed
 		if event.Total > 0 && event.Completed >= event.Total {
 			progress.snapshot.FeedFetchCompletedAt = time.Now()
+			progress.completedFeeds = make(map[int]progressTask)
 		}
 		if event.Err != nil {
 			progress.snapshot.FeedFailures++
@@ -138,14 +150,20 @@ func (progress *updateProgress) HandlePreparation(event applicationdevice.Prepar
 	case applicationdevice.PreparationAcquisitionStarted:
 		delete(progress.queuedAcquisitions, identity)
 		slot := assignProgressSlot(progress.acquisitionSlots, identity)
+		delete(progress.completedAcquisitions, slot)
 		progress.snapshot.AcquisitionSlotCount = max(progress.snapshot.AcquisitionSlotCount, slot+1)
 		progress.activeAcquisitions[identity] = progressTask{ID: identity, Label: label, Operation: "acquiring media", StartedAt: time.Now(), Slot: slot}
 	case applicationdevice.PreparationAcquisitionCompleted:
 		delete(progress.queuedAcquisitions, identity)
-		delete(progress.activeAcquisitions, identity)
-		delete(progress.acquisitionSlots, identity)
+		if task, exists := progress.activeAcquisitions[identity]; exists {
+			task.Operation = "preparing media"
+			progress.activeAcquisitions[identity] = task
+		}
+	case applicationdevice.PreparationAcquisitionWorkerCompleted:
+		progress.completeAcquisitionWorkerLocked(identity, event)
 	case applicationdevice.PreparationCacheRetrievalStarted:
 		slot := assignProgressSlot(progress.acquisitionSlots, identity)
+		delete(progress.completedAcquisitions, slot)
 		progress.snapshot.AcquisitionSlotCount = max(progress.snapshot.AcquisitionSlotCount, slot+1)
 		progress.activeCache[identity] = progressTask{ID: identity, Label: label, Operation: "retrieving from cache", StartedAt: time.Now(), Slot: slot}
 	case applicationdevice.PreparationCacheRetrievalCompleted:
@@ -157,6 +175,7 @@ func (progress *updateProgress) HandlePreparation(event applicationdevice.Prepar
 		}
 	case applicationdevice.PreparationDownloadStarted:
 		slot := assignProgressSlot(progress.acquisitionSlots, identity)
+		delete(progress.completedAcquisitions, slot)
 		progress.snapshot.AcquisitionSlotCount = max(progress.snapshot.AcquisitionSlotCount, slot+1)
 		progress.activeDownloads[identity] = progressTask{ID: identity, Label: label, Operation: "downloading", StartedAt: time.Now(), Slot: slot}
 	case applicationdevice.PreparationDownloadProgress:
@@ -195,6 +214,15 @@ func (progress *updateProgress) HandlePreparation(event applicationdevice.Prepar
 		}
 		progress.activeDownloads[identity] = task
 	case applicationdevice.PreparationDownloadCompleted:
+		if download, exists := progress.activeDownloads[identity]; exists {
+			if acquisition, exists := progress.activeAcquisitions[identity]; exists {
+				acquisition.Bytes = download.Bytes
+				acquisition.TotalBytes = download.TotalBytes
+				acquisition.BytesPerSecond = download.BytesPerSecond
+				acquisition.LastSampleAt = download.LastSampleAt
+				progress.activeAcquisitions[identity] = acquisition
+			}
+		}
 		delete(progress.activeDownloads, identity)
 		if event.Err == nil {
 			progress.snapshot.NetworkDownloaded++
@@ -277,9 +305,39 @@ func (progress *updateProgress) HandlePreparation(event applicationdevice.Prepar
 			progress.snapshot.EpisodesFailed++
 		}
 	}
+	progress.clearCompletedAcquisitionsIfDoneLocked()
 	progress.snapshot.AcquisitionWaitingEpisodes = len(progress.queuedAcquisitions)
 	progress.snapshot.ProcessingWaiting = len(progress.waitingProcessing)
 	progress.snapshot.ProcessingEpisodesComplete = len(progress.processedEpisodes)
+}
+
+func (progress *updateProgress) completeAcquisitionWorkerLocked(identity string, event applicationdevice.PreparationEvent) {
+	task, exists := progress.activeAcquisitions[identity]
+	if !exists {
+		return
+	}
+	task.CompletedAt = time.Now()
+	if event.Err != nil {
+		task.Result = "warning"
+		task.Warning = true
+	} else {
+		task.Result = "done"
+	}
+	progress.completedAcquisitions[task.Slot] = task
+	delete(progress.queuedAcquisitions, identity)
+	delete(progress.activeAcquisitions, identity)
+	delete(progress.activeDownloads, identity)
+	delete(progress.activeCache, identity)
+	delete(progress.acquisitionSlots, identity)
+	if len(progress.activeAcquisitions) == 0 && len(progress.queuedAcquisitions) == 0 {
+		progress.completedAcquisitions = make(map[int]progressTask)
+	}
+}
+
+func (progress *updateProgress) clearCompletedAcquisitionsIfDoneLocked() {
+	if progress.snapshot.Selected > 0 && len(progress.terminalEpisodes) >= progress.snapshot.Selected {
+		progress.completedAcquisitions = make(map[int]progressTask)
+	}
 }
 
 func (progress *updateProgress) AddWarning(message string) {
@@ -332,6 +390,7 @@ func (progress *updateProgress) Snapshot() updateProgressSnapshot {
 	snapshot := progress.snapshot
 	snapshot.CompletedPhases = append([]completedProgressPhase(nil), progress.snapshot.CompletedPhases...)
 	snapshot.ActiveFeeds = sortedProgressTasks(progress.activeFeeds)
+	snapshot.CompletedFeeds = sortedSlotTasks(progress.completedFeeds)
 	if snapshot.FeedTotal > snapshot.FeedsCompleted && len(snapshot.ActiveFeeds) > 0 && snapshot.FeedSlotCount > 0 {
 		active := make([]progressTask, snapshot.FeedSlotCount)
 		for _, task := range snapshot.ActiveFeeds {
@@ -342,6 +401,7 @@ func (progress *updateProgress) Snapshot() updateProgressSnapshot {
 		snapshot.ActiveFeeds = active
 	}
 	snapshot.ActiveAcquisitions = sortedStringTasks(progress.activeAcquisitions)
+	snapshot.CompletedAcquisitions = sortedSlotTasks(progress.completedAcquisitions)
 	snapshot.ActiveDownloads = sortedStringTasks(progress.activeDownloads)
 	snapshot.ActiveCacheRetrievals = sortedStringTasks(progress.activeCache)
 	snapshot.ActiveProcessing = sortedProcessingTasks(progress.activeProcessing)
@@ -352,6 +412,15 @@ func (progress *updateProgress) Snapshot() updateProgressSnapshot {
 	snapshot.WarningExamples = append([]string(nil), progress.snapshot.WarningExamples...)
 	progress.mu.RUnlock()
 	return snapshot
+}
+
+func sortedSlotTasks(tasks map[int]progressTask) []progressTask {
+	result := make([]progressTask, 0, len(tasks))
+	for _, task := range tasks {
+		result = append(result, task)
+	}
+	sort.Slice(result, func(i, j int) bool { return result[i].Slot < result[j].Slot })
+	return result
 }
 
 func sortedProgressTasks(tasks map[int64]progressTask) []progressTask {

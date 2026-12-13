@@ -29,6 +29,7 @@ const (
 	PreparationAcquisitionQueued
 	PreparationAcquisitionStarted
 	PreparationAcquisitionCompleted
+	PreparationAcquisitionWorkerCompleted
 	PreparationCacheRetrievalStarted
 	PreparationCacheRetrievalCompleted
 	PreparationDownloadStarted

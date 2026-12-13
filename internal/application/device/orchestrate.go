@@ -259,6 +259,7 @@ func syncEpisodeBatch(ctx context.Context, client *http.Client, stagingDir, devi
 			acquired = acquirePreparedEpisode(ctx, client, stagingDir, item, feedNames, resolver, options.MediaOps, acquisitions.processing, func(event PreparationEvent) {
 				reportPreparation(options.ReportPreparation, event)
 			})
+			reportPreparation(options.ReportPreparation, PreparationEvent{Stage: PreparationAcquisitionWorkerCompleted, Episode: current, Action: item.action, Source: acquired.source, Err: acquired.err})
 			staged = append(staged, acquired.paths...)
 		}
 		downloaded := acquired.media
@@ -490,10 +491,4 @@ func syncEpisodeBatch(ctx context.Context, client *http.Client, stagingDir, devi
 	}
 	result.Transferred += len(plan.Copies)
 	return mediaChanged(plan), nil
-}
-
-func warn(warning WarningFunc, message string) {
-	if warning != nil {
-		warning(message)
-	}
 }

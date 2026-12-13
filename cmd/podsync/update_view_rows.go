@@ -108,12 +108,44 @@ func updateProgressRows(snapshot updateProgressSnapshot) []updateProgressRow {
 			elapsed: elapsedTime, fraction: float64(snapshot.FeedsCompleted) / float64(snapshot.FeedTotal),
 			hasProgress: true, priority: 2,
 		})
-		for _, task := range snapshot.ActiveFeeds {
-			if task.ID == "" && task.Label == "" {
-				add(updateProgressRow{spacer: true, priority: 3})
-				continue
+		if snapshot.FeedsCompleted < snapshot.FeedTotal {
+			if snapshot.FeedSlotCount == 0 {
+				for _, task := range snapshot.ActiveFeeds {
+					if task.ID != "" || task.Label != "" {
+						add(feedProgressRow(task, updateRowActive, "fetching"))
+					}
+				}
+				for _, task := range snapshot.CompletedFeeds {
+					add(feedProgressRow(task, updateRowComplete, task.Result))
+				}
+			} else {
+				feedsBySlot := make(map[int]progressTask, len(snapshot.ActiveFeeds)+len(snapshot.CompletedFeeds))
+				for _, task := range snapshot.ActiveFeeds {
+					if task.ID != "" {
+						feedsBySlot[task.Slot] = task
+					}
+				}
+				for _, task := range snapshot.CompletedFeeds {
+					feedsBySlot[task.Slot] = task
+				}
+				for slot := 0; slot < snapshot.FeedSlotCount; slot++ {
+					task, exists := feedsBySlot[slot]
+					if !exists {
+						add(updateProgressRow{spacer: true, priority: 3})
+						continue
+					}
+					state := updateRowActive
+					count := "fetching"
+					if !task.CompletedAt.IsZero() {
+						state = updateRowComplete
+						if task.Warning {
+							state = updateRowWarning
+						}
+						count = task.Result
+					}
+					add(feedProgressRow(task, state, count))
+				}
 			}
-			add(updateProgressRow{key: taskProgressKey("feed", task), state: updateRowActive, phase: "Feed", label: task.Label, count: "fetching", elapsed: time.Since(task.StartedAt), priority: 2})
 		}
 		if snapshot.FeedsCompleted >= snapshot.FeedTotal && !snapshot.FeedApplyComplete {
 			add(updateProgressRow{state: updateRowActive, phase: "Apply feeds", label: "fetched results", priority: 2})
@@ -275,6 +307,22 @@ func updateProgressRows(snapshot updateProgressSnapshot) []updateProgressRow {
 	return rows
 }
 
+func feedProgressRow(task progressTask, state updateRowState, count string) updateProgressRow {
+	elapsedTime := time.Since(task.StartedAt)
+	priority := 2
+	if !task.CompletedAt.IsZero() {
+		elapsedTime = task.CompletedAt.Sub(task.StartedAt)
+		priority = 3
+	}
+	if task.Warning {
+		state = updateRowWarning
+	}
+	return updateProgressRow{
+		key: taskProgressKey("feed", task), state: state, phase: "Feed",
+		label: task.Label, count: count, elapsed: elapsedTime, priority: priority,
+	}
+}
+
 func taskProgressKey(prefix string, task progressTask) string {
 	key := task.ID
 	if key == "" {
@@ -322,6 +370,9 @@ func acquisitionProgressRows(snapshot updateProgressSnapshot) ([]updateProgressR
 	for _, task := range snapshot.ActiveDownloads {
 		add(task, "download")
 	}
+	for _, task := range snapshot.CompletedAcquisitions {
+		add(task, "completed")
+	}
 	if len(tasks) == 0 {
 		return nil, renderedProcessing
 	}
@@ -365,6 +416,19 @@ func acquisitionProgressRows(snapshot updateProgressSnapshot) ([]updateProgressR
 		case "processing":
 			row.phase = shortProcessingName(task.Operation)
 			row.count = "processing"
+		case "completed":
+			row.count = task.Result
+			row.elapsed = elapsedSince(task.StartedAt, task.CompletedAt)
+			row.state = updateRowComplete
+			row.priority = 3
+			if task.Warning {
+				row.state = updateRowWarning
+			}
+			if task.Result == "done" && task.TotalBytes > 0 {
+				row.count = formatByteCount(task.TotalBytes, task.TotalBytes)
+				row.hasProgress = true
+				row.fraction = 1
+			}
 		default:
 			row.count = task.Operation
 		}

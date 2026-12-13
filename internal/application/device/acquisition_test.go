@@ -27,6 +27,7 @@ func TestAcquisitionBatchRunsAtMostFourDownloadsConcurrently(t *testing.T) {
 	var callbackActive atomic.Bool
 	var concurrentCallbacks atomic.Bool
 	var activeEvents, maximumActiveEvents atomic.Int32
+	var completedWorkers atomic.Int32
 	options := EpisodeSyncOptions{MediaOps: operations, ReportPreparation: func(event PreparationEvent) {
 		if !callbackActive.CompareAndSwap(false, true) {
 			concurrentCallbacks.Store(true)
@@ -42,6 +43,8 @@ func TestAcquisitionBatchRunsAtMostFourDownloadsConcurrently(t *testing.T) {
 			}
 		case PreparationAcquired:
 			activeEvents.Add(-1)
+		case PreparationAcquisitionWorkerCompleted:
+			completedWorkers.Add(1)
 		}
 		callbackActive.Store(false)
 	}}
@@ -76,6 +79,9 @@ func TestAcquisitionBatchRunsAtMostFourDownloadsConcurrently(t *testing.T) {
 	}
 	if concurrentCallbacks.Load() {
 		t.Fatal("preparation callbacks ran concurrently")
+	}
+	if got := completedWorkers.Load(); got != total {
+		t.Fatalf("completed acquisition workers = %d, want %d", got, total)
 	}
 	if got := operations.active.Load(); got != 0 {
 		t.Fatalf("active acquisitions after completion = %d, want 0", got)

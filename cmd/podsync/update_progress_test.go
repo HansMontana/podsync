@@ -171,11 +171,40 @@ func TestUpdateProgressReusesStableFeedAndAcquisitionSlots(t *testing.T) {
 		progress.HandleRefresh(applicationcatalog.RefreshProgress{Stage: applicationcatalog.RefreshFeedStarted, FeedID: id, FeedName: formatCount(int(id))}, nil)
 	}
 	progress.HandleRefresh(applicationcatalog.RefreshProgress{Stage: applicationcatalog.RefreshFeedCompleted, FeedID: 2, Completed: 1, Total: 5}, nil)
+	completedFeeds := progress.Snapshot().CompletedFeeds
+	if len(completedFeeds) != 1 || completedFeeds[0].Label != "2" || completedFeeds[0].Slot != 1 {
+		t.Fatalf("completed feed slot was not retained while other requests run: %+v", completedFeeds)
+	}
+	var completedFeedRow *updateProgressRow
+	for _, row := range updateProgressRows(progress.Snapshot()) {
+		if row.phase == "Feed" && row.label == "2" {
+			completedFeedRow = &row
+			break
+		}
+	}
+	if completedFeedRow == nil || completedFeedRow.state != updateRowComplete || completedFeedRow.count != "done" {
+		t.Fatalf("completed feed row = %+v, want a visible completed result", completedFeedRow)
+	}
 	progress.HandleRefresh(applicationcatalog.RefreshProgress{Stage: applicationcatalog.RefreshFeedStarted, FeedID: 5, FeedName: "5"}, nil)
 	feedSnapshot := progress.Snapshot()
+	if len(feedSnapshot.CompletedFeeds) != 0 {
+		t.Fatalf("reused feed slot still contains completed task: %+v", feedSnapshot.CompletedFeeds)
+	}
 	for index, want := range []string{"1", "5", "3", "4"} {
 		if got := feedSnapshot.ActiveFeeds[index].Label; got != want {
 			t.Errorf("feed slot %d = %q, want %q; tasks: %+v", index, got, want, feedSnapshot.ActiveFeeds)
+		}
+	}
+	for completed, id := range []int64{1, 3, 4, 5} {
+		progress.HandleRefresh(applicationcatalog.RefreshProgress{Stage: applicationcatalog.RefreshFeedCompleted, FeedID: id, Completed: completed + 2, Total: 5}, nil)
+	}
+	finishedFeeds := progress.Snapshot()
+	if len(finishedFeeds.CompletedFeeds) != 0 || len(finishedFeeds.ActiveFeeds) != 0 {
+		t.Fatalf("feed worker rows remain after all refreshes complete: active=%+v completed=%+v", finishedFeeds.ActiveFeeds, finishedFeeds.CompletedFeeds)
+	}
+	for _, row := range updateProgressRows(finishedFeeds) {
+		if row.phase == "Feed" {
+			t.Fatalf("individual feed row remained after aggregate fetch completed: %+v", row)
 		}
 	}
 
@@ -189,12 +218,34 @@ func TestUpdateProgressReusesStableFeedAndAcquisitionSlots(t *testing.T) {
 	}
 	for _, index := range []int{1, 2} {
 		episode := episodes[index]
+		progress.HandlePreparation(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationDownloadProgress, Episode: episode, Bytes: 5, TotalBytes: 5}, nil)
+	}
+	for _, index := range []int{1, 2} {
+		episode := episodes[index]
 		progress.HandlePreparation(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationDownloadCompleted, Episode: episode}, nil)
 		progress.HandlePreparation(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationAcquisitionCompleted, Episode: episode}, nil)
+		progress.HandlePreparation(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationAcquisitionWorkerCompleted, Episode: episode}, nil)
+	}
+	completedAcquisitions := progress.Snapshot().CompletedAcquisitions
+	completedRows, _ := acquisitionProgressRows(progress.Snapshot())
+	for _, want := range []string{"2", "3"} {
+		found := false
+		for _, row := range completedRows {
+			if row.label == want && row.state == updateRowComplete && row.hasProgress && row.fraction == 1 {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("completed acquisition %s is not retained at 100%%: rows=%+v tasks=%+v", want, completedRows, completedAcquisitions)
+		}
 	}
 	for _, episode := range episodes[4:] {
 		progress.HandlePreparation(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationAcquisitionStarted, Episode: episode}, nil)
 		progress.HandlePreparation(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationDownloadStarted, Episode: episode}, nil)
+	}
+	if got := len(progress.Snapshot().CompletedAcquisitions); got != 0 {
+		t.Fatalf("reused acquisition slots still contain completed workers: %+v", progress.Snapshot().CompletedAcquisitions)
 	}
 	rows, _ := acquisitionProgressRows(progress.Snapshot())
 	for index, want := range []string{"1", "5", "6", "4"} {
@@ -205,12 +256,66 @@ func TestUpdateProgressReusesStableFeedAndAcquisitionSlots(t *testing.T) {
 
 	episode := episodes[0]
 	progress.HandlePreparation(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationDownloadCompleted, Episode: episode}, nil)
+	progress.HandlePreparation(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationAcquisitionCompleted, Episode: episode}, nil)
 	progress.HandlePreparation(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationProcessingQueued, Episode: episode, Operation: applicationdevice.ProcessingExtractAudio}, nil)
 	progress.HandlePreparation(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationProcessingStarted, Episode: episode, Operation: applicationdevice.ProcessingExtractAudio}, nil)
 	processingRows, renderedProcessing := acquisitionProgressRows(progress.Snapshot())
 	if processingRows[0].phase != "Extract" || processingRows[0].label != "1" || len(renderedProcessing) != 1 {
 		t.Fatalf("processing did not retain its acquisition worker slot: rows=%+v processing=%v", processingRows, renderedProcessing)
 	}
+}
+
+func TestCompletedAcquisitionRowsRemainUntilAllEpisodeWorkersFinish(t *testing.T) {
+	progress := newUpdateProgress(time.Now(), "")
+	progress.SetSelected(2)
+	episodes := []catalog.Episode{
+		{FeedID: 1, GUID: "first", Title: "First"},
+		{FeedID: 1, GUID: "second", Title: "Second"},
+	}
+	for _, episode := range episodes {
+		progress.HandlePreparation(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationAcquisitionStarted, Episode: episode}, nil)
+	}
+	progress.HandlePreparation(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationAcquisitionWorkerCompleted, Episode: episodes[0]}, nil)
+	if got := len(progress.Snapshot().CompletedAcquisitions); got != 1 {
+		t.Fatalf("early completed worker rows = %d, want one while the other worker runs", got)
+	}
+	progress.HandlePreparation(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationEpisodeReady, Episode: episodes[0]}, nil)
+	if got := len(progress.Snapshot().CompletedAcquisitions); got != 1 {
+		t.Fatalf("completed worker rows after first episode = %d, want the other worker still represented", got)
+	}
+	progress.HandlePreparation(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationAcquisitionWorkerCompleted, Episode: episodes[1]}, nil)
+	if got := len(progress.Snapshot().CompletedAcquisitions); got != 0 {
+		t.Fatalf("completed worker rows after all acquisition workers = %d, want cleared", got)
+	}
+	progress.HandlePreparation(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationEpisodeSkipped, Episode: episodes[1], Err: errors.New("synthetic unavailable episode")}, nil)
+	if got := len(progress.Snapshot().CompletedAcquisitions); got != 0 {
+		t.Fatalf("completed worker rows after all episode outcomes = %d, want cleared", got)
+	}
+}
+
+func TestFailedAcquisitionWorkerIsRetainedWithoutClaimingFullProgress(t *testing.T) {
+	progress := newUpdateProgress(time.Now(), "")
+	progress.SetSelected(2)
+	episode := catalog.Episode{FeedID: 1, GUID: "failed", Title: "Failed download"}
+	otherEpisode := catalog.Episode{FeedID: 1, GUID: "active", Title: "Still downloading"}
+	failure := errors.New("connection reset")
+	progress.HandlePreparation(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationAcquisitionStarted, Episode: episode}, nil)
+	progress.HandlePreparation(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationAcquisitionStarted, Episode: otherEpisode}, nil)
+	progress.HandlePreparation(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationDownloadProgress, Episode: episode, Bytes: 5, TotalBytes: 10}, nil)
+	progress.HandlePreparation(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationDownloadCompleted, Episode: episode, Err: failure}, nil)
+	progress.HandlePreparation(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationAcquisitionCompleted, Episode: episode, Err: failure}, nil)
+	progress.HandlePreparation(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationAcquisitionWorkerCompleted, Episode: episode, Err: failure}, nil)
+
+	rows, _ := acquisitionProgressRows(progress.Snapshot())
+	for _, row := range rows {
+		if row.label == episode.Title {
+			if row.state != updateRowWarning || row.hasProgress || row.count != "warning" {
+				t.Fatalf("failed worker row = %+v, want warning without a full progress bar", row)
+			}
+			return
+		}
+	}
+	t.Fatalf("failed worker row missing while other acquisition is active: %+v", rows)
 }
 
 func TestUpdateProgressCountsDistinctProcessedEpisodesAndOperations(t *testing.T) {

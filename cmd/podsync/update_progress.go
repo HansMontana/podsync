@@ -20,6 +20,7 @@ type progressTask struct {
 	Operation       string
 	Detail          string
 	StartedAt       time.Time
+	CompletedAt     time.Time
 	OuterStartedAt  time.Time
 	Bytes           int64
 	TotalBytes      int64
@@ -27,6 +28,8 @@ type progressTask struct {
 	LastSampleBytes int64
 	LastSampleAt    time.Time
 	Slot            int
+	Result          string
+	Warning         bool
 }
 
 type updateFileProgressKey struct {
@@ -78,6 +81,7 @@ type updateProgressSnapshot struct {
 	FeedsSucceeded             int
 	FeedFailures               int
 	ActiveFeeds                []progressTask
+	CompletedFeeds             []progressTask
 	FeedApplyComplete          bool
 	RefreshReportReady         bool
 	CatalogSaveState           string
@@ -94,6 +98,7 @@ type updateProgressSnapshot struct {
 	LateDownloads              int
 	AcquisitionWaitingEpisodes int
 	ActiveAcquisitions         []progressTask
+	CompletedAcquisitions      []progressTask
 	ActiveDownloads            []progressTask
 	ActiveCacheRetrievals      []progressTask
 	SharedMediaReuse           int
@@ -169,47 +174,51 @@ type updateProgress struct {
 
 	snapshot updateProgressSnapshot
 
-	sourceIDs           map[int64]string
-	activeFeeds         map[int64]progressTask
-	feedTaskSlots       map[string]int
-	queuedAcquisitions  map[string]struct{}
-	activeAcquisitions  map[string]progressTask
-	acquisitionSlots    map[string]int
-	activeDownloads     map[string]progressTask
-	activeCache         map[string]progressTask
-	waitingProcessing   map[processingReportKey]progressTask
-	activeProcessing    map[processingReportKey]progressTask
-	processingAttempted map[string]struct{}
-	processingFailed    map[string]struct{}
-	processedEpisodes   map[string]struct{}
-	terminalEpisodes    map[string]struct{}
-	fileProgress        map[updateFileProgressKey]updateFileProgressState
-	warningExamplesSeen map[string]struct{}
-	networkRateBytes    int64
-	networkRateAt       time.Time
-	deviceRateBytes     int64
-	deviceRateAt        time.Time
+	sourceIDs             map[int64]string
+	activeFeeds           map[int64]progressTask
+	completedFeeds        map[int]progressTask
+	feedTaskSlots         map[string]int
+	queuedAcquisitions    map[string]struct{}
+	activeAcquisitions    map[string]progressTask
+	completedAcquisitions map[int]progressTask
+	acquisitionSlots      map[string]int
+	activeDownloads       map[string]progressTask
+	activeCache           map[string]progressTask
+	waitingProcessing     map[processingReportKey]progressTask
+	activeProcessing      map[processingReportKey]progressTask
+	processingAttempted   map[string]struct{}
+	processingFailed      map[string]struct{}
+	processedEpisodes     map[string]struct{}
+	terminalEpisodes      map[string]struct{}
+	fileProgress          map[updateFileProgressKey]updateFileProgressState
+	warningExamplesSeen   map[string]struct{}
+	networkRateBytes      int64
+	networkRateAt         time.Time
+	deviceRateBytes       int64
+	deviceRateAt          time.Time
 }
 
 func newUpdateProgress(started time.Time, logPath string) *updateProgress {
 	return &updateProgress{
-		snapshot:            updateProgressSnapshot{StartedAt: started, StageStartedAt: started, TerminalWidth: 80, TerminalHeight: 24, LogPath: logging.SanitizeDiagnostic(logPath), Stage: "Preparing update"},
-		sourceIDs:           make(map[int64]string),
-		activeFeeds:         make(map[int64]progressTask),
-		feedTaskSlots:       make(map[string]int),
-		queuedAcquisitions:  make(map[string]struct{}),
-		activeAcquisitions:  make(map[string]progressTask),
-		acquisitionSlots:    make(map[string]int),
-		activeDownloads:     make(map[string]progressTask),
-		activeCache:         make(map[string]progressTask),
-		waitingProcessing:   make(map[processingReportKey]progressTask),
-		activeProcessing:    make(map[processingReportKey]progressTask),
-		processingAttempted: make(map[string]struct{}),
-		processingFailed:    make(map[string]struct{}),
-		processedEpisodes:   make(map[string]struct{}),
-		terminalEpisodes:    make(map[string]struct{}),
-		fileProgress:        make(map[updateFileProgressKey]updateFileProgressState),
-		warningExamplesSeen: make(map[string]struct{}),
+		snapshot:              updateProgressSnapshot{StartedAt: started, StageStartedAt: started, TerminalWidth: 80, TerminalHeight: 24, LogPath: logging.SanitizeDiagnostic(logPath), Stage: "Preparing update"},
+		sourceIDs:             make(map[int64]string),
+		activeFeeds:           make(map[int64]progressTask),
+		completedFeeds:        make(map[int]progressTask),
+		feedTaskSlots:         make(map[string]int),
+		queuedAcquisitions:    make(map[string]struct{}),
+		activeAcquisitions:    make(map[string]progressTask),
+		completedAcquisitions: make(map[int]progressTask),
+		acquisitionSlots:      make(map[string]int),
+		activeDownloads:       make(map[string]progressTask),
+		activeCache:           make(map[string]progressTask),
+		waitingProcessing:     make(map[processingReportKey]progressTask),
+		activeProcessing:      make(map[processingReportKey]progressTask),
+		processingAttempted:   make(map[string]struct{}),
+		processingFailed:      make(map[string]struct{}),
+		processedEpisodes:     make(map[string]struct{}),
+		terminalEpisodes:      make(map[string]struct{}),
+		fileProgress:          make(map[updateFileProgressKey]updateFileProgressState),
+		warningExamplesSeen:   make(map[string]struct{}),
 	}
 }
 

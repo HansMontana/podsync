@@ -138,6 +138,7 @@ func acquireEpisodeBatchWithWorkers(ctx context.Context, client *http.Client, st
 						}
 					}
 				}
+				emit(acquisitionWorkerCompletedEvent(group, groupResult, fatalErr))
 				if fatalErr != nil && isHostResourceFailure(fatalErr) {
 					fatalMu.Lock()
 					if fatal == nil {
