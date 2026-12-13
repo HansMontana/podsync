@@ -24,8 +24,7 @@ func TestRunCLIPlainOutputForcesAppendOnlyAndRetainsInvocationLog(t *testing.T) 
 	previousStderr := os.Stderr
 	os.Stderr = slave
 	t.Setenv("TERM", "xterm-256color")
-	stateHome := t.TempDir()
-	t.Setenv("XDG_STATE_HOME", stateHome)
+	logDirectory := invocationTestLogDirectory(t)
 	code := runCLI([]string{"update", "--device-root", t.TempDir(), "-p"})
 	longCode := runCLI([]string{"update", "--device-root", t.TempDir(), "--plain"})
 	os.Stderr = previousStderr
@@ -45,7 +44,7 @@ func TestRunCLIPlainOutputForcesAppendOnlyAndRetainsInvocationLog(t *testing.T) 
 	if !strings.Contains(string(output), "Starting podsync") {
 		t.Fatalf("--plain did not preserve append-only diagnostics: %q", output)
 	}
-	entries, err := os.ReadDir(filepath.Join(stateHome, "podsync", "logs"))
+	entries, err := os.ReadDir(logDirectory)
 	if err != nil || countLogs(entries) != 2 {
 		t.Fatalf("plain-mode invocation log entries = %v, error %v; want one log per alias", entries, err)
 	}
@@ -60,8 +59,7 @@ func TestRunCLIQuietUpdateSuppressesInteractiveDiagnostics(t *testing.T) {
 	previousStderr := os.Stderr
 	os.Stderr = slave
 	defer func() { os.Stderr = previousStderr }()
-	stateHome := t.TempDir()
-	t.Setenv("XDG_STATE_HOME", stateHome)
+	logDirectory := invocationTestLogDirectory(t)
 	t.Setenv("TERM", "xterm-256color")
 
 	code := runCLI([]string{"update", "--device-root", t.TempDir(), "--quiet"})
@@ -75,7 +73,7 @@ func TestRunCLIQuietUpdateSuppressesInteractiveDiagnostics(t *testing.T) {
 	if code != 1 || len(output) != 0 {
 		t.Fatalf("quiet update exit/output = %d/%q, want fatal exit and empty stderr", code, output)
 	}
-	entries, err := os.ReadDir(filepath.Join(stateHome, "podsync", "logs"))
+	entries, err := os.ReadDir(logDirectory)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +94,7 @@ func TestRunCLIUpdateRendersFinalFailureInline(t *testing.T) {
 	previousStderr := os.Stderr
 	os.Stderr = slave
 	t.Setenv("TERM", "xterm-256color")
-	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	invocationTestLogDirectory(t)
 	deviceRoot := filepath.Join(t.TempDir(), "not-mounted")
 	code := runCLI([]string{"update", "--device-root", deviceRoot})
 	os.Stderr = previousStderr
