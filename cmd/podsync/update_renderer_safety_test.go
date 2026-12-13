@@ -1,9 +1,11 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	syncpkg "sync"
@@ -13,6 +15,7 @@ import (
 
 	"charm.land/bubbles/v2/progress"
 	"charm.land/lipgloss/v2"
+	"github.com/HansMontana/podsync/internal/adapters/logging"
 	applicationdevice "github.com/HansMontana/podsync/internal/application/device"
 	"github.com/charmbracelet/colorprofile"
 	"github.com/creack/pty"
@@ -136,6 +139,8 @@ type blockedUpdateRendererOutput struct {
 	release     chan struct{}
 	startedOnce syncpkg.Once
 	releaseOnce syncpkg.Once
+	mu          syncpkg.Mutex
+	writes      int
 }
 
 func newBlockedUpdateRendererOutput() *blockedUpdateRendererOutput {
@@ -143,9 +148,18 @@ func newBlockedUpdateRendererOutput() *blockedUpdateRendererOutput {
 }
 
 func (output *blockedUpdateRendererOutput) Write(value []byte) (int, error) {
+	output.mu.Lock()
+	output.writes++
+	output.mu.Unlock()
 	output.startedOnce.Do(func() { close(output.started) })
 	<-output.release
 	return len(value), nil
+}
+
+func (output *blockedUpdateRendererOutput) writeCount() int {
+	output.mu.Lock()
+	defer output.mu.Unlock()
+	return output.writes
 }
 
 func (output *blockedUpdateRendererOutput) unblock() {
@@ -170,7 +184,6 @@ func TestUpdateRendererShutdownIsBoundedForBlockedOutput(t *testing.T) {
 				case <-time.After(time.Second):
 					t.Error("renderer did not finish after blocked output was released")
 				}
-				renderer.restoreColorWriter()
 			})
 			select {
 			case <-output.started:
@@ -189,14 +202,88 @@ func TestUpdateRendererShutdownIsBoundedForBlockedOutput(t *testing.T) {
 			if elapsed := time.Since(started); elapsed > time.Second {
 				t.Fatalf("%s blocked for %s after output stalled", stopMethod, elapsed)
 			}
-			if lipgloss.Writer != previousWriter {
-				t.Fatal("Lip Gloss color writer was not restored after bounded shutdown")
+			if lipgloss.Writer == previousWriter {
+				t.Fatal("Lip Gloss color writer was restored before the renderer stopped")
 			}
 			select {
 			case <-renderer.Done():
 				t.Fatal("renderer unexpectedly completed while output remained blocked")
 			default:
 			}
+			if got := output.writeCount(); got != 1 {
+				t.Fatalf("underlying writes before release = %d, want the single blocked write", got)
+			}
+			output.unblock()
+			select {
+			case <-renderer.Done():
+			case <-time.After(time.Second):
+				t.Fatal("renderer did not finish after output was released")
+			}
+			if lipgloss.Writer != previousWriter {
+				t.Fatal("Lip Gloss color writer was not restored after renderer stopped")
+			}
+			if got := output.writeCount(); got != 1 {
+				t.Fatalf("underlying writes after shutdown = %d, want no new renderer writes", got)
+			}
 		})
+	}
+}
+
+func TestUpdateWithRendererSkipsSummaryWhileRendererOutputIsBlocked(t *testing.T) {
+	output := newBlockedUpdateRendererOutput()
+	invocation, err := logging.OpenInvocationLog(logging.InvocationOptions{
+		Directory: filepath.Join(t.TempDir(), "logs"),
+		Command:   "update",
+		Console:   output,
+		Mode:      logging.OutputFileOnly,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := newUpdateProgress(time.Now(), invocation.Path())
+	restoreRuntime := setCommandRuntime(invocation.Logger(), output, false, invocation, true)
+	t.Cleanup(restoreRuntime)
+
+	renderer, err := startUpdateRendererWithOutput(state, output)
+	if err != nil {
+		_ = invocation.Finish("failure", time.Second)
+		t.Fatal(err)
+	}
+	renderer.shutdownTimeout = 40 * time.Millisecond
+	t.Cleanup(func() {
+		output.unblock()
+		select {
+		case <-renderer.Done():
+		case <-time.After(time.Second):
+			t.Error("renderer did not finish after output was released")
+		}
+		_ = invocation.Finish("failure", time.Second)
+	})
+	select {
+	case <-output.started:
+	case <-time.After(time.Second):
+		t.Fatal("renderer did not attempt output")
+	}
+
+	deviceRoot := filepath.Join(t.TempDir(), "missing-device")
+	updateErr := runUpdateWithRenderer(context.Background(), updateOptions{deviceRoot: deviceRoot}, state, renderer, invocation)
+	if updateErr == nil {
+		t.Fatal("update succeeded with a missing device root")
+	}
+	if commandPresentationSafe() {
+		t.Fatal("presentation was marked safe while the renderer write remained blocked")
+	}
+	if got := output.writeCount(); got != 1 {
+		t.Fatalf("underlying writes before release = %d, want only the blocked renderer frame", got)
+	}
+
+	output.unblock()
+	select {
+	case <-renderer.Done():
+	case <-time.After(time.Second):
+		t.Fatal("renderer did not stop after output was released")
+	}
+	if got := output.writeCount(); got != 1 {
+		t.Fatalf("underlying writes after renderer shutdown = %d, want no final-summary or live writes", got)
 	}
 }

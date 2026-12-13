@@ -24,6 +24,7 @@ const updateRendererShutdownTimeout = 3 * time.Second
 type updateRenderer struct {
 	program         *tea.Program
 	done            chan struct{}
+	outputGate      *rendererOutputGate
 	errMu           syncpkg.RWMutex
 	runErr          error
 	killOnce        syncpkg.Once
@@ -52,12 +53,13 @@ func startUpdateRenderer(progressState *updateProgress) (*updateRenderer, error)
 }
 
 func startUpdateRendererWithOutput(progressState *updateProgress, output io.Writer) (*updateRenderer, error) {
+	outputGate := &rendererOutputGate{output: output, quiescent: make(chan struct{})}
 	profile := colorprofile.Detect(output, os.Environ())
 	if os.Getenv("NO_COLOR") != "" {
 		profile = colorprofile.ASCII
 	}
 	oldWriter := lipgloss.Writer
-	lipgloss.Writer = colorprofile.NewWriter(output, os.Environ())
+	lipgloss.Writer = colorprofile.NewWriter(outputGate, os.Environ())
 	lipgloss.Writer.Profile = profile
 
 	ready := make(chan struct{})
@@ -80,20 +82,24 @@ func startUpdateRendererWithOutput(progressState *updateProgress, output io.Writ
 	program := tea.NewProgram(
 		model,
 		tea.WithInput(nil),
-		tea.WithOutput(output),
+		tea.WithOutput(rendererOutput(outputGate, output)),
 		tea.WithColorProfile(profile),
 		tea.WithFPS(8),
 		tea.WithoutSignalHandler(),
 	)
 	renderer := &updateRenderer{
 		program: program, done: make(chan struct{}),
-		oldWriter: oldWriter, shutdownTimeout: updateRendererShutdownTimeout,
+		outputGate: outputGate,
+		oldWriter:  oldWriter, shutdownTimeout: updateRendererShutdownTimeout,
 	}
 	go func() {
 		_, err := program.Run()
+		outputGate.Close()
+		<-outputGate.quiescent
 		renderer.errMu.Lock()
 		renderer.runErr = err
 		renderer.errMu.Unlock()
+		renderer.restoreColorWriter()
 		close(renderer.done)
 	}()
 	select {
@@ -101,7 +107,6 @@ func startUpdateRendererWithOutput(progressState *updateProgress, output io.Writ
 		return renderer, nil
 	case <-renderer.done:
 		err := renderer.Err()
-		renderer.restoreColorWriter()
 		if err == nil {
 			return nil, fmt.Errorf("progress renderer exited during startup")
 		}
@@ -131,10 +136,10 @@ func (renderer *updateRenderer) Err() error {
 func (renderer *updateRenderer) Kill() {
 	select {
 	case <-renderer.done:
-		renderer.restoreColorWriter()
 		return
 	default:
 	}
+	renderer.outputGate.Close()
 	renderer.requestKill()
 	timer := time.NewTimer(renderer.shutdownTimeout)
 	defer timer.Stop()
@@ -142,7 +147,6 @@ func (renderer *updateRenderer) Kill() {
 	case <-renderer.done:
 	case <-timer.C:
 	}
-	renderer.restoreColorWriter()
 }
 
 func (renderer *updateRenderer) Wait() error {
@@ -150,17 +154,15 @@ func (renderer *updateRenderer) Wait() error {
 	defer timer.Stop()
 	select {
 	case <-renderer.done:
-		renderer.restoreColorWriter()
 		return renderer.Err()
 	case <-timer.C:
 		select {
 		case <-renderer.done:
-			renderer.restoreColorWriter()
 			return renderer.Err()
 		default:
 		}
+		renderer.outputGate.Close()
 		renderer.requestKill()
-		renderer.restoreColorWriter()
 		if err := renderer.Err(); err != nil {
 			return fmt.Errorf("stop progress renderer: %w", err)
 		}
@@ -178,6 +180,15 @@ func (renderer *updateRenderer) restoreColorWriter() {
 	renderer.restoredOnce.Do(func() { lipgloss.Writer = renderer.oldWriter })
 }
 
+func (renderer *updateRenderer) presentationQuiescent() bool {
+	select {
+	case <-renderer.done:
+		return true
+	default:
+		return renderer.outputGate.Quiescent()
+	}
+}
+
 func runUpdateWithRenderer(ctx context.Context, options updateOptions, progressState *updateProgress, renderer *updateRenderer, invocation *logging.InvocationLog) error {
 	runDone := make(chan error, 1)
 	go func() { runDone <- runUpdate(withUpdateProgress(ctx, progressState), options) }()
@@ -189,34 +200,50 @@ func runUpdateWithRenderer(ctx context.Context, options updateOptions, progressS
 				progressState.AddWarning("Persistent log write failed; diagnostic log may be incomplete")
 			}
 			progressState.Finish(err)
-			if renderErr := renderer.Wait(); renderErr != nil {
-				setCommandOutputMode(logging.OutputMirror)
+			renderErr := renderer.Wait()
+			presentationSafe := renderer.presentationQuiescent()
+			if renderErr != nil {
+				if presentationSafe {
+					setCommandOutputMode(logging.OutputMirror)
+				}
 				setCommandInteractive(false)
+				setCommandPresentationSafe(presentationSafe)
 				commandLogger("update").Warn("Terminal progress stopped: " + renderErr.Error())
 			} else if invocation.FileError() != nil {
 				setCommandOutputMode(logging.OutputMirror)
 				setCommandInteractive(false)
+				setCommandPresentationSafe(true)
 				commandLogger("update").Warn("Persistent invocation log is incomplete; subsequent diagnostics are written to stderr")
 			}
-			printPlainUpdateSummary(progressState.Snapshot())
+			if presentationSafe {
+				printPlainUpdateSummary(progressState.Snapshot())
+			}
 			return err
 		case <-invocation.FileFailure():
 			renderer.Kill()
-			setCommandOutputMode(logging.OutputMirror)
+			presentationSafe := renderer.presentationQuiescent()
+			if presentationSafe {
+				setCommandOutputMode(logging.OutputMirror)
+			}
 			setCommandInteractive(false)
+			setCommandPresentationSafe(presentationSafe)
 			commandLogger("update").Warn("Persistent invocation log failed; continuing with append-only stderr diagnostics")
 			err := <-runDone
 			progressState.Finish(err)
-			printPlainUpdateSummary(progressState.Snapshot())
+			if renderer.presentationQuiescent() {
+				setCommandPresentationSafe(true)
+				printPlainUpdateSummary(progressState.Snapshot())
+			}
 			return err
 		case <-renderer.Done():
 			renderErr := renderer.Err()
 			if renderErr == nil {
 				renderErr = fmt.Errorf("progress renderer exited before update completed")
 			}
-			renderer.restoreColorWriter()
+			renderer.outputGate.Close()
 			setCommandOutputMode(logging.OutputMirror)
 			setCommandInteractive(false)
+			setCommandPresentationSafe(true)
 			commandLogger("update").Warn("Terminal progress stopped: " + renderErr.Error())
 			err := <-runDone
 			progressState.Finish(err)
@@ -332,13 +359,7 @@ func renderFinalUpdateSummary(snapshot updateProgressSnapshot, unicode bool) str
 		}
 		line("Processing", strings.Join(processing, separator))
 	}
-	transferSummary := "none required"
-	if snapshot.CopiesCompleted > 0 {
-		transferSummary = fmt.Sprintf("%s%s%s", formatCount(snapshot.CopiesCompleted), separator, formatBytes(snapshot.DeviceBytesCopied))
-	} else if snapshot.CopiesTotal > 0 {
-		transferSummary = fmt.Sprintf("0/%s%s%s", formatCount(snapshot.CopiesTotal), separator, formatBytes(snapshot.DeviceBytesCopied))
-	}
-	line("Transferred files", transferSummary)
+	line("Transferred files", formatTransferSummary(snapshot.CopiesCompleted, snapshot.CopiesTotal, snapshot.DeviceBytesCopied))
 	if snapshot.PlaylistsTotal > 0 {
 		line("Playlists", fmt.Sprintf("%s/%s written", formatCount(snapshot.PlaylistsWritten), formatCount(snapshot.PlaylistsTotal)))
 	}

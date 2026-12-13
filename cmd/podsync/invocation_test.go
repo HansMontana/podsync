@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -63,6 +64,45 @@ func TestRunCLIWritesSuccessAndFailureInvocationLogs(t *testing.T) {
 	}
 	if !foundSafeCommand {
 		t.Fatal("unknown command invocation was not recorded with a safe command label")
+	}
+}
+
+func TestRunCLIKeepsPersistentLoggingWhenMountDiscoveryFails(t *testing.T) {
+	stateHome := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", stateHome)
+	previousDetector := invocationPotentialDeviceRoots
+	invocationPotentialDeviceRoots = func() ([]string, error) {
+		return nil, errors.New("synthetic mount discovery failure")
+	}
+	t.Cleanup(func() { invocationPotentialDeviceRoots = previousDetector })
+
+	code, stdout, stderr := runCLIWithCapturedStreams(t, []string{"version"})
+	if code != 0 || stdout != "podsync dev\n" {
+		t.Fatalf("runCLI() exit/stdout = %d/%q, want successful version output", code, stdout)
+	}
+	if !strings.Contains(stderr, "Mounted device discovery unavailable") {
+		t.Fatalf("stderr does not report mount discovery failure: %q", stderr)
+	}
+
+	logDirectory := filepath.Join(stateHome, "podsync", "logs")
+	entries, err := os.ReadDir(logDirectory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if count := countLogs(entries); count != 1 {
+		t.Fatalf("invocation logs = %d, want one despite mount discovery failure", count)
+	}
+	for _, entry := range entries {
+		if !strings.HasSuffix(entry.Name(), ".log") {
+			continue
+		}
+		contents, err := os.ReadFile(filepath.Join(logDirectory, entry.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(contents), "synthetic mount discovery failure") {
+			t.Fatalf("persistent log omits mount discovery warning: %s", contents)
+		}
 	}
 }
 

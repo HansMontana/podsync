@@ -16,6 +16,7 @@ var commandRuntime = struct {
 	plain            bool
 	invocation       *logging.InvocationLog
 	interactive      bool
+	presentationSafe bool
 }{}
 
 func commandLogger(component string) *logging.Logger {
@@ -78,6 +79,19 @@ func commandInteractive() bool {
 	return interactive
 }
 
+func setCommandPresentationSafe(safe bool) {
+	commandRuntime.Lock()
+	commandRuntime.presentationSafe = safe
+	commandRuntime.Unlock()
+}
+
+func commandPresentationSafe() bool {
+	commandRuntime.RLock()
+	safe := commandRuntime.presentationSafe
+	commandRuntime.RUnlock()
+	return safe
+}
+
 func setCommandInteractive(interactive bool) {
 	commandRuntime.Lock()
 	commandRuntime.interactive = interactive
@@ -128,11 +142,13 @@ func setCommandRuntime(logger *logging.Logger, diagnosticOutput io.Writer, quiet
 	previousQuiet := commandRuntime.quiet
 	previousInvocation := commandRuntime.invocation
 	previousInteractive := commandRuntime.interactive
+	previousPresentationSafe := commandRuntime.presentationSafe
 	commandRuntime.logger = logger
 	commandRuntime.diagnosticOutput = diagnosticOutput
 	commandRuntime.quiet = quiet
 	commandRuntime.invocation = invocation
 	commandRuntime.interactive = interactive
+	commandRuntime.presentationSafe = true
 	commandRuntime.Unlock()
 	return func() {
 		commandRuntime.Lock()
@@ -141,6 +157,7 @@ func setCommandRuntime(logger *logging.Logger, diagnosticOutput io.Writer, quiet
 		commandRuntime.quiet = previousQuiet
 		commandRuntime.invocation = previousInvocation
 		commandRuntime.interactive = previousInteractive
+		commandRuntime.presentationSafe = previousPresentationSafe
 		commandRuntime.Unlock()
 	}
 }

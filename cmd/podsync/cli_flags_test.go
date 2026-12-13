@@ -114,6 +114,8 @@ func TestOutputOptionsParseAliasesPlacementAndPrecedence(t *testing.T) {
 		{name: "quiet overrides plain", args: []string{"update", "-p", "-q"}, wantArgs: []string{"update"}, wantQuiet: true, wantPlain: true},
 		{name: "last repeated boolean wins", args: []string{"update", "-p", "--plain=false", "--quiet", "-q=false"}, wantArgs: []string{"update"}},
 		{name: "option value resembling quiet", args: []string{"update", "--device-root", "--quiet"}, wantArgs: []string{"update", "--device-root", "--quiet"}},
+		{name: "device root delimiter remains separate", args: []string{"update", "-d", "--", "-p"}, wantArgs: []string{"update", "-d", "--", "-p"}},
+		{name: "long device root delimiter remains separate", args: []string{"update", "--device-root", "--", "-p"}, wantArgs: []string{"update", "--device-root", "--", "-p"}},
 		{name: "equals value resembling quiet", args: []string{"update", "--config=--quiet"}, wantArgs: []string{"update", "--config=--quiet"}},
 		{name: "end of options", args: []string{"update", "--", "--quiet", "--plain"}, wantArgs: []string{"update", "--", "--quiet", "--plain"}},
 		{name: "invalid quiet value", args: []string{"update", "--quiet=maybe"}, wantArgs: []string{"update"}, wantErr: true},
@@ -134,18 +136,41 @@ func TestOutputOptionsParseAliasesPlacementAndPrecedence(t *testing.T) {
 	}
 }
 
+func TestParseFlagsRejectsDelimiterAsRequiredOptionValue(t *testing.T) {
+	for _, option := range []string{"-d", "--device-root"} {
+		t.Run(option, func(t *testing.T) {
+			flags := newFlagSet("test", "Usage: test")
+			deviceRoot := flags.StringOption("device-root", "d", "", "mounted device root")
+			if _, err := parseFlags(flags, []string{option, "--", "-p"}); err == nil {
+				t.Fatal("parseFlags() accepted -- as a device-root value")
+			}
+			if *deviceRoot != "" {
+				t.Fatalf("device root = %q, want it to remain unset", *deviceRoot)
+			}
+		})
+	}
+}
+
 func TestInvocationDeviceRootsParsesAliasesWithoutReadingOptionValuesAsRoots(t *testing.T) {
 	for _, args := range [][]string{
 		{"update", "-d", "/synthetic/ipod"},
 		{"update", "--device-root=/synthetic/ipod"},
 		{"update", "-d=/synthetic/ipod"},
 		{"update", "--config", "-d"},
+		{"update", "-d", "--", "-p"},
+		{"update", "--device-root", "--", "-p"},
 	} {
 		roots, err := invocationDeviceRoots(args, hostconfig.Config{})
 		if err != nil {
 			t.Fatal(err)
 		}
 		containsRoot := slices.Contains(roots, "/synthetic/ipod")
+		if slices.Contains(args, "--") {
+			if slices.Contains(roots, "--") || containsRoot {
+				t.Fatalf("end-of-options delimiter or following argument was interpreted as a device root: %v", roots)
+			}
+			continue
+		}
 		if args[len(args)-1] == "-d" && containsRoot {
 			t.Fatalf("option value -d was interpreted as a device root: %v", roots)
 		}

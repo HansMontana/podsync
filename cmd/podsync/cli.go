@@ -283,6 +283,10 @@ func parseFlags(flags *commandFlags, args []string) (bool, error) {
 			break
 		}
 	}
+	if err := validateRequiredFlagValues(flags.FlagSet, args); err != nil {
+		fmt.Fprintln(flags.Output(), err)
+		return false, err
+	}
 	err := flags.Parse(args)
 	if errors.Is(err, flag.ErrHelp) {
 		return true, nil
@@ -291,4 +295,31 @@ func parseFlags(flags *commandFlags, args []string) (bool, error) {
 		return false, fmt.Errorf("unexpected argument")
 	}
 	return false, err
+}
+
+func validateRequiredFlagValues(flags *flag.FlagSet, args []string) error {
+	for index := 0; index < len(args); index++ {
+		arg := args[index]
+		if arg == "--" {
+			break
+		}
+		if !strings.HasPrefix(arg, "-") || arg == "-" || strings.Contains(arg, "=") {
+			continue
+		}
+		name := strings.TrimLeft(arg, "-")
+		item := flags.Lookup(name)
+		if item == nil {
+			continue
+		}
+		if boolean, ok := item.Value.(interface{ IsBoolFlag() bool }); ok && boolean.IsBoolFlag() {
+			continue
+		}
+		if index+1 < len(args) {
+			if args[index+1] == "--" {
+				return fmt.Errorf("flag needs an argument: %s", arg)
+			}
+			index++
+		}
+	}
+	return nil
 }

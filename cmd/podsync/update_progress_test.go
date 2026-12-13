@@ -104,16 +104,18 @@ func TestCompleteSyncResultFormatsSingularAndPluralCounts(t *testing.T) {
 	for _, test := range []struct {
 		name        string
 		count       int
+		total       int
 		episodeUnit string
 		fileUnit    string
 	}{
-		{name: "singular", count: 1, episodeUnit: "episode", fileUnit: "file"},
-		{name: "plural", count: 2, episodeUnit: "episodes", fileUnit: "files"},
+		{name: "singular", count: 1, total: 1, episodeUnit: "episode", fileUnit: "file"},
+		{name: "plural", count: 2, total: 2, episodeUnit: "episodes", fileUnit: "files"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			progress := newUpdateProgress(time.Now(), "")
 			progress.snapshot.ReadyNetwork = test.count
 			progress.snapshot.CopiesCompleted = test.count
+			progress.snapshot.CopiesTotal = test.total
 			progress.snapshot.DeviceBytesCopied = 512
 			progress.snapshot.DeletesCompleted = test.count
 			progress.snapshot.DeletesTotal = test.count
@@ -126,13 +128,37 @@ func TestCompleteSyncResultFormatsSingularAndPluralCounts(t *testing.T) {
 			count := formatCount(test.count)
 			want := map[string]string{
 				"Acquire and prepare media": count + " " + test.episodeUnit + " prepared",
-				"Transfer media":            count + " " + test.fileUnit + ", " + formatBytes(512),
+				"Transfer media":            count + "/" + formatCount(test.total) + " " + test.fileUnit + ", " + formatBytes(512),
 				"Reconcile managed files":   count + " " + test.fileUnit + " removed",
 			}
 			for phase, result := range want {
 				if results[phase] != result {
 					t.Errorf("%s result = %q, want %q", phase, results[phase], result)
 				}
+			}
+			if rendered := renderFinalUpdateSummary(progress.Snapshot(), false); !strings.Contains(rendered, want["Transfer media"]) {
+				t.Errorf("final summary does not contain planned/completed transfer result %q: %s", want["Transfer media"], rendered)
+			}
+		})
+	}
+}
+
+func TestTransferSummaryReportsZeroAndPartialCopies(t *testing.T) {
+	for _, test := range []struct {
+		name      string
+		completed int
+		total     int
+		bytes     int64
+		want      string
+	}{
+		{name: "no copies planned", want: "none required"},
+		{name: "planned but none completed", total: 3, want: "0/3 files, " + formatBytes(0)},
+		{name: "partial copies", completed: 1, total: 3, bytes: 128 * 1024, want: "1/3 files, " + formatBytes(128*1024)},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			got := formatTransferSummary(test.completed, test.total, test.bytes)
+			if got != test.want {
+				t.Fatalf("formatTransferSummary() = %q, want %q", got, test.want)
 			}
 		})
 	}

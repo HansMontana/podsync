@@ -263,10 +263,7 @@ func (progress *updateProgress) CompleteSyncResult(result applicationdevice.Epis
 	}
 	progress.CompletePhase("Acquire and prepare media", acquisitionResult, warnings)
 
-	transferResult := "none required"
-	if snapshot.CopiesCompleted > 0 {
-		transferResult = fmt.Sprintf("%s, %s", formatCountUnit(snapshot.CopiesCompleted, "file", "files"), formatBytes(snapshot.DeviceBytesCopied))
-	}
+	transferResult := formatTransferSummary(snapshot.CopiesCompleted, snapshot.CopiesTotal, snapshot.DeviceBytesCopied)
 	progress.CompletePhase("Transfer media", transferResult, 0)
 
 	playlistResult := "no changes"
@@ -280,6 +277,18 @@ func (progress *updateProgress) CompleteSyncResult(result applicationdevice.Epis
 		deleteResult = fmt.Sprintf("%s removed", formatCountUnit(snapshot.DeletesCompleted, "file", "files"))
 	}
 	progress.CompletePhase("Reconcile managed files", deleteResult, 0)
+}
+
+func formatTransferSummary(completed, total int, bytes int64) string {
+	if completed == 0 && total == 0 && bytes == 0 {
+		return "none required"
+	}
+	total = max(total, completed)
+	unit := "files"
+	if total == 1 {
+		unit = "file"
+	}
+	return fmt.Sprintf("%s/%s %s, %s", formatCount(completed), formatCount(total), unit, formatBytes(bytes))
 }
 
 func (progress *updateProgress) SetTerminalSize(width, height int) {

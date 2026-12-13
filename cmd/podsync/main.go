@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -25,6 +24,8 @@ import (
 type httpClientContextKey struct{}
 
 const mediaDownloadTimeout = 2 * time.Hour
+
+var invocationPotentialDeviceRoots = devicefs.PotentialRoots
 
 func withHTTPClient(ctx context.Context, client *http.Client) context.Context {
 	return context.WithValue(ctx, httpClientContextKey{}, client)
@@ -68,9 +69,6 @@ func runCLI(rawArgs []string) int {
 	} else {
 		logDirectoryErr = homeErr
 	}
-	if rootsErr != nil {
-		logDirectoryErr = errors.Join(logDirectoryErr, rootsErr)
-	}
 	interactive := updateRendererEnabled(args, quiet, outputOptions.Plain, configErr == nil && logDirectoryErr == nil, isatty.IsTerminal(os.Stderr.Fd()), os.Getenv("TERM"))
 	mode := logging.OutputMirror
 	if quiet {
@@ -102,6 +100,9 @@ func runCLI(rawArgs []string) int {
 		logger = invocation.Logger()
 	} else {
 		logger = logging.New(diagnosticOutput)
+	}
+	if rootsErr != nil {
+		logger.WithComponent("cli").Warn("Mounted device discovery unavailable: " + rootsErr.Error())
 	}
 	restoreRuntime := setCommandRuntime(logger, diagnosticOutput, quiet, invocation, interactive)
 	defer restoreRuntime()
@@ -146,7 +147,7 @@ func runCLI(rawArgs []string) int {
 		logger.WithComponent("cli").Info(fmt.Sprintf("Command %s complete", command))
 	}
 	if invocation != nil {
-		if err := invocation.Finish(outcome, time.Since(started)); err != nil && !quiet {
+		if err := invocation.Finish(outcome, time.Since(started)); err != nil && !quiet && commandPresentationSafe() {
 			if invocation.FileError() != nil {
 				invocation.SetOutputMode(logging.OutputMirror)
 				if warning := invocation.FileFailureWarning(); warning != "" {
@@ -182,7 +183,7 @@ func parseOutputOptions(args []string) ([]string, commandOutputOptions, error) {
 		}
 		if consumesOptionValue(arg) {
 			filtered = append(filtered, arg)
-			if !strings.Contains(arg, "=") && index+1 < len(args) {
+			if !strings.Contains(arg, "=") && index+1 < len(args) && args[index+1] != "--" {
 				index++
 				filtered = append(filtered, args[index])
 			}
@@ -284,11 +285,11 @@ func invocationDeviceRoots(args []string, settings hostconfig.Config) ([]string,
 		}
 		if consumesOptionValue(arg) {
 			if arg == "-d" || arg == "--device-root" || arg == "-device-root" {
-				if index+1 < len(args) {
+				if index+1 < len(args) && args[index+1] != "--" {
 					roots = append(roots, args[index+1])
 				}
 			}
-			if index+1 < len(args) {
+			if index+1 < len(args) && args[index+1] != "--" {
 				index++
 			}
 			continue
@@ -299,7 +300,7 @@ func invocationDeviceRoots(args []string, settings hostconfig.Config) ([]string,
 			}
 		}
 	}
-	potential, err := devicefs.PotentialRoots()
+	potential, err := invocationPotentialDeviceRoots()
 	if err != nil {
 		return roots, err
 	}
