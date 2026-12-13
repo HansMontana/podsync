@@ -8,6 +8,8 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+
+	"github.com/HansMontana/podsync/internal/application/deviceport"
 )
 
 const maxToolDiagnosticSize = 8 << 10
@@ -57,6 +59,10 @@ var rockboxAudioFormats = map[string]audioOutputFormat{
 }
 
 func extractVideoAudio(ctx context.Context, inputPath, stagingDir string) (string, string, error) {
+	return extractVideoAudioWithProgress(ctx, inputPath, stagingDir, nil)
+}
+
+func extractVideoAudioWithProgress(ctx context.Context, inputPath, stagingDir string, progress deviceport.MediaProcessingReporter) (string, string, error) {
 	ffprobe, err := exec.LookPath("ffprobe")
 	if err != nil {
 		return "", "", fmt.Errorf("find ffprobe: %w", err)
@@ -65,22 +71,22 @@ func extractVideoAudio(ctx context.Context, inputPath, stagingDir string) (strin
 	if err != nil {
 		return "", "", fmt.Errorf("find ffmpeg: %w", err)
 	}
-	codec, err := probeAudioCodec(ctx, ffprobe, inputPath)
+	codec, err := probeAudioCodecWithProgress(ctx, ffprobe, inputPath, progress)
 	if err != nil {
 		return "", "", err
 	}
 	if format, supported := rockboxAudioFormats[codec]; supported {
-		output, copyErr := runAudioConversion(ctx, ffmpeg, inputPath, stagingDir, format, true)
+		output, copyErr := runAudioConversionWithProgress(ctx, ffmpeg, inputPath, stagingDir, format, true, progress)
 		if copyErr == nil {
 			return output, format.extension, nil
 		}
-		mp3, encodeErr := runAudioConversion(ctx, ffmpeg, inputPath, stagingDir, audioOutputFormat{extension: ".mp3", muxer: "mp3"}, false)
+		mp3, encodeErr := runAudioConversionWithProgress(ctx, ffmpeg, inputPath, stagingDir, audioOutputFormat{extension: ".mp3", muxer: "mp3"}, false, progress)
 		if encodeErr == nil {
 			return mp3, ".mp3", nil
 		}
 		return "", "", fmt.Errorf("copy %s audio failed (%v), and MP3 fallback failed: %w", codec, copyErr, encodeErr)
 	}
-	output, err := runAudioConversion(ctx, ffmpeg, inputPath, stagingDir, audioOutputFormat{extension: ".mp3", muxer: "mp3"}, false)
+	output, err := runAudioConversionWithProgress(ctx, ffmpeg, inputPath, stagingDir, audioOutputFormat{extension: ".mp3", muxer: "mp3"}, false, progress)
 	if err != nil {
 		return "", "", fmt.Errorf("encode %s audio to MP3: %w", codec, err)
 	}
@@ -88,6 +94,10 @@ func extractVideoAudio(ctx context.Context, inputPath, stagingDir string) (strin
 }
 
 func probeAudioCodec(ctx context.Context, ffprobe, inputPath string) (string, error) {
+	return probeAudioCodecWithProgress(ctx, ffprobe, inputPath, nil)
+}
+
+func probeAudioCodecWithProgress(ctx context.Context, ffprobe, inputPath string, progress deviceport.MediaProcessingReporter) (string, error) {
 	command := exec.CommandContext(ctx, ffprobe,
 		"-v", "error",
 		"-protocol_whitelist", "file,pipe",
@@ -99,20 +109,30 @@ func probeAudioCodec(ctx context.Context, ffprobe, inputPath string) (string, er
 	var output, diagnostic limitedBuffer
 	command.Stdout = &output
 	command.Stderr = &diagnostic
-	if err := command.Run(); err != nil {
+	reportMediaProcessing(progress, "FFprobe audio validation", deviceport.MediaProcessingStarted, nil)
+	runErr := command.Run()
+	if runErr != nil {
+		reportMediaProcessing(progress, "FFprobe audio validation", deviceport.MediaProcessingCompleted, runErr)
 		if ctx.Err() != nil {
 			return "", ctx.Err()
 		}
-		return "", fmt.Errorf("probe video audio: %w: %s", err, diagnostic.String())
+		return "", fmt.Errorf("probe video audio: %w: %s", runErr, diagnostic.String())
 	}
 	codec := strings.ToLower(strings.TrimSpace(strings.SplitN(output.String(), "\n", 2)[0]))
 	if codec == "" {
-		return "", fmt.Errorf("video has no audio stream")
+		err := fmt.Errorf("video has no audio stream")
+		reportMediaProcessing(progress, "FFprobe audio validation", deviceport.MediaProcessingCompleted, err)
+		return "", err
 	}
+	reportMediaProcessing(progress, "FFprobe audio validation", deviceport.MediaProcessingCompleted, nil)
 	return codec, nil
 }
 
 func runAudioConversion(ctx context.Context, ffmpeg, inputPath, stagingDir string, format audioOutputFormat, copyStream bool) (string, error) {
+	return runAudioConversionWithProgress(ctx, ffmpeg, inputPath, stagingDir, format, copyStream, nil)
+}
+
+func runAudioConversionWithProgress(ctx context.Context, ffmpeg, inputPath, stagingDir string, format audioOutputFormat, copyStream bool, progress deviceport.MediaProcessingReporter) (string, error) {
 	if err := os.MkdirAll(stagingDir, 0o755); err != nil {
 		return "", fmt.Errorf("create extraction staging directory: %w", err)
 	}
@@ -148,21 +168,40 @@ func runAudioConversion(ctx context.Context, ffmpeg, inputPath, stagingDir strin
 	var diagnostic limitedBuffer
 	command.Stdout = io.Discard
 	command.Stderr = &diagnostic
-	if err := command.Run(); err != nil {
+	operation := "FFmpeg audio conversion"
+	if copyStream {
+		operation = "FFmpeg stream copy"
+	} else if format.extension == ".mp3" {
+		operation = "FFmpeg MP3 encoding"
+	}
+	reportMediaProcessing(progress, operation, deviceport.MediaProcessingStarted, nil)
+	runErr := command.Run()
+	if runErr != nil {
+		reportMediaProcessing(progress, operation, deviceport.MediaProcessingCompleted, runErr)
 		if ctx.Err() != nil {
 			return "", ctx.Err()
 		}
-		return "", fmt.Errorf("run ffmpeg: %w: %s", err, diagnostic.String())
+		return "", fmt.Errorf("run ffmpeg: %w: %s", runErr, diagnostic.String())
 	}
 	info, err := os.Stat(outputPath)
 	if err != nil {
+		reportMediaProcessing(progress, operation, deviceport.MediaProcessingCompleted, err)
 		return "", fmt.Errorf("inspect extracted audio: %w", err)
 	}
 	if !info.Mode().IsRegular() || info.Size() == 0 {
-		return "", fmt.Errorf("ffmpeg produced no usable audio file")
+		err := fmt.Errorf("ffmpeg produced no usable audio file")
+		reportMediaProcessing(progress, operation, deviceport.MediaProcessingCompleted, err)
+		return "", err
 	}
+	reportMediaProcessing(progress, operation, deviceport.MediaProcessingCompleted, nil)
 	installed = true
 	return outputPath, nil
+}
+
+func reportMediaProcessing(report deviceport.MediaProcessingReporter, name string, stage deviceport.MediaProcessingStage, err error) {
+	if report != nil {
+		report(deviceport.MediaProcessingEvent{Stage: stage, Name: name, Err: err})
+	}
 }
 
 type limitedBuffer struct {

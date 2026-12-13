@@ -69,11 +69,17 @@ func (Operations) ApplyFilePlan(ctx context.Context, root string, plan devicepor
 		Deletes:      plan.Deletes,
 		VerifyDevice: plan.VerifyDevice,
 	}
-	return ApplyFilePlanWithProgress(ctx, root, technicalPlan, func(current FileProgress) {
-		if progress != nil {
-			progress(deviceport.FileProgress{Phase: current.Phase, Completed: current.Completed, Total: current.Total, Relative: current.Relative})
+	var report FileProgressFunc
+	if progress != nil {
+		report = func(current FileProgress) {
+			progress(deviceport.FileProgress{
+				Phase: current.Phase, Started: current.Started, Completed: current.Completed, Total: current.Total,
+				Relative: current.Relative, Bytes: current.Bytes, TotalBytes: current.TotalBytes,
+				Unchanged: current.Unchanged, Err: current.Err,
+			})
 		}
-	})
+	}
+	return ApplyFilePlanWithProgress(ctx, root, technicalPlan, report)
 }
 
 func (Operations) SafeDevicePath(root, relative string, allowMissing bool) (string, error) {

@@ -639,6 +639,58 @@ existing MP3 may be reused without rejecting it because its file size differs
 from the publisher's reported length. Preparation progress must count each
 selected episode once across chunked preparation and finalization.
 
+## CLI diagnostics and progress
+
+- Every CLI invocation writes a streaming, timestamped diagnostic log to the
+  host user's platform state/log directory. Logs are host-only: reject a log
+  directory on the selected iPod before creating it. Never place logs in the
+  iPod state directory, episode cache, or temporary staging area.
+- Retain ten recent invocation logs globally per user, protecting files held by
+  active invocations. Logging failure must not block synchronization; fall back
+  to stderr unless the user requested `-q, --quiet`.
+- Preserve command stdout contracts. `-q, --quiet` suppresses podsync diagnostics
+  and progress on stderr while retaining explicit command output on stdout and
+  exit status. `podsync update -p, --plain` disables its inline renderer and
+  terminal styling while retaining append-only diagnostics even when stderr is
+  a capable terminal. Quiet takes precedence over plain.
+- Interactive progress styling uses semantic colors from the terminal's ANSI
+  palette, never sets a background or forces RGB, and respects `NO_COLOR`.
+- Sanitize external terminal text before applying trusted application styling.
+  Do not pass fully styled output through the terminal sanitizer; keep generic
+  diagnostic writers sanitized and confine trusted presentation output to
+  already-sanitized values.
+- Keep progress columns aligned by terminal-cell width. Preserve active operations
+  when the terminal is short, retain concise completed phases in normal
+  scrollback, and print the complete final summary and log path after the live
+  renderer stops.
+- Scrollback completion lines require explicit operation outcomes. A stage
+  transition only changes the current activity; it does not prove success, and
+  repeated chunk stages must not be deduplicated as completed work. Keep live
+  worker rows ordered by stable task identity/slot and remove completed details
+  after their outcome is printed.
+- The animated update display is CLI presentation only. Application and domain
+  packages report typed progress and never import a terminal UI library. Keep
+  normal terminal scrollback; do not use the alternate screen or keyboard
+  interaction. Select animation only when stderr is a suitable TTY; redirected,
+  CI, and systemd runs remain append-only. Respect `NO_COLOR` and terminal
+  width/capability detection.
+- Keep full timestamped diagnostic detail in the persistent log. In interactive
+  `update`, render concise summaries and aggregate warnings instead of writing
+  per-episode INFO messages over the live display. Noninteractive stderr remains
+  available to the systemd journal. Do not recover progress state by parsing log
+  messages.
+- Progress callbacks may come from concurrent acquisition workers. Make state
+  reduction thread-safe and fast; never block synchronization on terminal
+  rendering. Report physical cache/download operations, shared-media reuse,
+  distinct episode outcomes, processing operations/episodes, and completed
+  device copies as separate units. Preserve the global comparison followed by
+  sequential bounded chunk application.
+- Byte progress must come from measured I/O at download and device-copy
+  boundaries. Use HTTP content length only when the response provides a reliable
+  total; RSS enclosure lengths remain advisory. Count the already-read download
+  prefix exactly once, coalesce byte callbacks, and omit percentages or rates
+  when the necessary measurements are unavailable.
+
 ## Dependency and Go-version discipline
 
 Dependencies are welcome when they reduce complexity.

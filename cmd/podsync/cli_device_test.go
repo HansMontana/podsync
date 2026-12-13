@@ -111,7 +111,7 @@ func TestDaemonCommandIsRemoved(t *testing.T) {
 	if strings.Contains(usageText(), "daemon") {
 		t.Fatal("top-level help still lists daemon")
 	}
-	if err := run([]string{"daemon"}); err == nil || !strings.Contains(err.Error(), `unknown command "daemon"`) {
+	if err := run([]string{"daemon"}); err == nil || !strings.Contains(err.Error(), "unknown command") {
 		t.Fatalf("daemon command error = %v, want unknown command", err)
 	}
 }
@@ -136,12 +136,24 @@ func TestCLIRejectsUnexpectedArguments(t *testing.T) {
 	}
 }
 
+func TestUpdateHelpIncludesTerminalOutputOptions(t *testing.T) {
+	help := captureStdout(t, func() error {
+		return run([]string{"help", "update"})
+	})
+	if !strings.Contains(help, "-p, --plain") || !strings.Contains(help, "-q, --quiet") || strings.Contains(help, "--dumb-terminal") {
+		t.Fatalf("update help omits terminal output options: %s", help)
+	}
+}
+
 func TestCLIRenamedFlagsDoNotAcceptOldNames(t *testing.T) {
 	for _, option := range []string{"-staging", "--staging", "-verify-media", "--verify-media"} {
 		err := runWithSettings([]string{"sync", option, t.TempDir()}, nil, hostconfig.Default())
 		if err == nil || !strings.Contains(err.Error(), "flag provided but not defined") {
 			t.Errorf("sync %s was accepted or returned an unexpected error: %v", option, err)
 		}
+	}
+	if err := runWithSettings([]string{"update", "--dumb-terminal"}, nil, hostconfig.Default()); err == nil || !strings.Contains(err.Error(), "flag provided but not defined") {
+		t.Errorf("unreleased --dumb-terminal was accepted or returned an unexpected error: %v", err)
 	}
 }
 

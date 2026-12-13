@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/HansMontana/podsync/internal/adapters/download"
+	"github.com/HansMontana/podsync/internal/application/deviceport"
 	"github.com/HansMontana/podsync/internal/domain/catalog"
 )
 
@@ -44,6 +45,37 @@ printf extracted > "$output"
 	}
 	if !strings.Contains(string(args), "-c:a\ncopy\n") || !strings.Contains(string(args), "-f\nipod\n") {
 		t.Fatalf("AAC was not stream-copied to an iPod-compatible MP4 container: %q", args)
+	}
+}
+
+func TestExtractVideoAudioReportsActualProbeAndConversionStages(t *testing.T) {
+	installFakeMediaTools(t, "aac", "for output do :; done\nprintf extracted > \"$output\"\n")
+	input := filepath.Join(t.TempDir(), "video.mp4")
+	if err := os.WriteFile(input, []byte("video"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var events []deviceport.MediaProcessingEvent
+	if _, _, err := extractVideoAudioWithProgress(context.Background(), input, t.TempDir(), func(event deviceport.MediaProcessingEvent) {
+		events = append(events, event)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	want := []struct {
+		stage deviceport.MediaProcessingStage
+		name  string
+	}{
+		{deviceport.MediaProcessingStarted, "FFprobe audio validation"},
+		{deviceport.MediaProcessingCompleted, "FFprobe audio validation"},
+		{deviceport.MediaProcessingStarted, "FFmpeg stream copy"},
+		{deviceport.MediaProcessingCompleted, "FFmpeg stream copy"},
+	}
+	if len(events) != len(want) {
+		t.Fatalf("media processing progress = %+v, want %d operation boundaries", events, len(want))
+	}
+	for index, expected := range want {
+		if events[index].Stage != expected.stage || events[index].Name != expected.name {
+			t.Errorf("processing event %d = %+v, want stage %d for %q", index, events[index], expected.stage, expected.name)
+		}
 	}
 }
 

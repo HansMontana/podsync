@@ -259,6 +259,7 @@ func syncEpisodeBatch(ctx context.Context, client *http.Client, stagingDir, devi
 			acquired = acquirePreparedEpisode(ctx, client, stagingDir, item, feedNames, resolver, options.MediaOps, acquisitions.processing, func(event PreparationEvent) {
 				reportPreparation(options.ReportPreparation, event)
 			})
+			reportPreparation(options.ReportPreparation, PreparationEvent{Stage: PreparationAcquisitionWorkerCompleted, Episode: current, Action: item.action, Source: acquired.source, Err: acquired.err})
 			staged = append(staged, acquired.paths...)
 		}
 		downloaded := acquired.media
@@ -358,7 +359,19 @@ func syncEpisodeBatch(ctx context.Context, client *http.Client, stagingDir, devi
 				continue
 			}
 			staged = append(staged, stagedPath)
+			reportPreparation(options.ReportPreparation, PreparationEvent{
+				Stage: PreparationProcessingQueued, Episode: current, Action: PreparationRepair,
+				Operation: ProcessingRepairDeviceMP3,
+			})
+			reportPreparation(options.ReportPreparation, PreparationEvent{
+				Stage: PreparationProcessingStarted, Episode: current, Action: PreparationRepair,
+				Operation: ProcessingRepairDeviceMP3,
+			})
 			changed, metadataErr := options.MediaOps.NormalizeMP3(ctx, stagedPath, feedNames[current.FeedID], current)
+			reportPreparation(options.ReportPreparation, PreparationEvent{
+				Stage: PreparationProcessingCompleted, Episode: current, Action: PreparationRepair,
+				Operation: ProcessingRepairDeviceMP3, Err: metadataErr,
+			})
 			if metadataErr != nil {
 				if isHostResourceFailure(metadataErr) {
 					reportFailed(item, metadataErr)
@@ -478,10 +491,4 @@ func syncEpisodeBatch(ctx context.Context, client *http.Client, stagingDir, devi
 	}
 	result.Transferred += len(plan.Copies)
 	return mediaChanged(plan), nil
-}
-
-func warn(warning WarningFunc, message string) {
-	if warning != nil {
-		warning(message)
-	}
 }

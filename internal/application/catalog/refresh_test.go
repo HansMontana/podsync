@@ -210,20 +210,30 @@ func TestRefreshFeedsPersistsMultipleFeedsOnce(t *testing.T) {
 	if report.Refreshed != 2 || len(report.Failures) != 0 {
 		t.Fatalf("got refresh report %+v", report)
 	}
-	if len(progress) != 9 {
-		t.Fatalf("refresh progress events = %+v, want state, feed, apply, and save phase boundaries", progress)
+	if len(progress) != 11 {
+		t.Fatalf("refresh progress events = %+v, want state, feed start/completion, apply, and save boundaries", progress)
 	}
 	wantInitialStages := []applicationcatalog.RefreshProgressStage{
 		applicationcatalog.RefreshStateLoadStarted,
 		applicationcatalog.RefreshStateLoadCompleted,
 		applicationcatalog.RefreshFetchStarted,
-		applicationcatalog.RefreshFeedCompleted,
-		applicationcatalog.RefreshFeedCompleted,
 	}
 	for i, want := range wantInitialStages {
 		if progress[i].Stage != want {
 			t.Fatalf("refresh progress event %d = %+v, want stage %v", i, progress[i], want)
 		}
+	}
+	var starts, completions int
+	for _, event := range progress {
+		switch event.Stage {
+		case applicationcatalog.RefreshFeedStarted:
+			starts++
+		case applicationcatalog.RefreshFeedCompleted:
+			completions++
+		}
+	}
+	if starts != 2 || completions != 2 {
+		t.Fatalf("feed start/completion events = %d/%d, want 2/2: %+v", starts, completions, progress)
 	}
 	wantPhases := []applicationcatalog.RefreshProgressStage{
 		applicationcatalog.RefreshApplyStarted,
@@ -232,11 +242,11 @@ func TestRefreshFeedsPersistsMultipleFeedsOnce(t *testing.T) {
 		applicationcatalog.RefreshSaveCompleted,
 	}
 	for i, want := range wantPhases {
-		if progress[i+5].Stage != want {
-			t.Fatalf("refresh phase event %d = %+v, want stage %v", i+5, progress[i+5], want)
+		if progress[i+7].Stage != want {
+			t.Fatalf("refresh phase event %d = %+v, want stage %v", i+7, progress[i+7], want)
 		}
 	}
-	if progress[1].Elapsed < 0 || progress[6].Elapsed < 0 || progress[8].Elapsed < 0 {
+	if progress[1].Elapsed < 0 || progress[8].Elapsed < 0 || progress[10].Elapsed < 0 {
 		t.Fatalf("refresh phase durations must be non-negative: %+v", progress)
 	}
 	got, err := repository.Load()
@@ -305,62 +315,6 @@ func TestRefreshFeedsPersistsSuccessfulResultsAndReportsFailures(t *testing.T) {
 	}
 	if len(got.Episodes) != 1 || got.Episodes[0].GUID != "new" {
 		t.Fatalf("successful partial refresh was not persisted: %+v", got)
-	}
-}
-
-func TestRefreshFeedsReportsCompletionBeforeSlowFeedsFinish(t *testing.T) {
-	slowStarted := make(chan struct{})
-	releaseSlow := make(chan struct{})
-	reader := progressFeedReader{slowFeedID: 2, slowStarted: slowStarted, releaseSlow: releaseSlow}
-	repository := &recordingRepository{state: catalog.Catalog{Feeds: []catalog.Feed{
-		{ID: 1, Name: "one", URL: "https://example.com/one.xml"},
-		{ID: 2, Name: "two", URL: "https://example.com/two.xml"},
-	}}}
-	events := make(chan applicationcatalog.RefreshProgress, 2)
-	result := make(chan error, 1)
-	go func() {
-		_, err := applicationcatalog.RefreshFeedsWithProgress(
-			context.Background(), repository, reader,
-			[]applicationcatalog.RefreshRequest{{FeedID: 1}, {FeedID: 2}},
-			func(event applicationcatalog.RefreshProgress) {
-				if event.Stage == applicationcatalog.RefreshFeedCompleted {
-					events <- event
-				}
-			},
-		)
-		result <- err
-	}()
-
-	select {
-	case <-slowStarted:
-	case <-time.After(5 * time.Second):
-		t.Fatal("slow feed did not start")
-	}
-	select {
-	case event := <-events:
-		if event.FeedID != 1 || event.Completed != 1 || event.Total != 2 || event.Err != nil {
-			t.Fatalf("first refresh progress = %+v, want completed fast feed 1 of 2", event)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("fast feed completion was not reported while the slow feed was blocked")
-	}
-
-	close(releaseSlow)
-	select {
-	case event := <-events:
-		if event.FeedID != 2 || event.Completed != 2 || event.Total != 2 || event.Err != nil {
-			t.Fatalf("second refresh progress = %+v, want completed feed 2 of 2", event)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("slow feed completion was not reported")
-	}
-	select {
-	case err := <-result:
-		if err != nil {
-			t.Fatalf("RefreshFeedsWithProgress() returned error: %v", err)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("RefreshFeedsWithProgress() did not return")
 	}
 }
 

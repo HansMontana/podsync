@@ -22,6 +22,9 @@ func newSyncFileProgressLogger(logger *logging.Logger) *syncFileProgressLogger {
 }
 
 func (report *syncFileProgressLogger) Handle(event applicationdevice.FileProgress) {
+	if event.Phase == "manifest" || event.Phase == "verify" {
+		return
+	}
 	key := fileProgressKey{phase: event.Phase, batch: event.Batch}
 	milestones := report.progress[key]
 	if milestones == nil {

@@ -46,19 +46,23 @@ func EpisodeWithLimit(ctx context.Context, client *http.Client, e catalog.Episod
 }
 
 func EpisodeWithVideoCandidate(ctx context.Context, client *http.Client, e catalog.Episode, stagingDir string, maxSize int64, allowVideo bool) (path string, videoCandidate bool, err error) {
+	return EpisodeWithVideoCandidateProgress(ctx, client, e, stagingDir, maxSize, allowVideo, nil)
+}
+
+func EpisodeWithVideoCandidateProgress(ctx context.Context, client *http.Client, e catalog.Episode, stagingDir string, maxSize int64, allowVideo bool, progress ProgressReporter) (path string, videoCandidate bool, err error) {
 	if maxSize <= 0 {
 		return "", false, fmt.Errorf("maximum download size must be positive")
 	}
-	path, err = episodeWithOptions(ctx, client, e, stagingDir, maxSize, allowVideo, &videoCandidate)
+	path, err = episodeWithOptions(ctx, client, e, stagingDir, maxSize, allowVideo, &videoCandidate, progress)
 	return path, videoCandidate, err
 }
 
 func episode(ctx context.Context, client *http.Client, e catalog.Episode, stagingDir string, maxSize int64) (path string, err error) {
-	path, err = episodeWithOptions(ctx, client, e, stagingDir, maxSize, false, nil)
+	path, err = episodeWithOptions(ctx, client, e, stagingDir, maxSize, false, nil, nil)
 	return path, err
 }
 
-func episodeWithOptions(ctx context.Context, client *http.Client, e catalog.Episode, stagingDir string, maxSize int64, allowVideo bool, videoCandidate *bool) (path string, err error) {
+func episodeWithOptions(ctx context.Context, client *http.Client, e catalog.Episode, stagingDir string, maxSize int64, allowVideo bool, videoCandidate *bool, progress ProgressReporter) (path string, err error) {
 	if e.Enclosure.URL == "" {
 		return "", fmt.Errorf("episode has no audio URL")
 	}
@@ -141,8 +145,21 @@ func episodeWithOptions(ctx context.Context, client *http.Client, e catalog.Epis
 		}
 	}()
 
+	totalBytes := response.ContentLength
+	if totalBytes < 0 {
+		totalBytes = 0
+	}
 	remaining := maxSize - int64(n)
-	bytesWritten, err := io.Copy(file, io.MultiReader(bytes.NewReader(prefix[:n]), io.LimitReader(response.Body, remaining+1)))
+	var body io.Reader = io.LimitReader(response.Body, remaining+1)
+	var measured *progressReader
+	if progress != nil {
+		measured = newProgressReader(body, int64(n), totalBytes, progress)
+		body = io.LimitReader(measured, remaining+1)
+	}
+	bytesWritten, err := io.Copy(file, io.MultiReader(bytes.NewReader(prefix[:n]), body))
+	if measured != nil {
+		measured.Flush()
+	}
 	if err != nil {
 		_ = file.Close()
 		return "", fmt.Errorf("write staged episode: %w", err)

@@ -13,7 +13,7 @@ import (
 
 func TestFeedRefreshProgressUsesMilestonesAndReportsEveryFailure(t *testing.T) {
 	var output bytes.Buffer
-	progress := newFeedRefreshProgress(logging.New(&output).WithComponent("feed"), 5, map[int64]string{2: "source-two", 4: "source-four"})
+	progress := newFeedRefreshProgress(logging.New(&output).WithComponent("feed"), 5, map[int64]string{2: "source-two", 4: "source-four"}, nil)
 	progress.Start()
 	progress.Handle(applicationcatalog.RefreshProgress{Stage: applicationcatalog.RefreshStateLoadStarted})
 	progress.Handle(applicationcatalog.RefreshProgress{Stage: applicationcatalog.RefreshStateLoadCompleted, Elapsed: 100 * time.Millisecond})
@@ -81,7 +81,7 @@ func maximumExpandedLineWidth(output string) int {
 
 func TestFeedRefreshProgressReportsSkippedCatalogSave(t *testing.T) {
 	var output bytes.Buffer
-	progress := newFeedRefreshProgress(logging.New(&output).WithComponent("feed"), 1, nil)
+	progress := newFeedRefreshProgress(logging.New(&output).WithComponent("feed"), 1, nil, nil)
 	progress.Handle(applicationcatalog.RefreshProgress{Stage: applicationcatalog.RefreshSaveSkipped})
 	if !strings.Contains(output.String(), "Catalog unchanged; save skipped") {
 		t.Fatalf("unchanged refresh save was not reported:\n%s", output.String())

@@ -15,7 +15,7 @@ import (
 
 func runContext(ctx context.Context, args []string) error {
 	if len(args) == 0 {
-		printUsage(os.Stderr)
+		printUsage(commandDiagnosticOutput())
 		return nil
 	}
 	if args[0] == "--help" || args[0] == "-h" {
@@ -24,14 +24,14 @@ func runContext(ctx context.Context, args []string) error {
 	}
 	if args[0] == "version" || args[0] == "--version" || args[0] == "-V" {
 		if len(args) > 1 {
-			return fmt.Errorf("unexpected argument %q", args[1])
+			return fmt.Errorf("unexpected argument")
 		}
 		fmt.Println(versionText())
 		return nil
 	}
 	if args[0] == "help" {
 		if len(args) > 2 {
-			return fmt.Errorf("unexpected argument %q", args[2])
+			return fmt.Errorf("unexpected argument")
 		}
 		if len(args) == 1 {
 			printUsage(os.Stdout)
@@ -67,7 +67,7 @@ func runContext(ctx context.Context, args []string) error {
 	case "sync":
 		return sync(ctx, args[1:])
 	default:
-		return fmt.Errorf("unknown command %q\n\n%s", args[0], usageText())
+		return fmt.Errorf("unknown command\n\n%s", usageText())
 	}
 }
 
@@ -93,6 +93,7 @@ Commands:
 Options:
   -h, --help       Show help.
   -V, --version    Show the podsync version.
+  -q, --quiet      Suppress podsync diagnostics and progress on stderr.
 
 Use "podsync help <command>" or "podsync <command> --help" for details.`
 }
@@ -102,6 +103,15 @@ func printUsage(w io.Writer) {
 }
 
 func printCommandHelp(command string) error {
+	text, err := commandHelpText(command)
+	if err != nil {
+		return fmt.Errorf("unknown help topic\n\n%s", usageText())
+	}
+	fmt.Println(text)
+	return nil
+}
+
+func commandHelpText(command string) (string, error) {
 	var text string
 	switch command {
 	case "validate-device-config":
@@ -117,7 +127,7 @@ func printCommandHelp(command string) error {
 	case "refresh":
 		text = "Usage: podsync refresh [-d, --device-root PATH]\n\nReconcile and refresh all source feeds in the installed device configuration."
 	case "update":
-		text = "Usage: podsync update [-d, --device-root PATH] [-T, --temp-dir PATH] [-m, --max-download-mib N] [-r, --repair-metadata] [-e, --extract-video-audio]\n\nRefresh feeds, sync selected media, and verify the device."
+		text = "Usage: podsync update [-d, --device-root PATH] [-T, --temp-dir PATH] [-m, --max-download-mib N] [-r, --repair-metadata] [-e, --extract-video-audio] [-p, --plain]\n\nRefresh feeds, sync selected media, and verify the device."
 	case "status":
 		text = "Usage: podsync status [-d, --device-root PATH]\n\nShow feed, episode, and playback counts."
 	case "verify":
@@ -135,10 +145,10 @@ func printCommandHelp(command string) error {
 	case "version":
 		text = "Usage: podsync version or podsync -V, --version\n\nShow the podsync version."
 	default:
-		return fmt.Errorf("unknown help topic %q\n\n%s", command, usageText())
+		return "", fmt.Errorf("unknown help topic")
 	}
-	fmt.Println(text)
-	return nil
+	text += "\n\nGlobal options:\n  -q, --quiet  Suppress podsync diagnostics and progress on stderr."
+	return text, nil
 }
 
 func versionText() string {
@@ -188,11 +198,12 @@ func newFlagSet(name, usage string) *commandFlags {
 		aliases:   make(map[string]string),
 		shortName: make(map[string]string),
 	}
-	flags.SetOutput(os.Stderr)
+	flags.SetOutput(commandDiagnosticOutput())
 	flags.Usage = func() {
 		fmt.Fprintf(flags.Output(), "%s\n\nOptions:\n", usage)
 		flags.printDefaults()
 		fmt.Fprintf(flags.Output(), "  %-48s %s\n", "-h, --help", "show this help")
+		fmt.Fprintf(flags.Output(), "  %-48s %s\n", "-q, --quiet", "suppress podsync diagnostics and progress on stderr")
 	}
 	return flags
 }
@@ -272,12 +283,43 @@ func parseFlags(flags *commandFlags, args []string) (bool, error) {
 			break
 		}
 	}
+	if err := validateRequiredFlagValues(flags.FlagSet, args); err != nil {
+		fmt.Fprintln(flags.Output(), err)
+		return false, err
+	}
 	err := flags.Parse(args)
 	if errors.Is(err, flag.ErrHelp) {
 		return true, nil
 	}
 	if err == nil && flags.NArg() > 0 {
-		return false, fmt.Errorf("unexpected argument %q", flags.Arg(0))
+		return false, fmt.Errorf("unexpected argument")
 	}
 	return false, err
+}
+
+func validateRequiredFlagValues(flags *flag.FlagSet, args []string) error {
+	for index := 0; index < len(args); index++ {
+		arg := args[index]
+		if arg == "--" {
+			break
+		}
+		if !strings.HasPrefix(arg, "-") || arg == "-" || strings.Contains(arg, "=") {
+			continue
+		}
+		name := strings.TrimLeft(arg, "-")
+		item := flags.Lookup(name)
+		if item == nil {
+			continue
+		}
+		if boolean, ok := item.Value.(interface{ IsBoolFlag() bool }); ok && boolean.IsBoolFlag() {
+			continue
+		}
+		if index+1 < len(args) {
+			if args[index+1] == "--" {
+				return fmt.Errorf("flag needs an argument: %s", arg)
+			}
+			index++
+		}
+	}
+	return nil
 }

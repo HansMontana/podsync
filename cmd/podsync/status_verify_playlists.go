@@ -86,19 +86,7 @@ func verify(ctx context.Context, args []string) error {
 }
 
 func verifyDevice(deviceRoot string) (int, error) {
-	layout, repository, err := openRepositoryMode(deviceRoot, true)
-	if err != nil {
-		return 0, err
-	}
-	defer repository.Close()
-	managed, err := layout.LoadManagedPaths()
-	if err != nil {
-		return 0, err
-	}
-	if err := devicefs.VerifyManagedFiles(layout.Root, managed); err != nil {
-		return 0, err
-	}
-	return len(managed), nil
+	return verifyDeviceWithProgress(context.Background(), deviceRoot, nil)
 }
 
 func generatePlaylist(ctx context.Context, args []string, briefingMode bool) error {

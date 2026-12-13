@@ -40,6 +40,69 @@ func TestEpisodeDownloadsToStaging(t *testing.T) {
 	}
 }
 
+func TestEpisodeReportsMeasuredBytesWithKnownAndUnknownTotals(t *testing.T) {
+	payload := bytes.Repeat([]byte{0xa5}, 1<<20)
+	for _, knownTotal := range []bool{true, false} {
+		name := "unknown total"
+		if knownTotal {
+			name = "known total"
+		}
+		t.Run(name, func(t *testing.T) {
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "audio/mpeg")
+				if knownTotal {
+					w.Header().Set("Content-Length", strconv.Itoa(len(payload)))
+				} else {
+					w.(http.Flusher).Flush()
+				}
+				for offset := 0; offset < len(payload); offset += 64 << 10 {
+					end := min(offset+(64<<10), len(payload))
+					if _, err := w.Write(payload[offset:end]); err != nil {
+						return
+					}
+					if !knownTotal {
+						w.(http.Flusher).Flush()
+					}
+				}
+			}))
+			defer server.Close()
+
+			var updates []Progress
+			path, _, err := EpisodeWithVideoCandidateProgress(
+				context.Background(), server.Client(),
+				catalog.Episode{Enclosure: catalog.Enclosure{URL: server.URL, Type: "audio/mpeg"}},
+				t.TempDir(), DefaultMaxEpisodeDownloadSize, false,
+				func(update Progress) { updates = append(updates, update) },
+			)
+			if err != nil {
+				t.Fatalf("EpisodeWithVideoCandidateProgress() error: %v", err)
+			}
+			if len(updates) < 2 {
+				t.Fatalf("progress updates = %+v, want start and measured completion", updates)
+			}
+			for index := 1; index < len(updates); index++ {
+				if updates[index].Bytes < updates[index-1].Bytes {
+					t.Fatalf("download byte progress moved backwards: %+v", updates)
+				}
+			}
+			last := updates[len(updates)-1]
+			if last.Bytes != int64(len(payload)) {
+				t.Fatalf("measured bytes = %d, want %d", last.Bytes, len(payload))
+			}
+			if knownTotal && last.TotalBytes != int64(len(payload)) {
+				t.Fatalf("known total = %d, want %d", last.TotalBytes, len(payload))
+			}
+			if !knownTotal && last.TotalBytes != 0 {
+				t.Fatalf("unknown total was reported as %d bytes", last.TotalBytes)
+			}
+			info, err := os.Stat(path)
+			if err != nil || info.Size() != int64(len(payload)) {
+				t.Fatalf("staged file size = %v, error %v; want %d bytes", info, err, len(payload))
+			}
+		})
+	}
+}
+
 func TestEpisodeRejectsFailedResponse(t *testing.T) {
 	server := httptest.NewTLSServer(http.NotFoundHandler())
 	defer server.Close()

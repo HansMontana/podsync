@@ -44,3 +44,13 @@ func TestSyncFileProgressShowsBatchLocalCountsAndMilestones(t *testing.T) {
 		}
 	}
 }
+
+func TestSyncFileProgressDoesNotLogManifestPresentationEvents(t *testing.T) {
+	var output bytes.Buffer
+	report := newSyncFileProgressLogger(logging.New(&output).WithComponent("sync"))
+	report.Handle(applicationdevice.FileProgress{Phase: "manifest", Started: true, Total: 1, Relative: "Podsync/managed-files.txt"})
+	report.Handle(applicationdevice.FileProgress{Phase: "manifest", Completed: 1, Total: 1, Relative: "Podsync/managed-files.txt"})
+	if output.Len() != 0 {
+		t.Fatalf("manifest presentation events changed the append-only diagnostic log: %s", output.String())
+	}
+}

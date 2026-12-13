@@ -27,6 +27,7 @@ func TestAcquisitionBatchRunsAtMostFourDownloadsConcurrently(t *testing.T) {
 	var callbackActive atomic.Bool
 	var concurrentCallbacks atomic.Bool
 	var activeEvents, maximumActiveEvents atomic.Int32
+	var completedWorkers atomic.Int32
 	options := EpisodeSyncOptions{MediaOps: operations, ReportPreparation: func(event PreparationEvent) {
 		if !callbackActive.CompareAndSwap(false, true) {
 			concurrentCallbacks.Store(true)
@@ -42,6 +43,8 @@ func TestAcquisitionBatchRunsAtMostFourDownloadsConcurrently(t *testing.T) {
 			}
 		case PreparationAcquired:
 			activeEvents.Add(-1)
+		case PreparationAcquisitionWorkerCompleted:
+			completedWorkers.Add(1)
 		}
 		callbackActive.Store(false)
 	}}
@@ -76,6 +79,9 @@ func TestAcquisitionBatchRunsAtMostFourDownloadsConcurrently(t *testing.T) {
 	}
 	if concurrentCallbacks.Load() {
 		t.Fatal("preparation callbacks ran concurrently")
+	}
+	if got := completedWorkers.Load(); got != total {
+		t.Fatalf("completed acquisition workers = %d, want %d", got, total)
 	}
 	if got := operations.active.Load(); got != 0 {
 		t.Fatalf("active acquisitions after completion = %d, want 0", got)
@@ -169,11 +175,18 @@ func TestMediaProcessingStartsWhileOtherDownloadsRemainActive(t *testing.T) {
 	staging := t.TempDir()
 	var activeProcessingEvents, maxProcessingEvents atomic.Int32
 	var queuedProcessingEvents atomic.Int32
+	var wrongProcessingOperation atomic.Bool
 	options := EpisodeSyncOptions{MediaOps: operations, ReportPreparation: func(event PreparationEvent) {
 		switch event.Stage {
 		case PreparationProcessingQueued:
+			if event.Operation != ProcessingExtractAudio {
+				wrongProcessingOperation.Store(true)
+			}
 			queuedProcessingEvents.Add(1)
 		case PreparationProcessingStarted:
+			if event.Operation != ProcessingExtractAudio {
+				wrongProcessingOperation.Store(true)
+			}
 			active := activeProcessingEvents.Add(1)
 			for maximum := maxProcessingEvents.Load(); active > maximum; maximum = maxProcessingEvents.Load() {
 				if maxProcessingEvents.CompareAndSwap(maximum, active) {
@@ -181,6 +194,9 @@ func TestMediaProcessingStartsWhileOtherDownloadsRemainActive(t *testing.T) {
 				}
 			}
 		case PreparationProcessingCompleted:
+			if event.Operation != ProcessingExtractAudio {
+				wrongProcessingOperation.Store(true)
+			}
 			activeProcessingEvents.Add(-1)
 		}
 	}}
@@ -218,6 +234,9 @@ func TestMediaProcessingStartsWhileOtherDownloadsRemainActive(t *testing.T) {
 	}
 	if maxProcessingEvents.Load() != 1 || activeProcessingEvents.Load() != 0 || queuedProcessingEvents.Load() != int32(len(items)) {
 		t.Fatalf("processing progress active max/final/queued = %d/%d/%d, want 1/0/%d", maxProcessingEvents.Load(), activeProcessingEvents.Load(), queuedProcessingEvents.Load(), len(items))
+	}
+	if wrongProcessingOperation.Load() {
+		t.Fatal("video preparation progress did not identify audio extraction")
 	}
 	removeAcquisitionTestFiles(batch)
 }
@@ -422,7 +441,7 @@ func (operations *stagingSizeMediaOperations) AcquireEpisode(_ context.Context, 
 	return deviceport.DownloadedMedia{Path: file.Name(), Source: deviceport.MediaSourceNetwork}, false, nil
 }
 
-func (*stagingSizeMediaOperations) PrepareEpisode(_ context.Context, _ catalog.Episode, _ string, acquired deviceport.DownloadedMedia) (deviceport.DownloadedMedia, bool, error) {
+func (*stagingSizeMediaOperations) PrepareEpisode(_ context.Context, _ catalog.Episode, _ string, acquired deviceport.DownloadedMedia, _ deviceport.MediaProcessingReporter) (deviceport.DownloadedMedia, bool, error) {
 	return acquired, false, nil
 }
 

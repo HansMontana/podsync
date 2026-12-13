@@ -397,7 +397,7 @@ func (*fixedM4AMediaOperations) NeedsNormalization(string, catalog.Episode) (boo
 	return false, fmt.Errorf("metadata inspection must not run for m4a")
 }
 
-func (*fixedM4AMediaOperations) PrepareEpisode(_ context.Context, _ catalog.Episode, _ string, acquired deviceport.DownloadedMedia) (deviceport.DownloadedMedia, bool, error) {
+func (*fixedM4AMediaOperations) PrepareEpisode(_ context.Context, _ catalog.Episode, _ string, acquired deviceport.DownloadedMedia, _ deviceport.MediaProcessingReporter) (deviceport.DownloadedMedia, bool, error) {
 	return acquired, false, nil
 }
 

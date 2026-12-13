@@ -53,6 +53,9 @@ func planEpisodePreparation(ctx context.Context, deviceRoot string, episodes []c
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
+		reportPreparation(options.ReportPreparation, PreparationEvent{
+			Stage: PreparationComparisonItemStarted, Completed: index, Total: len(episodes), Episode: current,
+		})
 		relative := resolvedEpisodePath(current, resolver, options.EpisodePaths)
 		exists, size, err := inspectReusableFile(deviceRoot, relative, resolver.SourcePathFor(current), current, signatures, options.Files)
 		if err != nil {
@@ -63,11 +66,17 @@ func planEpisodePreparation(ctx context.Context, deviceRoot string, episodes []c
 		case !exists:
 			item.action = PreparationDownload
 		case options.VerifyMedia && isMP3(current, relative):
+			reportPreparation(options.ReportPreparation, PreparationEvent{
+				Stage: PreparationMediaValidationStarted, Episode: current, Operation: ProcessingValidateMedia,
+			})
 			var needsNormalization bool
 			err := retryExistingRead(ctx, func() error {
 				var checkErr error
 				needsNormalization, checkErr = options.MediaOps.NeedsNormalization(filepath.Join(deviceRoot, filepath.FromSlash(relative)), current)
 				return checkErr
+			})
+			reportPreparation(options.ReportPreparation, PreparationEvent{
+				Stage: PreparationMediaValidationCompleted, Episode: current, Operation: ProcessingValidateMedia, Err: err,
 			})
 			if err != nil {
 				if ctx.Err() != nil {

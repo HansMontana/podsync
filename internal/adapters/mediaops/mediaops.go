@@ -104,7 +104,7 @@ func (operations Operations) DownloadEpisode(ctx context.Context, client *http.C
 		}
 		return deviceport.DownloadedMedia{}, unsupported, err
 	}
-	prepared, unsupported, err := operations.PrepareEpisode(ctx, episode, stagingDir, acquired)
+	prepared, unsupported, err := operations.PrepareEpisode(ctx, episode, stagingDir, acquired, nil)
 	if err != nil {
 		if acquired.Path != "" {
 			_ = os.Remove(acquired.Path)
@@ -141,7 +141,15 @@ func (operations Operations) AcquireEpisode(ctx context.Context, client *http.Cl
 		operations.warnCache(fmt.Sprintf("episode cache candidate unavailable for %q: %v; downloading fresh", episode.Title, err))
 	}
 	reportMediaAcquisition(progress, deviceport.MediaAcquisitionEvent{Stage: deviceport.MediaAcquisitionDownloadStarted})
-	path, videoCandidate, err := download.EpisodeWithVideoCandidate(ctx, client, episode, stagingDir, operations.MaxDownloadSize(), operations.extractVideoAudio)
+	var reportProgress download.ProgressReporter
+	if progress != nil {
+		reportProgress = func(update download.Progress) {
+			reportMediaAcquisition(progress, deviceport.MediaAcquisitionEvent{
+				Stage: deviceport.MediaAcquisitionDownloadProgress, Bytes: update.Bytes, TotalBytes: update.TotalBytes,
+			})
+		}
+	}
+	path, videoCandidate, err := download.EpisodeWithVideoCandidateProgress(ctx, client, episode, stagingDir, operations.MaxDownloadSize(), operations.extractVideoAudio, reportProgress)
 	if err != nil {
 		reportMediaAcquisition(progress, deviceport.MediaAcquisitionEvent{Stage: deviceport.MediaAcquisitionDownloadCompleted, Err: err})
 		return deviceport.DownloadedMedia{}, errors.Is(err, download.ErrUnsupportedMedia), err
@@ -164,7 +172,7 @@ func reportMediaAcquisition(report deviceport.MediaAcquisitionReporter, event de
 
 // PrepareEpisode converts an acquired video candidate. The original staged
 // path remains owned by the caller and is removed after conversion completes.
-func (operations Operations) PrepareEpisode(ctx context.Context, episode catalog.Episode, stagingDir string, media deviceport.DownloadedMedia) (deviceport.DownloadedMedia, bool, error) {
+func (operations Operations) PrepareEpisode(ctx context.Context, episode catalog.Episode, stagingDir string, media deviceport.DownloadedMedia, report deviceport.MediaProcessingReporter) (deviceport.DownloadedMedia, bool, error) {
 	if !media.VideoCandidate {
 		return media, false, nil
 	}
@@ -172,7 +180,7 @@ func (operations Operations) PrepareEpisode(ctx context.Context, episode catalog
 		return media, true, &download.UnsupportedMediaError{Detected: "video response; audio extraction is disabled"}
 	}
 
-	extractedPath, extension, extractErr := extractVideoAudio(ctx, media.Path, stagingDir)
+	extractedPath, extension, extractErr := extractVideoAudioWithProgress(ctx, media.Path, stagingDir, report)
 	if extractErr != nil {
 		if err := ctx.Err(); err != nil {
 			return media, false, err

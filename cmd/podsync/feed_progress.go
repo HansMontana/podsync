@@ -14,12 +14,13 @@ type feedRefreshProgress struct {
 	sourceIDs  map[int64]string
 	milestones progressMilestones
 	started    time.Time
+	observe    applicationcatalog.RefreshProgressFunc
 }
 
-func newFeedRefreshProgress(logger *logging.Logger, total int, sourceIDs map[int64]string) *feedRefreshProgress {
+func newFeedRefreshProgress(logger *logging.Logger, total int, sourceIDs map[int64]string, observe applicationcatalog.RefreshProgressFunc) *feedRefreshProgress {
 	return &feedRefreshProgress{
 		logger: logger, total: total, sourceIDs: sourceIDs,
-		milestones: newProgressMilestones(total),
+		milestones: newProgressMilestones(total), observe: observe,
 	}
 }
 
@@ -32,6 +33,9 @@ func (progress *feedRefreshProgress) Start() {
 }
 
 func (progress *feedRefreshProgress) Handle(event applicationcatalog.RefreshProgress) {
+	if progress.observe != nil {
+		progress.observe(event)
+	}
 	switch event.Stage {
 	case applicationcatalog.RefreshStateLoadStarted:
 		progress.logger.Info("Loading refresh catalog")

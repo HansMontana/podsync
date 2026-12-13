@@ -59,7 +59,7 @@ func TestAcquireEpisodeReportsCacheAndNetworkPhases(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(events) != 2 || events[0].Stage != deviceport.MediaAcquisitionDownloadStarted || events[1].Stage != deviceport.MediaAcquisitionDownloadCompleted || events[1].Err != nil {
+	if len(events) != 3 || events[0].Stage != deviceport.MediaAcquisitionDownloadStarted || events[1].Stage != deviceport.MediaAcquisitionDownloadProgress || events[1].Bytes != 5 || events[1].TotalBytes != 5 || events[2].Stage != deviceport.MediaAcquisitionDownloadCompleted || events[2].Err != nil {
 		t.Fatalf("network acquisition events = %+v", events)
 	}
 	_ = os.Remove(fresh.Path)
