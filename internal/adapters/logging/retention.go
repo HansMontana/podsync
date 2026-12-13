@@ -123,7 +123,7 @@ func invocationLogTime(name string) (time.Time, bool) {
 		return time.Time{}, false
 	}
 	random := strings.TrimSuffix(parts[3], ".log")
-	if len(random) < 8 {
+	if random == "" {
 		return time.Time{}, false
 	}
 	for _, value := range random {

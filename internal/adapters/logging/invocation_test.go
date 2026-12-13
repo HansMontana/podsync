@@ -248,6 +248,18 @@ func TestInvocationLogRetentionKeepsTenRecentInvocations(t *testing.T) {
 	}
 }
 
+func TestInvocationLogTimeAcceptsShortCreateTempSuffix(t *testing.T) {
+	when := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	name := when.Format("2006-01-02_150405.000000000Z") + "_update_1.log"
+	got, ok := invocationLogTime(name)
+	if !ok || !got.Equal(when) {
+		t.Fatalf("invocationLogTime(%q) = %v, %v; want %v, true", name, got, ok, when)
+	}
+	if _, ok := invocationLogTime(when.Format("2006-01-02_150405.000000000Z") + "_update_.log"); ok {
+		t.Fatal("invocationLogTime() accepted an empty temporary-file suffix")
+	}
+}
+
 func TestInvocationLogRetentionSkipsActiveFiles(t *testing.T) {
 	directory := filepath.Join(t.TempDir(), "logs")
 	base := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
