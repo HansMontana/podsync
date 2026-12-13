@@ -21,6 +21,7 @@ func TestRunCLIPlainOutputForcesAppendOnlyAndRetainsInvocationLog(t *testing.T) 
 	if err := pty.Setsize(master, &pty.Winsize{Rows: 24, Cols: 80}); err != nil {
 		t.Fatal(err)
 	}
+	outputReader := readPTYOutput(master)
 	previousStderr := os.Stderr
 	os.Stderr = slave
 	t.Setenv("TERM", "xterm-256color")
@@ -31,10 +32,7 @@ func TestRunCLIPlainOutputForcesAppendOnlyAndRetainsInvocationLog(t *testing.T) 
 	if err := slave.Close(); err != nil {
 		t.Fatal(err)
 	}
-	output, err := io.ReadAll(master)
-	if err != nil && !errors.Is(err, syscall.EIO) {
-		t.Fatal(err)
-	}
+	output := collectPTYOutput(t, outputReader)
 	if code != 1 || longCode != 1 {
 		t.Fatalf("plain update short/long exit codes = %d/%d, want fatal 1 for both", code, longCode)
 	}
@@ -56,6 +54,7 @@ func TestRunCLIQuietUpdateSuppressesInteractiveDiagnostics(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer master.Close()
+	outputReader := readPTYOutput(master)
 	previousStderr := os.Stderr
 	os.Stderr = slave
 	defer func() { os.Stderr = previousStderr }()
@@ -66,10 +65,7 @@ func TestRunCLIQuietUpdateSuppressesInteractiveDiagnostics(t *testing.T) {
 	if err := slave.Close(); err != nil {
 		t.Fatal(err)
 	}
-	output, err := io.ReadAll(master)
-	if err != nil && !errors.Is(err, syscall.EIO) {
-		t.Fatal(err)
-	}
+	output := collectPTYOutput(t, outputReader)
 	if code != 1 || len(output) != 0 {
 		t.Fatalf("quiet update exit/output = %d/%q, want fatal exit and empty stderr", code, output)
 	}
@@ -91,6 +87,7 @@ func TestRunCLIUpdateRendersFinalFailureInline(t *testing.T) {
 	if err := pty.Setsize(master, &pty.Winsize{Rows: 24, Cols: 80}); err != nil {
 		t.Fatal(err)
 	}
+	outputReader := readPTYOutput(master)
 	previousStderr := os.Stderr
 	os.Stderr = slave
 	t.Setenv("TERM", "xterm-256color")
@@ -101,10 +98,7 @@ func TestRunCLIUpdateRendersFinalFailureInline(t *testing.T) {
 	if err := slave.Close(); err != nil {
 		t.Fatal(err)
 	}
-	output, err := io.ReadAll(master)
-	if err != nil && !errors.Is(err, syscall.EIO) {
-		t.Fatal(err)
-	}
+	output := collectPTYOutput(t, outputReader)
 	text := string(output)
 	if code != 1 || !strings.Contains(text, "Update failed") || !strings.Contains(text, "Diagnostic log") {
 		t.Fatalf("inline update failure result (exit %d) = %q", code, text)
@@ -112,4 +106,27 @@ func TestRunCLIUpdateRendersFinalFailureInline(t *testing.T) {
 	if strings.Contains(text, "\x1b[?1049h") {
 		t.Fatalf("update switched to the alternate screen: %q", text)
 	}
+}
+
+type ptyReadResult struct {
+	output []byte
+	err    error
+}
+
+func readPTYOutput(master *os.File) <-chan ptyReadResult {
+	result := make(chan ptyReadResult, 1)
+	go func() {
+		output, err := io.ReadAll(master)
+		result <- ptyReadResult{output: output, err: err}
+	}()
+	return result
+}
+
+func collectPTYOutput(t *testing.T, result <-chan ptyReadResult) []byte {
+	t.Helper()
+	read := <-result
+	if read.err != nil && !errors.Is(read.err, syscall.EIO) {
+		t.Fatal(read.err)
+	}
+	return read.output
 }
