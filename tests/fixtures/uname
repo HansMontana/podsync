@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+
+case "${1:-}" in
+	-s) printf '%s\n' "$FAKE_OS" ;;
+	-m) printf '%s\n' "$FAKE_MACHINE" ;;
+	*) exit 2 ;;
+esac

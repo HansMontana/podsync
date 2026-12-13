@@ -1,0 +1,5 @@
+#!/bin/sh
+set -eu
+
+[ "${1:-}" = -n ] && [ "${2:-}" = hw.optional.arm64 ] || exit 2
+printf '%s\n' "${FAKE_ARM64:-0}"
