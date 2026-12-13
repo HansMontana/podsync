@@ -5,12 +5,13 @@ on:
     branches:
       - "**"
   pull_request:
+  workflow_call:
 
 permissions:
   contents: read
 
 jobs:
-  test:
+  format:
     runs-on: ubuntu-latest
     steps:
       - name: Check out source
@@ -31,6 +32,35 @@ jobs:
             printf 'Go files need formatting:\n%s\n' "$files"
             exit 1
           fi
+
+  test:
+    name: Native checks / ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            target: linux-amd64
+          - runner: ubuntu-24.04-arm
+            target: linux-arm64
+          - runner: macos-15-intel
+            target: darwin-amd64
+          - runner: macos-15
+            target: darwin-arm64
+    env:
+      CGO_ENABLED: 0
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
 
       - name: Run tests
         run: go test -count=1 ./...
