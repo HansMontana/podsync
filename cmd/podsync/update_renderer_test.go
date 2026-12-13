@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -10,7 +9,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -381,6 +379,7 @@ func TestUpdateRendererUsesInlineScreenAndLeavesScrollbackUsable(t *testing.T) {
 	if err := pty.Setsize(master, &pty.Winsize{Rows: 24, Cols: 80}); err != nil {
 		t.Fatal(err)
 	}
+	outputReader := readPTYOutput(master)
 	previousStderr := os.Stderr
 	os.Stderr = slave
 	defer func() { os.Stderr = previousStderr }()
@@ -403,10 +402,7 @@ func TestUpdateRendererUsesInlineScreenAndLeavesScrollbackUsable(t *testing.T) {
 	if err := slave.Close(); err != nil {
 		t.Fatal(err)
 	}
-	output, err := io.ReadAll(master)
-	if err != nil && !errors.Is(err, syscall.EIO) {
-		t.Fatal(err)
-	}
+	output := collectPTYOutput(t, outputReader)
 	text := string(output)
 	if !strings.Contains(text, "podsync") || !strings.Contains(text, "Diagnostic log") || !strings.Contains(text, "after-progress") {
 		t.Fatalf("inline final view/scrollback marker missing from PTY output: %q", text)
@@ -442,6 +438,7 @@ func TestInteractiveUpdateShowsLiveFeedAndFinalNoDownloadSummary(t *testing.T) {
 	if err := pty.Setsize(master, &pty.Winsize{Rows: 24, Cols: 80}); err != nil {
 		t.Fatal(err)
 	}
+	outputReader := readPTYOutput(master)
 	previousStderr := os.Stderr
 	os.Stderr = slave
 	defer func() { os.Stderr = previousStderr }()
@@ -470,10 +467,7 @@ func TestInteractiveUpdateShowsLiveFeedAndFinalNoDownloadSummary(t *testing.T) {
 	if err := slave.Close(); err != nil {
 		t.Fatal(err)
 	}
-	output, err := io.ReadAll(master)
-	if err != nil && !errors.Is(err, syscall.EIO) {
-		t.Fatal(err)
-	}
+	output := collectPTYOutput(t, outputReader)
 	text := string(output)
 	if os.Getenv("PODSYNC_TUI_PREVIEW") != "" {
 		t.Logf("synthetic 80-column interactive update:\n%s", strings.ReplaceAll(ansi.Strip(text), "\r", ""))

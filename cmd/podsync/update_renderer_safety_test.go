@@ -4,13 +4,11 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"io"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	syncpkg "sync"
-	"syscall"
 	"testing"
 	"time"
 
@@ -86,6 +84,7 @@ func TestUpdateRendererShutdownThenColoredSummaryKeepsTrustedANSI(t *testing.T) 
 	if err := pty.Setsize(master, &pty.Winsize{Rows: 24, Cols: 120}); err != nil {
 		t.Fatal(err)
 	}
+	outputReader := readPTYOutput(master)
 	previousStderr := os.Stderr
 	os.Stderr = slave
 	defer func() { os.Stderr = previousStderr }()
@@ -108,10 +107,7 @@ func TestUpdateRendererShutdownThenColoredSummaryKeepsTrustedANSI(t *testing.T) 
 	if err := slave.Close(); err != nil {
 		t.Fatal(err)
 	}
-	output, err := io.ReadAll(master)
-	if err != nil && !errors.Is(err, syscall.EIO) {
-		t.Fatal(err)
-	}
+	output := collectPTYOutput(t, outputReader)
 	text := string(output)
 	if !regexp.MustCompile(`\x1b\[[0-9;]*m`).MatchString(text) {
 		t.Fatalf("styled final summary after renderer shutdown has no ANSI styling: %q", text)
