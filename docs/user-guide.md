@@ -152,28 +152,21 @@ rather than treating the failure as an empty feed.
 
 `podsync update` automatically uses an inline progress display when stderr is
 attached to a suitable terminal, `TERM` is not empty or `dumb`, and persistent
-logging is available. It uses the normal terminal buffer, so scrollback remains
-available. `NO_COLOR` disables color without disabling progress. Use
-`podsync update -p, --plain` for append-only diagnostics without animation or
-terminal styling, including on a capable terminal. Other commands remain
-append-only. Colors use the terminal's ANSI palette without setting a
-background or forcing RGB, so the terminal theme controls their appearance.
+logging is available. The display summarizes the current work, including feed
+updates, episode preparation, and copies to the iPod. Completed operations
+remain in the terminal's scrollback, followed by a final summary and the
+diagnostic log path.
 
-The live display aligns operation, task, progress, counters, and elapsed time.
-It shows concurrent feed and media workers in stable positions, processing
-operations, and the current device-copy batch. Download and copy bytes and
-rates are measured at their I/O boundaries; a percentage is shown only when
-the corresponding total is known. Concise completed major operations remain in
-scrollback, followed by a full update summary and the persistent log path.
-Automatic non-interactive and systemd output remains append-only and is
-captured by the service journal.
+When output is redirected or podsync runs non-interactively, such as under
+systemd, diagnostics are printed as plain, append-only lines. Use
+`podsync update --plain` (or `-p`) to select this output on an interactive
+terminal too. Set `NO_COLOR` to disable color while keeping the live display.
 
-Use the global `-q, --quiet` option to suppress podsync diagnostic and progress
-output on stderr. Quiet takes precedence over plain mode. Explicit command
-output on stdout—such as help, version, or a feed list—remains available, and
-exit statuses are unchanged. Persistent diagnostic logs are still written
-when the host log directory is available. Plain mode changes presentation only;
-both options leave synchronization behavior unchanged.
+The global `--quiet` (or `-q`) option suppresses diagnostics and progress on
+stderr; explicit command output on stdout and exit statuses are unchanged.
+Quiet takes precedence over plain. Diagnostic logs are still written when the
+host log directory is available. These options change output only, not
+synchronization behavior.
 
 Each command invocation writes a separate host-side diagnostic log, including
 short-lived and unsuccessful commands. Logs are independent of the episode
