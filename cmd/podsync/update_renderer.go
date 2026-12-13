@@ -189,9 +189,9 @@ func (renderer *updateRenderer) presentationQuiescent() bool {
 	}
 }
 
-func runUpdateWithRenderer(ctx context.Context, options updateOptions, progressState *updateProgress, renderer *updateRenderer, invocation *logging.InvocationLog) error {
+func runUpdateWithRenderer(ctx context.Context, options updateOptions, progressState *updateProgress, renderer *updateRenderer, invocation *logging.InvocationLog, fileFailure <-chan struct{}, run func(context.Context, updateOptions) error) error {
 	runDone := make(chan error, 1)
-	go func() { runDone <- runUpdate(withUpdateProgress(ctx, progressState), options) }()
+	go func() { runDone <- run(withUpdateProgress(ctx, progressState), options) }()
 
 	for {
 		select {
@@ -219,7 +219,7 @@ func runUpdateWithRenderer(ctx context.Context, options updateOptions, progressS
 				printPlainUpdateSummary(progressState.Snapshot())
 			}
 			return err
-		case <-invocation.FileFailure():
+		case <-fileFailure:
 			renderer.Kill()
 			presentationSafe := renderer.presentationQuiescent()
 			if presentationSafe {
@@ -227,11 +227,18 @@ func runUpdateWithRenderer(ctx context.Context, options updateOptions, progressS
 			}
 			setCommandInteractive(false)
 			setCommandPresentationSafe(presentationSafe)
-			commandLogger("update").Warn("Persistent invocation log failed; continuing with append-only stderr diagnostics")
+			fallbackWarning := "Persistent invocation log failed; continuing with append-only stderr diagnostics"
+			if presentationSafe {
+				commandLogger("update").Warn(fallbackWarning)
+			}
 			err := <-runDone
 			progressState.Finish(err)
 			if renderer.presentationQuiescent() {
+				setCommandOutputMode(logging.OutputMirror)
 				setCommandPresentationSafe(true)
+				if !presentationSafe {
+					commandLogger("update").Warn(fallbackWarning)
+				}
 				printPlainUpdateSummary(progressState.Snapshot())
 			}
 			return err

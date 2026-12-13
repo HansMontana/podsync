@@ -87,7 +87,7 @@ func update(ctx context.Context, args []string) error {
 		return runUpdate(ctx, options)
 	}
 	rendererStarted = true
-	return runUpdateWithRenderer(ctx, options, progressState, renderer, invocation)
+	return runUpdateWithRenderer(ctx, options, progressState, renderer, invocation, invocation.FileFailure(), runUpdate)
 }
 
 type updateOptions struct {

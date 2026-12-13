@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -141,6 +142,7 @@ type blockedUpdateRendererOutput struct {
 	releaseOnce syncpkg.Once
 	mu          syncpkg.Mutex
 	writes      int
+	captured    bytes.Buffer
 }
 
 func newBlockedUpdateRendererOutput() *blockedUpdateRendererOutput {
@@ -153,6 +155,9 @@ func (output *blockedUpdateRendererOutput) Write(value []byte) (int, error) {
 	output.mu.Unlock()
 	output.startedOnce.Do(func() { close(output.started) })
 	<-output.release
+	output.mu.Lock()
+	_, _ = output.captured.Write(value)
+	output.mu.Unlock()
 	return len(value), nil
 }
 
@@ -160,6 +165,12 @@ func (output *blockedUpdateRendererOutput) writeCount() int {
 	output.mu.Lock()
 	defer output.mu.Unlock()
 	return output.writes
+}
+
+func (output *blockedUpdateRendererOutput) text() string {
+	output.mu.Lock()
+	defer output.mu.Unlock()
+	return output.captured.String()
 }
 
 func (output *blockedUpdateRendererOutput) unblock() {
@@ -266,7 +277,7 @@ func TestUpdateWithRendererSkipsSummaryWhileRendererOutputIsBlocked(t *testing.T
 	}
 
 	deviceRoot := filepath.Join(t.TempDir(), "missing-device")
-	updateErr := runUpdateWithRenderer(context.Background(), updateOptions{deviceRoot: deviceRoot}, state, renderer, invocation)
+	updateErr := runUpdateWithRenderer(context.Background(), updateOptions{deviceRoot: deviceRoot}, state, renderer, invocation, invocation.FileFailure(), runUpdate)
 	if updateErr == nil {
 		t.Fatal("update succeeded with a missing device root")
 	}
@@ -285,5 +296,113 @@ func TestUpdateWithRendererSkipsSummaryWhileRendererOutputIsBlocked(t *testing.T
 	}
 	if got := output.writeCount(); got != 1 {
 		t.Fatalf("underlying writes after renderer shutdown = %d, want no final-summary or live writes", got)
+	}
+}
+
+func TestUpdateWithRendererMirrorsDiagnosticsWhenOutputUnblocksAfterLogFailure(t *testing.T) {
+	output := newBlockedUpdateRendererOutput()
+	invocation, err := logging.OpenInvocationLog(logging.InvocationOptions{
+		Directory: filepath.Join(t.TempDir(), "logs"),
+		Command:   "update",
+		Console:   output,
+		Mode:      logging.OutputFileOnly,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := newUpdateProgress(time.Now(), invocation.Path())
+	restoreRuntime := setCommandRuntime(invocation.Logger(), output, false, invocation, true)
+	t.Cleanup(restoreRuntime)
+	renderer, err := startUpdateRendererWithOutput(state, output)
+	if err != nil {
+		_ = invocation.Finish("failure", time.Second)
+		t.Fatal(err)
+	}
+	renderer.shutdownTimeout = 40 * time.Millisecond
+	// This is the signal emitted by InvocationLog.FileFailure after a sink error.
+	fileFailure := make(chan struct{})
+	syncStarted := make(chan struct{})
+	syncRelease := make(chan struct{})
+	var syncReleaseOnce syncpkg.Once
+	releaseSync := func() { syncReleaseOnce.Do(func() { close(syncRelease) }) }
+	runDone := make(chan error, 1)
+	finished := false
+	t.Cleanup(func() {
+		output.unblock()
+		releaseSync()
+		select {
+		case <-renderer.Done():
+		case <-time.After(time.Second):
+			t.Error("renderer did not finish after output was released")
+		}
+		if !finished {
+			_ = invocation.Finish("failure", time.Second)
+		}
+	})
+	select {
+	case <-output.started:
+	case <-time.After(time.Second):
+		t.Fatal("renderer did not attempt output")
+	}
+	go func() {
+		runDone <- runUpdateWithRenderer(context.Background(), updateOptions{}, state, renderer, invocation, fileFailure, func(context.Context, updateOptions) error {
+			close(syncStarted)
+			<-syncRelease
+			return errors.New("synthetic sync failure")
+		})
+	}()
+	select {
+	case <-syncStarted:
+	case <-time.After(time.Second):
+		t.Fatal("sync did not start")
+	}
+	close(fileFailure)
+	deadline := time.Now().Add(time.Second)
+	for commandPresentationSafe() && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if commandPresentationSafe() {
+		t.Fatal("file failure did not enter the blocked-output fallback path")
+	}
+	if invocation.OutputMode() != logging.OutputFileOnly {
+		t.Fatalf("output mode while renderer is blocked = %v, want file-only", invocation.OutputMode())
+	}
+
+	output.unblock()
+	select {
+	case <-renderer.Done():
+	case <-time.After(time.Second):
+		t.Fatal("renderer did not stop after output recovered")
+	}
+	select {
+	case err := <-runDone:
+		t.Fatalf("update returned before the blocked sync completed: %v", err)
+	default:
+	}
+	releaseSync()
+	if err := <-runDone; err == nil {
+		t.Fatal("update succeeded despite the synthetic sync failure")
+	}
+	if invocation.OutputMode() != logging.OutputMirror || !commandPresentationSafe() {
+		t.Fatalf("late fallback mode/safety = %v/%v, want mirror/safe", invocation.OutputMode(), commandPresentationSafe())
+	}
+	commandLogger("cli").Error("Command failed: synthetic sync failure")
+	if err := invocation.Finish("failure", time.Second); err != nil {
+		t.Fatal(err)
+	}
+	finished = true
+
+	for _, want := range []string{
+		"Persistent invocation log failed; continuing with append-only stderr diagnostics",
+		"Update failed",
+		"Command failed: synthetic sync failure",
+		"Command outcome: failure",
+	} {
+		if !strings.Contains(output.text(), want) {
+			t.Errorf("stderr fallback output omits %q: %s", want, output.text())
+		}
+	}
+	if got := strings.Count(output.text(), "Persistent invocation log failed; continuing with append-only stderr diagnostics"); got != 1 {
+		t.Fatalf("fallback warnings written to stderr = %d, want one", got)
 	}
 }
