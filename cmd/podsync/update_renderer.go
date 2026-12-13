@@ -127,68 +127,6 @@ func newUpdateProgressBar(unicode bool) progress.Model {
 
 func (renderer *updateRenderer) Done() <-chan struct{} { return renderer.done }
 
-func (renderer *updateRenderer) Err() error {
-	renderer.errMu.RLock()
-	defer renderer.errMu.RUnlock()
-	return renderer.runErr
-}
-
-func (renderer *updateRenderer) Kill() {
-	select {
-	case <-renderer.done:
-		return
-	default:
-	}
-	renderer.outputGate.Close()
-	renderer.requestKill()
-	timer := time.NewTimer(renderer.shutdownTimeout)
-	defer timer.Stop()
-	select {
-	case <-renderer.done:
-	case <-timer.C:
-	}
-}
-
-func (renderer *updateRenderer) Wait() error {
-	timer := time.NewTimer(renderer.shutdownTimeout)
-	defer timer.Stop()
-	select {
-	case <-renderer.done:
-		return renderer.Err()
-	case <-timer.C:
-		select {
-		case <-renderer.done:
-			return renderer.Err()
-		default:
-		}
-		renderer.outputGate.Close()
-		renderer.requestKill()
-		if err := renderer.Err(); err != nil {
-			return fmt.Errorf("stop progress renderer: %w", err)
-		}
-		return fmt.Errorf("progress renderer did not shut down")
-	}
-}
-
-func (renderer *updateRenderer) requestKill() {
-	renderer.killOnce.Do(func() {
-		go renderer.program.Kill()
-	})
-}
-
-func (renderer *updateRenderer) restoreColorWriter() {
-	renderer.restoredOnce.Do(func() { lipgloss.Writer = renderer.oldWriter })
-}
-
-func (renderer *updateRenderer) presentationQuiescent() bool {
-	select {
-	case <-renderer.done:
-		return true
-	default:
-		return renderer.outputGate.Quiescent()
-	}
-}
-
 func runUpdateWithRenderer(ctx context.Context, options updateOptions, progressState *updateProgress, renderer *updateRenderer, invocation *logging.InvocationLog, fileFailure <-chan struct{}, run func(context.Context, updateOptions) error) error {
 	runDone := make(chan error, 1)
 	go func() { runDone <- run(withUpdateProgress(ctx, progressState), options) }()
@@ -196,24 +134,35 @@ func runUpdateWithRenderer(ctx context.Context, options updateOptions, progressS
 	for {
 		select {
 		case err := <-runDone:
-			if invocation.FileError() != nil {
+			logFailed := invocationLogFailureDetected(invocation, fileFailure)
+			if logFailed {
 				progressState.AddWarning("Persistent log write failed; diagnostic log may be incomplete")
 			}
 			progressState.Finish(err)
 			renderErr := renderer.Wait()
 			presentationSafe := renderer.presentationQuiescent()
-			if renderErr != nil {
-				if presentationSafe {
+			if !logFailed && invocationLogFailureDetected(invocation, fileFailure) {
+				logFailed = true
+				progressState.AddWarning("Persistent log write failed; diagnostic log may be incomplete")
+			}
+			if presentationSafe {
+				if logFailed || renderErr != nil {
 					setCommandOutputMode(logging.OutputMirror)
+					setCommandInteractive(false)
 				}
-				setCommandInteractive(false)
-				setCommandPresentationSafe(presentationSafe)
-				commandLogger("update").Warn("Terminal progress stopped: " + renderErr.Error())
-			} else if invocation.FileError() != nil {
-				setCommandOutputMode(logging.OutputMirror)
-				setCommandInteractive(false)
 				setCommandPresentationSafe(true)
-				commandLogger("update").Warn("Persistent invocation log is incomplete; subsequent diagnostics are written to stderr")
+				if logFailed {
+					commandLogger("update").Warn("Persistent invocation log failed; continuing with append-only stderr diagnostics")
+				}
+				if renderErr != nil {
+					commandLogger("update").Warn("Terminal progress stopped: " + renderErr.Error())
+				}
+			} else {
+				setCommandInteractive(false)
+				setCommandPresentationSafe(false)
+				if renderErr != nil {
+					commandLogger("update").Warn("Terminal progress stopped: " + renderErr.Error())
+				}
 			}
 			if presentationSafe {
 				printPlainUpdateSummary(progressState.Snapshot())

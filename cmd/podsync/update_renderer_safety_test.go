@@ -406,3 +406,88 @@ func TestUpdateWithRendererMirrorsDiagnosticsWhenOutputUnblocksAfterLogFailure(t
 		t.Fatalf("fallback warnings written to stderr = %d, want one", got)
 	}
 }
+
+func TestUpdateWithRendererRunDoneFirstMirrorsAfterFailureArrivesDuringWait(t *testing.T) {
+	output := newBlockedUpdateRendererOutput()
+	invocation, err := logging.OpenInvocationLog(logging.InvocationOptions{
+		Directory: filepath.Join(t.TempDir(), "logs"),
+		Command:   "update",
+		Console:   output,
+		Mode:      logging.OutputFileOnly,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := newUpdateProgress(time.Now(), invocation.Path())
+	restoreRuntime := setCommandRuntime(invocation.Logger(), output, false, invocation, true)
+	t.Cleanup(restoreRuntime)
+	renderer, err := startUpdateRendererWithOutput(state, output)
+	if err != nil {
+		_ = invocation.Finish("failure", time.Second)
+		t.Fatal(err)
+	}
+	renderer.shutdownTimeout = time.Second
+	fileFailure := make(chan struct{})
+	finished := false
+	t.Cleanup(func() {
+		output.unblock()
+		select {
+		case <-renderer.Done():
+		case <-time.After(time.Second):
+			t.Error("renderer did not finish after output was released")
+		}
+		if !finished {
+			_ = invocation.Finish("failure", time.Second)
+		}
+	})
+	select {
+	case <-output.started:
+	case <-time.After(time.Second):
+		t.Fatal("renderer did not attempt output")
+	}
+
+	runDone := make(chan error, 1)
+	go func() {
+		runDone <- runUpdateWithRenderer(context.Background(), updateOptions{}, state, renderer, invocation, fileFailure, func(context.Context, updateOptions) error {
+			return errors.New("synthetic sync failure")
+		})
+	}()
+	deadline := time.Now().Add(time.Second)
+	for !state.Snapshot().Finished && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if !state.Snapshot().Finished {
+		t.Fatal("runDone branch did not finish progress before renderer wait")
+	}
+	close(fileFailure)
+	output.unblock()
+	if err := <-runDone; err == nil {
+		t.Fatal("update succeeded despite the synthetic sync failure")
+	}
+	select {
+	case <-renderer.Done():
+	case <-time.After(time.Second):
+		t.Fatal("renderer did not stop after output recovered")
+	}
+	if invocation.OutputMode() != logging.OutputMirror || !commandPresentationSafe() {
+		t.Fatalf("runDone fallback mode/safety = %v/%v, want mirror/safe", invocation.OutputMode(), commandPresentationSafe())
+	}
+	commandLogger("cli").Error("Command failed: synthetic sync failure")
+	if err := invocation.Finish("failure", time.Second); err != nil {
+		t.Fatal(err)
+	}
+	finished = true
+
+	for _, want := range []string{
+		"Persistent invocation log failed; continuing with append-only stderr diagnostics",
+		"Update failed",
+		"Error",
+		"synthetic sync failure",
+		"Command failed: synthetic sync failure",
+		"Command outcome: failure",
+	} {
+		if !strings.Contains(output.text(), want) {
+			t.Errorf("runDone-first stderr output omits %q: %s", want, output.text())
+		}
+	}
+}
