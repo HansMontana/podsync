@@ -5,13 +5,15 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/HansMontana/podsync/internal/adapters/logging"
 )
 
 func TestRunCLIWritesSuccessAndFailureInvocationLogs(t *testing.T) {
-	stateHome := t.TempDir()
-	t.Setenv("XDG_STATE_HOME", stateHome)
+	logDirectory := invocationTestLogDirectory(t)
 
 	cases := []struct {
 		name     string
@@ -38,7 +40,6 @@ func TestRunCLIWritesSuccessAndFailureInvocationLogs(t *testing.T) {
 		})
 	}
 
-	logDirectory := filepath.Join(stateHome, "podsync", "logs")
 	entries, err := os.ReadDir(logDirectory)
 	if err != nil {
 		t.Fatal(err)
@@ -68,8 +69,7 @@ func TestRunCLIWritesSuccessAndFailureInvocationLogs(t *testing.T) {
 }
 
 func TestRunCLIKeepsPersistentLoggingWhenMountDiscoveryFails(t *testing.T) {
-	stateHome := t.TempDir()
-	t.Setenv("XDG_STATE_HOME", stateHome)
+	logDirectory := invocationTestLogDirectory(t)
 	previousDetector := invocationPotentialDeviceRoots
 	invocationPotentialDeviceRoots = func() ([]string, error) {
 		return nil, errors.New("synthetic mount discovery failure")
@@ -84,7 +84,6 @@ func TestRunCLIKeepsPersistentLoggingWhenMountDiscoveryFails(t *testing.T) {
 		t.Fatalf("stderr does not report mount discovery failure: %q", stderr)
 	}
 
-	logDirectory := filepath.Join(stateHome, "podsync", "logs")
 	entries, err := os.ReadDir(logDirectory)
 	if err != nil {
 		t.Fatal(err)
@@ -107,8 +106,7 @@ func TestRunCLIKeepsPersistentLoggingWhenMountDiscoveryFails(t *testing.T) {
 }
 
 func TestRunCLIQuietPreservesExplicitStdoutAndPersistentLog(t *testing.T) {
-	stateHome := t.TempDir()
-	t.Setenv("XDG_STATE_HOME", stateHome)
+	logDirectory := invocationTestLogDirectory(t)
 
 	for _, args := range [][]string{{"--quiet", "version"}, {"version", "--quiet"}, {"-q", "version"}, {"version", "-q"}} {
 		code, stdout, stderr := runCLIWithCapturedStreams(t, args)
@@ -123,7 +121,7 @@ func TestRunCLIQuietPreservesExplicitStdoutAndPersistentLog(t *testing.T) {
 		}
 	}
 
-	entries, err := os.ReadDir(filepath.Join(stateHome, "podsync", "logs"))
+	entries, err := os.ReadDir(logDirectory)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -134,7 +132,7 @@ func TestRunCLIQuietPreservesExplicitStdoutAndPersistentLog(t *testing.T) {
 		if !strings.HasSuffix(entry.Name(), ".log") {
 			continue
 		}
-		contents, err := os.ReadFile(filepath.Join(stateHome, "podsync", "logs", entry.Name()))
+		contents, err := os.ReadFile(filepath.Join(logDirectory, entry.Name()))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -145,8 +143,7 @@ func TestRunCLIQuietPreservesExplicitStdoutAndPersistentLog(t *testing.T) {
 }
 
 func TestRunCLIInvalidPlainValueShowsUpdateUsageAndKeepsLog(t *testing.T) {
-	stateHome := t.TempDir()
-	t.Setenv("XDG_STATE_HOME", stateHome)
+	logDirectory := invocationTestLogDirectory(t)
 	code, stdout, stderr := runCLIWithCapturedStreams(t, []string{"update", "--plain=invalid"})
 	if code != 1 || stdout != "" {
 		t.Fatalf("invalid plain option exit/stdout = %d/%q, want error without stdout", code, stdout)
@@ -156,18 +153,19 @@ func TestRunCLIInvalidPlainValueShowsUpdateUsageAndKeepsLog(t *testing.T) {
 			t.Errorf("invalid plain option stderr omits %q: %q", want, stderr)
 		}
 	}
-	entries, err := os.ReadDir(filepath.Join(stateHome, "podsync", "logs"))
+	entries, err := os.ReadDir(logDirectory)
 	if err != nil || countLogs(entries) != 1 {
 		t.Fatalf("invalid plain option invocation logs = %v, error %v; want one log", entries, err)
 	}
 }
 
 func TestRunCLIContinuesWhenPersistentLogCannotBeCreated(t *testing.T) {
-	stateHome := filepath.Join(t.TempDir(), "not-a-directory")
-	if err := os.WriteFile(stateHome, []byte("blocker"), 0o600); err != nil {
+	blockedHome := filepath.Join(t.TempDir(), "not-a-directory")
+	if err := os.WriteFile(blockedHome, []byte("blocker"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("XDG_STATE_HOME", stateHome)
+	t.Setenv("HOME", blockedHome)
+	t.Setenv("XDG_STATE_HOME", blockedHome)
 	code, stdout, stderr := runCLIWithCapturedStreams(t, []string{"version"})
 	if code != 0 {
 		t.Fatalf("runCLI() exit code = %d, want success", code)
@@ -178,6 +176,19 @@ func TestRunCLIContinuesWhenPersistentLogCannotBeCreated(t *testing.T) {
 	if !strings.Contains(stderr, "Persistent invocation logging unavailable") {
 		t.Fatalf("stderr does not warn about unavailable persistent logging: %q", stderr)
 	}
+}
+
+func invocationTestLogDirectory(t *testing.T) string {
+	t.Helper()
+	home := t.TempDir()
+	stateHome := filepath.Join(home, "state")
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_STATE_HOME", stateHome)
+	directory, err := logging.LogDirectory(runtime.GOOS, home, stateHome)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return directory
 }
 
 func countLogs(entries []os.DirEntry) int {
