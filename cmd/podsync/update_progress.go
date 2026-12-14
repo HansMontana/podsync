@@ -245,6 +245,32 @@ func (progress *updateProgress) setStageLocked(stage string) {
 	progress.snapshot.StageStartedAt = time.Now()
 }
 
+func (progress *updateProgress) beginPreparationBatchLocked() {
+	if progress.snapshot.CurrentFileActive {
+		return
+	}
+	if progress.snapshot.CurrentFilePhase == "copy" {
+		if progress.snapshot.CurrentFileError != "" {
+			return
+		}
+		progress.snapshot.CurrentCopy = ""
+		progress.snapshot.CurrentFilePhase = ""
+		progress.snapshot.CurrentFileStartedAt = time.Time{}
+		progress.snapshot.CurrentFileCompletedAt = time.Time{}
+		progress.snapshot.CurrentFileBytes = 0
+		progress.snapshot.CurrentFileTotalBytes = 0
+		progress.snapshot.CurrentFileBytesPerSecond = 0
+		progress.snapshot.CurrentFileRateSampleAt = time.Time{}
+		progress.snapshot.CurrentBatch = 0
+		progress.snapshot.CurrentBatchStartedAt = time.Time{}
+		progress.snapshot.CurrentBatchCompletedAt = time.Time{}
+		progress.snapshot.CurrentPhaseStartedAt = time.Time{}
+		progress.snapshot.CurrentPhaseCompletedAt = time.Time{}
+		progress.recalculateFileProgressLocked()
+	}
+	progress.setStageLocked("Preparing media")
+}
+
 func (progress *updateProgress) completePhaseLocked(name, result string, warnings int) {
 	progress.snapshot.CompletedPhases = append(progress.snapshot.CompletedPhases, completedProgressPhase{Name: name, Result: result, Warnings: warnings})
 }
