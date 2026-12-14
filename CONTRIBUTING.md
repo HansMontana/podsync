@@ -57,5 +57,13 @@ When preparing a release:
 - Call out migration, compatibility, or platform changes that affect users.
 - Confirm release artifacts include the executable and license and pass the
   release smoke checks.
-- The release workflow creates a draft release. Wait for the smoke checks to
-  pass, review the draft notes and assets, then publish it manually on GitHub.
+- The release workflow runs CI on the tagged commit before creating a draft,
+  then verifies the draft assets with the release smoke checks.
+- After all smoke checks pass, review the draft notes and assets and approve the
+  `release` environment deployment. The workflow publishes the draft after
+  approval; do not publish it directly from the GitHub release page before the
+  checks pass.
+
+The repository's `release` GitHub Environment must have a required reviewer
+configured. Allow self-review when the person who starts a release is also its
+reviewer, and disable administrator bypass of environment protection rules.
