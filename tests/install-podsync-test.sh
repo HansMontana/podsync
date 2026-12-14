@@ -31,6 +31,12 @@ assert_contains() {
 	esac
 }
 
+assert_install_location() {
+	local expected_directory
+	expected_directory="$(cd -P "$BIN_DIR" 2>/dev/null && pwd -P)" || fail 'cannot resolve fixture installation directory'
+	assert_contains "$UPDATE_OUTPUT" "Installed podsync $1 at $expected_directory/podsync" 'initial installation location'
+}
+
 assert_not_contains() {
 	case "$1" in
 		*"$2"*) fail "$3: unexpected text: $2" ;;
@@ -86,6 +92,10 @@ new_case() {
 
 	mkdir -p "$BIN_DIR" "$FAKE_BIN_DIR" "$HOME/.config/podsync" \
 		"$HOME/.cache/podsync" "$HOME/.local/state/podsync/logs" "$CASE_DIR/device/Podsync"
+	HOME="$(cd -P "$HOME" && pwd -P)"
+	FAKE_REAL_HOME="$HOME"
+	BIN_DIR="$HOME/.local/bin"
+	BIN="$BIN_DIR/podsync"
 	cp "$FIXTURES/curl" "$FAKE_BIN_DIR/curl"
 	cp "$FIXTURES/uname" "$FAKE_BIN_DIR/uname"
 	cp "$FIXTURES/sysctl" "$FAKE_BIN_DIR/sysctl"
@@ -356,7 +366,7 @@ test_installation_preflight() {
 	build_release v0.4.0 v0.4.0
 	run_updater
 	assert_status 0 'initial installation in an existing bin directory'
-	assert_contains "$UPDATE_OUTPUT" "Installed podsync v0.4.0 at $BIN" 'initial installation'
+	assert_install_location v0.4.0
 	[ -x "$BIN" ] || fail 'initial installation did not create an executable'
 	[ ! -e "$BIN.previous" ] || fail 'initial installation created an unnecessary backup'
 	assert_sentinels
@@ -416,7 +426,7 @@ test_initial_installation_and_upgrade_lifecycle() {
 	build_release v0.4.0 v0.4.0
 	run_updater
 	assert_status 0 'fresh installation without ~/.local/bin'
-	assert_contains "$UPDATE_OUTPUT" "Installed podsync v0.4.0 at $BIN" 'fresh installation report'
+	assert_install_location v0.4.0
 	assert_contains "$UPDATE_OUTPUT" 'export PATH=' 'PATH guidance'
 	# shellcheck disable=SC2088
 	assert_contains "$UPDATE_OUTPUT" '~/.bashrc' 'Bash PATH guidance'
