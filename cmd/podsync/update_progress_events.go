@@ -146,8 +146,10 @@ func (progress *updateProgress) HandlePreparation(event applicationdevice.Prepar
 			progress.snapshot.LateDownloads++
 		}
 	case applicationdevice.PreparationAcquisitionQueued:
+		progress.beginPreparationBatchLocked()
 		progress.queuedAcquisitions[identity] = struct{}{}
 	case applicationdevice.PreparationAcquisitionStarted:
+		progress.beginPreparationBatchLocked()
 		delete(progress.queuedAcquisitions, identity)
 		slot := assignProgressSlot(progress.acquisitionSlots, identity)
 		delete(progress.completedAcquisitions, slot)
