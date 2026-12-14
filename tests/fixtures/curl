@@ -1,0 +1,58 @@
+#!/bin/sh
+set -eu
+
+output=''
+write_out=''
+url=''
+all_args="$*"
+
+while [ "$#" -gt 0 ]; do
+	case "$1" in
+		--output|-o)
+			output="$2"
+			shift 2
+			;;
+		--write-out|-w)
+			write_out="$2"
+			shift 2
+			;;
+		--proto|--proto-redir|--max-redirs|--connect-timeout|--max-time|--retry|--retry-max-time)
+			shift 2
+			;;
+		--*) shift ;;
+		*) url="$1"; shift ;;
+	esac
+done
+
+printf '%s\n' "$url" >> "$FAKE_CURL_LOG"
+printf '%s\n' "$all_args" >> "$FAKE_CURL_OPTIONS_LOG"
+
+if [ "${FAKE_CURL_FAIL_URL:-}" = "$url" ]; then
+	exit 22
+fi
+
+case "$url" in
+	*/releases/latest)
+		effective_url="$FAKE_LATEST_URL"
+		;;
+	*/checksums.txt)
+		"$REAL_CP" "$FAKE_RELEASE_DIR/checksums.txt" "$output"
+		effective_url="https://${FAKE_REDIRECT_HOST:-release-assets.githubusercontent.com}/checksums.txt"
+		;;
+	*.tar.gz)
+		asset="${url##*/}"
+		"$REAL_CP" "$FAKE_RELEASE_DIR/$asset" "$output"
+		effective_url="https://${FAKE_REDIRECT_HOST:-release-assets.githubusercontent.com}/$asset"
+		if [ "${FAKE_BLOCK_ARCHIVE:-0}" = 1 ]; then
+			: > "$FAKE_BLOCK_MARKER"
+			while [ ! -e "$FAKE_CONTINUE_FILE" ]; do
+				"$REAL_SLEEP" 0.05
+			done
+		fi
+		;;
+	*) exit 22 ;;
+esac
+
+if [ "$write_out" = '%{url_effective}' ]; then
+	printf '%s' "$effective_url"
+fi
