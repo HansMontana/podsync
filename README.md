@@ -16,9 +16,8 @@ mount or eject it.
 ## Install
 
 The installer supports a fresh installation and upgrades of an existing
-`~/.local/bin/podsync`. The standalone `install-podsync.sh` release asset will
-be available with the first release containing this feature. Download the
-script before running it:
+`~/.local/bin/podsync`. Download the standalone `install-podsync.sh` script
+before running it:
 
 ```bash
 curl -fLO https://github.com/HansMontana/podsync/releases/latest/download/install-podsync.sh

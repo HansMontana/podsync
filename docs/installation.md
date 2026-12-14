@@ -2,8 +2,7 @@
 
 ## Install or upgrade
 
-The standalone `install-podsync.sh` asset is published with the first release
-that contains this feature. Download the script and run it with Bash:
+Download the standalone `install-podsync.sh` script and run it with Bash:
 
 ```bash
 curl -fLO https://github.com/HansMontana/podsync/releases/latest/download/install-podsync.sh
@@ -40,15 +39,15 @@ bash install-podsync.sh
 | System | Release target |
 | --- | --- |
 | Linux x86-64, including Linux Mint | `linux-amd64` |
-| Linux ARM64 / 64-bit Raspberry Pi OS | `linux-arm64` |
+| Linux ARM64 | `linux-arm64` |
 | macOS Intel | `darwin-amd64` |
 | macOS Apple Silicon, including a Rosetta shell | `darwin-arm64` |
 
-Raspberry Pi 5 requires a 64-bit ARM64 operating system; 32-bit ARM is not a
-published target. The fixtures simulate all four targets and Rosetta detection.
-That simulation does not establish native Raspberry Pi behavior. macOS CI runs
-the fixture suite natively; consult the release smoke checks for the native
-architectures tested for a given release.
+Linux ARM64 is supported; 32-bit ARM is not a published target. The fixtures
+simulate all four targets and Rosetta detection. This simulation does not
+replace native verification on each architecture. macOS CI runs the fixture
+suite natively; consult the release smoke checks for the native architectures
+tested for a given release.
 
 The script requires Bash 3.2 or newer, `curl`, `tar`, `awk`, `sort`, `cmp`,
 `mkfifo`, `install`, `mkdir`, `mktemp`, `mv`, `cp`, `rm`, `chmod`, `sleep`,
