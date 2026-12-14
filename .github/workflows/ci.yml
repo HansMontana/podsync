@@ -5,12 +5,13 @@ on:
     branches:
       - "**"
   pull_request:
+  workflow_call:
 
 permissions:
   contents: read
 
 jobs:
-  test:
+  format:
     runs-on: ubuntu-latest
     steps:
       - name: Check out source
@@ -31,6 +32,35 @@ jobs:
             printf 'Go files need formatting:\n%s\n' "$files"
             exit 1
           fi
+
+  native:
+    name: Native checks / ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            target: linux-amd64
+          - runner: ubuntu-24.04-arm
+            target: linux-arm64
+          - runner: macos-15-intel
+            target: darwin-amd64
+          - runner: macos-15
+            target: darwin-arm64
+    env:
+      CGO_ENABLED: 0
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
 
       - name: Run tests
         run: go test -count=1 ./...
@@ -121,3 +151,22 @@ jobs:
           sudo apt-get install --yes shellcheck
           shellcheck scripts/install-podsync.sh tests/install-podsync-test.sh \
             tests/install-podsync-release-smoke-test.sh tests/fixtures/*
+
+  # Keep this check name: main requires the `test` status context.
+  test:
+    name: test
+    needs: [format, native, installer]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require all CI jobs to pass
+        env:
+          FORMAT_RESULT: ${{ needs.format.result }}
+          NATIVE_RESULT: ${{ needs.native.result }}
+          INSTALLER_RESULT: ${{ needs.installer.result }}
+        run: |
+          if [[ "$FORMAT_RESULT" != success || "$NATIVE_RESULT" != success || "$INSTALLER_RESULT" != success ]]; then
+            printf 'CI did not pass: format=%s native=%s installer=%s\n' \
+              "$FORMAT_RESULT" "$NATIVE_RESULT" "$INSTALLER_RESULT" >&2
+            exit 1
+          fi

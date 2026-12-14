@@ -100,12 +100,21 @@ jobs:
             --repo "$GITHUB_REPOSITORY" \
             --pattern checksums.txt \
             --dir dist
-          if [ -f scripts/install-podsync.sh ]; then
-            gh release download "$TAG" \
+          if [ -f tests/install-podsync-release-smoke-test.sh ]; then
+            installer_asset="$(gh release view "$TAG" \
               --repo "$GITHUB_REPOSITORY" \
-              --pattern install-podsync.sh \
-              --dir dist
-            installer_available=true
+              --json assets \
+              --jq '[.assets[].name] | index("install-podsync.sh") != null')"
+            if [ "$installer_asset" = true ]; then
+              gh release download "$TAG" \
+                --repo "$GITHUB_REPOSITORY" \
+                --pattern install-podsync.sh \
+                --dir dist
+              installer_available=true
+            elif [ "$GITHUB_EVENT_NAME" != workflow_dispatch ]; then
+              printf 'Release %s is missing required asset install-podsync.sh\n' "$TAG" >&2
+              exit 1
+            fi
           fi
           echo "installer_available=$installer_available" >> "$GITHUB_OUTPUT"
 
