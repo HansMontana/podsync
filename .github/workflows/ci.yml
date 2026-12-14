@@ -95,6 +95,8 @@ jobs:
           dir="$work/dist/$artifact"
           mkdir -p "$dir"
           cp scripts/install-podsync.sh "$work/dist/install-podsync.sh"
+          cp configs/host.template.toml "$work/dist/host.template.toml"
+          cp configs/device.template.toml "$work/dist/device.template.toml"
           cp configs/host.template.toml "$dir/host.template.toml"
           cp configs/device.template.toml "$dir/device.template.toml"
           cp LICENSE "$dir/LICENSE"
@@ -105,9 +107,9 @@ jobs:
           tar -C "$dir" -czf "$work/dist/$artifact.tar.gz" \
             podsync host.template.toml device.template.toml LICENSE
           if command -v sha256sum >/dev/null 2>&1; then
-            (cd "$work/dist" && sha256sum *.tar.gz install-podsync.sh > checksums.txt)
+            (cd "$work/dist" && sha256sum *.tar.gz host.template.toml device.template.toml install-podsync.sh > checksums.txt)
           else
-            (cd "$work/dist" && shasum -a 256 *.tar.gz install-podsync.sh > checksums.txt)
+            (cd "$work/dist" && shasum -a 256 *.tar.gz host.template.toml device.template.toml install-podsync.sh > checksums.txt)
           fi
           bash tests/install-podsync-release-smoke-test.sh \
             "$work/dist" "$version" "$TARGET" "$RELEASE_OS" "$RELEASE_ARCH"

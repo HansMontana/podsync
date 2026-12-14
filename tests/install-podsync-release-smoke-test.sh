@@ -18,7 +18,7 @@ ARCHIVE="podsync_${VERSION}_${TARGET}.tar.gz"
 TEST_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/podsync-release-installer.XXXXXX")"
 trap 'rm -rf "$TEST_ROOT"' EXIT
 
-for asset in "$ARCHIVE" install-podsync.sh checksums.txt; do
+for asset in "$ARCHIVE" install-podsync.sh host.template.toml device.template.toml checksums.txt; do
 	[ -s "$DIST/$asset" ] || {
 		printf 'required release asset missing: %s\n' "$asset" >&2
 		exit 1
@@ -33,7 +33,7 @@ hash_file() {
 	fi
 }
 
-for asset in "$ARCHIVE" install-podsync.sh; do
+for asset in "$ARCHIVE" install-podsync.sh host.template.toml device.template.toml; do
 	expected="$(awk -v wanted="$asset" '$2 == wanted { count++; hash = tolower($1) } END { if (count != 1) exit 1; print hash }' "$DIST/checksums.txt")"
 	[ "$(hash_file "$DIST/$asset")" = "$expected" ] || {
 		printf 'release checksum mismatch: %s\n' "$asset" >&2
