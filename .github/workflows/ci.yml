@@ -33,7 +33,7 @@ jobs:
             exit 1
           fi
 
-  test:
+  native:
     name: Native checks / ${{ matrix.target }}
     runs-on: ${{ matrix.runner }}
     strategy:
@@ -67,3 +67,20 @@ jobs:
 
       - name: Run go vet
         run: go vet ./...
+
+  # Keep this check name: main requires the `test` status context.
+  test:
+    name: test
+    needs: [format, native]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require all CI jobs to pass
+        env:
+          FORMAT_RESULT: ${{ needs.format.result }}
+          NATIVE_RESULT: ${{ needs.native.result }}
+        run: |
+          if [[ "$FORMAT_RESULT" != success || "$NATIVE_RESULT" != success ]]; then
+            printf 'CI did not pass: format=%s native=%s\n' "$FORMAT_RESULT" "$NATIVE_RESULT" >&2
+            exit 1
+          fi
