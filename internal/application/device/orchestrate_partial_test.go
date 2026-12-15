@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/HansMontana/podsync/internal/adapters/media"
@@ -48,6 +49,73 @@ func TestEpisodesPreservesPreviousMediaWhenReplacementFails(t *testing.T) {
 	signatures, err := files.LoadMediaSignatures(root)
 	if err != nil || signatures[relative] != oldSignature {
 		t.Fatalf("previous delivery signature was not preserved: %v, error %v", signatures, err)
+	}
+}
+
+func TestEpisodesRejectsUnrequestedPartialResponsePreservesMediaAndRetries(t *testing.T) {
+	var complete atomic.Bool
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Range") != "" {
+			t.Errorf("unexpected Range request: %q", r.Header.Get("Range"))
+		}
+		w.Header().Set("Content-Type", "audio/ogg")
+		if !complete.Load() {
+			w.Header().Set("Content-Range", "bytes 0-12/100")
+			w.WriteHeader(http.StatusPartialContent)
+			_, _ = w.Write([]byte("partial audio"))
+			return
+		}
+		_, _ = w.Write([]byte("complete audio"))
+	}))
+	defer server.Close()
+	root, staging := t.TempDir(), t.TempDir()
+	resolver := media.Resolver{1: "podcast-1"}
+	previous := catalog.Episode{FeedID: 1, GUID: "one", Title: "One", Enclosure: catalog.Enclosure{URL: "https://example.com/previous.ogg", Type: "audio/ogg"}}
+	current := previous
+	current.Enclosure.URL = server.URL
+	relative := resolver.RelativePathFor(current)
+	devicePath := filepath.Join(root, filepath.FromSlash(relative))
+	if err := os.MkdirAll(filepath.Dir(devicePath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(devicePath, []byte("valid existing media"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	files := realDeviceFiles()
+	previousSignature := mediaSignature(previous)
+	if err := files.SaveMediaSignatures(root, map[string]string{relative: previousSignature}); err != nil {
+		t.Fatal(err)
+	}
+	options := EpisodeSyncOptions{MediaOps: realMediaOperations(), Files: files}
+
+	result, err := EpisodesWithResolverAndProgressAndWarningsWithOptionsResult(
+		context.Background(), server.Client(), staging, root, []catalog.Episode{current}, nil, []string{relative}, nil, resolver, options, nil, nil, nil,
+	)
+	if err != nil {
+		t.Fatalf("partial episode sync returned fatal error: %v", err)
+	}
+	if len(result.Failures) != 1 || !strings.Contains(result.Failures[0].Err.Error(), "206 Partial Content") || !result.Failures[0].Preserved {
+		t.Fatalf("partial response result = %+v, want preserved-media failure", result)
+	}
+	if data, readErr := os.ReadFile(devicePath); readErr != nil || string(data) != "valid existing media" {
+		t.Fatalf("existing device media = %q, error=%v", data, readErr)
+	}
+	if signatures, readErr := files.LoadMediaSignatures(root); readErr != nil || signatures[relative] != previousSignature {
+		t.Fatalf("signature after rejected response = %v, error=%v; want previous signature", signatures, readErr)
+	}
+
+	complete.Store(true)
+	result, err = EpisodesWithResolverAndProgressAndWarningsWithOptionsResult(
+		context.Background(), server.Client(), staging, root, []catalog.Episode{current}, nil, []string{relative}, nil, resolver, options, nil, nil, nil,
+	)
+	if err != nil || len(result.Failures) != 0 || result.Prepared != 1 {
+		t.Fatalf("complete retry result = %+v, error=%v", result, err)
+	}
+	if data, readErr := os.ReadFile(devicePath); readErr != nil || string(data) != "complete audio" {
+		t.Fatalf("device media after retry = %q, error=%v", data, readErr)
+	}
+	if signatures, readErr := files.LoadMediaSignatures(root); readErr != nil || signatures[relative] != mediaSignature(current) {
+		t.Fatalf("signature after successful retry = %v, error=%v; want current signature", signatures, readErr)
 	}
 }
 

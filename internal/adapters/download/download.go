@@ -85,7 +85,7 @@ func episodeWithOptions(ctx context.Context, client *http.Client, e catalog.Epis
 		return "", fmt.Errorf("download episode: %w", err)
 	}
 	defer response.Body.Close()
-	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
+	if response.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("download episode: unexpected HTTP status %s", response.Status)
 	}
 	if response.ContentLength > maxSize {

@@ -10,7 +10,9 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/HansMontana/podsync/internal/domain/catalog"
@@ -110,6 +112,31 @@ func TestEpisodeRejectsFailedResponse(t *testing.T) {
 	if _, err := Episode(context.Background(), server.Client(), catalog.Episode{Enclosure: catalog.Enclosure{URL: server.URL}}, t.TempDir()); err == nil {
 		t.Fatal("Episode() accepted a failed response")
 	}
+}
+
+func TestEpisodeRejectsUnrequestedPartialResponse(t *testing.T) {
+	var reached atomic.Bool
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reached.Store(true)
+		if r.Header.Get("Range") != "" {
+			t.Errorf("unexpected Range request: %q", r.Header.Get("Range"))
+		}
+		w.Header().Set("Content-Type", "audio/ogg")
+		w.Header().Set("Content-Range", "bytes 0-4/100")
+		w.WriteHeader(http.StatusPartialContent)
+		_, _ = w.Write([]byte("audio"))
+	}))
+	defer server.Close()
+	staging := t.TempDir()
+
+	_, err := Episode(context.Background(), server.Client(), catalog.Episode{Enclosure: catalog.Enclosure{URL: server.URL, Type: "audio/ogg"}}, staging)
+	if err == nil || !strings.Contains(err.Error(), "206 Partial Content") {
+		t.Fatalf("Episode() error = %v, want rejection of HTTP 206", err)
+	}
+	if !reached.Load() {
+		t.Fatal("partial-response handler was not reached")
+	}
+	assertStagingDirectoryEmpty(t, staging)
 }
 
 func TestEpisodeRejectsNonAudioResponse(t *testing.T) {
@@ -224,6 +251,38 @@ func TestEpisodeAllowsAdvisoryEnclosureSizeMismatch(t *testing.T) {
 	}
 }
 
+func TestEpisodeAllowsLegitimateShortKnownAndUnknownResponses(t *testing.T) {
+	payload := []byte("short audio")
+	for _, knownLength := range []bool{true, false} {
+		name := "unknown HTTP length"
+		if knownLength {
+			name = "known HTTP length"
+		}
+		t.Run(name, func(t *testing.T) {
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "audio/ogg")
+				if knownLength {
+					w.Header().Set("Content-Length", strconv.Itoa(len(payload)))
+				} else {
+					w.(http.Flusher).Flush()
+				}
+				_, _ = w.Write(payload)
+			}))
+			defer server.Close()
+
+			path, err := Episode(context.Background(), server.Client(), catalog.Episode{Enclosure: catalog.Enclosure{
+				URL: server.URL, Type: "audio/ogg", Length: int64(len(payload) + 100),
+			}}, t.TempDir())
+			if err != nil {
+				t.Fatalf("Episode() rejected a legitimate short response: %v", err)
+			}
+			if data, readErr := os.ReadFile(path); readErr != nil || !bytes.Equal(data, payload) {
+				t.Fatalf("staged response = %q, error = %v; want %q", data, readErr, payload)
+			}
+		})
+	}
+}
+
 func TestEpisodeRejectsResponseAboveMaximumSize(t *testing.T) {
 	if DefaultMaxEpisodeDownloadSize != 3<<30 {
 		t.Fatalf("default episode download limit = %d, want %d", DefaultMaxEpisodeDownloadSize, int64(3<<30))
@@ -283,23 +342,39 @@ func TestEpisodeRemovesTemporaryFileAfterResponseReadFailure(t *testing.T) {
 }
 
 func TestEpisodeRejectsResponseShorterThanDeclaredHTTPLength(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "audio/ogg")
-		w.Header().Set("Content-Length", "100")
-		_, _ = w.Write([]byte("short audio"))
-	}))
-	defer server.Close()
-	staging := t.TempDir()
+	for _, test := range []struct {
+		name        string
+		bodySize    int
+		contentSize int
+	}{
+		{name: "within inspection buffer", bodySize: 11, contentSize: 100},
+		{name: "after inspection buffer", bodySize: 700, contentSize: 1000},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var reached atomic.Bool
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				reached.Store(true)
+				w.Header().Set("Content-Type", "audio/ogg")
+				w.Header().Set("Content-Length", strconv.Itoa(test.contentSize))
+				_, _ = w.Write(bytes.Repeat([]byte{'a'}, test.bodySize))
+			}))
+			defer server.Close()
+			staging := t.TempDir()
 
-	_, err := EpisodeWithLimit(
-		context.Background(), server.Client(),
-		catalog.Episode{Enclosure: catalog.Enclosure{URL: server.URL, Type: "audio/ogg"}},
-		staging, 1024,
-	)
-	if err == nil {
-		t.Fatal("EpisodeWithLimit() accepted a response shorter than its HTTP Content-Length")
+			_, err := EpisodeWithLimit(
+				context.Background(), server.Client(),
+				catalog.Episode{Enclosure: catalog.Enclosure{URL: server.URL, Type: "audio/ogg", Length: 1}},
+				staging, 2048,
+			)
+			if !reached.Load() {
+				t.Fatal("truncation handler was not reached")
+			}
+			if err == nil || !strings.Contains(err.Error(), io.ErrUnexpectedEOF.Error()) {
+				t.Fatalf("EpisodeWithLimit() error = %v, want HTTP unexpected EOF", err)
+			}
+			assertStagingDirectoryEmpty(t, staging)
+		})
 	}
-	assertStagingDirectoryEmpty(t, staging)
 }
 
 func TestEpisodeRemovesTemporaryFileAfterCancellationDuringResponseRead(t *testing.T) {
@@ -362,10 +437,11 @@ func (*testResponseBody) Close() error { return nil }
 func clientWithTestResponseBody(body io.ReadCloser) *http.Client {
 	return &http.Client{Transport: roundTripperFunc(func(*http.Request) (*http.Response, error) {
 		return &http.Response{
-			StatusCode: http.StatusOK,
-			Status:     "200 OK",
-			Header:     http.Header{"Content-Type": []string{"audio/ogg"}},
-			Body:       body,
+			StatusCode:    http.StatusOK,
+			Status:        "200 OK",
+			Header:        http.Header{"Content-Type": []string{"audio/ogg"}},
+			ContentLength: -1,
+			Body:          body,
 		}, nil
 	})}
 }

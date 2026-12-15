@@ -81,6 +81,55 @@ func TestAcquireEpisodeReportsCacheAndNetworkPhases(t *testing.T) {
 	_ = os.Remove(cached.Path)
 }
 
+func TestDownloadEpisodeRejectsUnrequestedPartialResponseWithoutCachingAndCanRetry(t *testing.T) {
+	var complete atomic.Bool
+	var requests atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		if r.Header.Get("Range") != "" {
+			t.Errorf("unexpected Range request: %q", r.Header.Get("Range"))
+		}
+		w.Header().Set("Content-Type", "audio/ogg")
+		if !complete.Load() {
+			w.Header().Set("Content-Range", "bytes 0-12/100")
+			w.WriteHeader(http.StatusPartialContent)
+			_, _ = w.Write([]byte("partial audio"))
+			return
+		}
+		_, _ = w.Write([]byte("complete audio"))
+	}))
+	defer server.Close()
+
+	episode := catalog.Episode{Title: "Episode", Enclosure: catalog.Enclosure{URL: server.URL, Type: "audio/ogg", Length: 13}}
+	operations := NewWithHostCache(1024, false, t.TempDir(), 1024, nil)
+	staging := t.TempDir()
+	result, unsupported, err := operations.DownloadEpisode(context.Background(), server.Client(), episode, staging)
+	if result.Path != "" || unsupported || err == nil || !strings.Contains(err.Error(), "206 Partial Content") {
+		t.Fatalf("partial DownloadEpisode() = %+v, unsupported=%v, error=%v", result, unsupported, err)
+	}
+	if entries, readErr := os.ReadDir(staging); readErr != nil || len(entries) != 0 {
+		t.Fatalf("staging after rejected response = %v, error=%v", entries, readErr)
+	}
+	if _, found, probeErr := operations.ProbeCache(context.Background(), episode); probeErr != nil || found {
+		t.Fatalf("cache after rejected response found=%v error=%v, want no candidate", found, probeErr)
+	}
+
+	complete.Store(true)
+	retry, unsupported, err := operations.DownloadEpisode(context.Background(), server.Client(), episode, staging)
+	if err != nil || unsupported || retry.Source != deviceport.MediaSourceNetwork {
+		t.Fatalf("complete retry = %+v, unsupported=%v, error=%v", retry, unsupported, err)
+	}
+	if data, readErr := os.ReadFile(retry.Path); readErr != nil || string(data) != "complete audio" {
+		t.Fatalf("retry media = %q, error=%v", data, readErr)
+	}
+	if _, found, probeErr := operations.ProbeCache(context.Background(), episode); probeErr != nil || !found {
+		t.Fatalf("cache after complete retry found=%v error=%v, want candidate", found, probeErr)
+	}
+	if requests.Load() != 2 {
+		t.Fatalf("media requests = %d, want rejected response and successful retry", requests.Load())
+	}
+}
+
 func TestOperationsComposeMetadataAdapters(t *testing.T) {
 	path := t.TempDir() + "/episode.mp3"
 	if err := os.WriteFile(path, []byte("audio"), 0o644); err != nil {
