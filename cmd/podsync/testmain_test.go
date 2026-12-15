@@ -16,31 +16,42 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 	previousHome, hadHome := os.LookupEnv("HOME")
-	if err := os.Setenv("HOME", cacheDirectory); err != nil {
-		_ = os.RemoveAll(cacheDirectory)
-		os.Exit(1)
-	}
 	previousCacheDirectory, hadCacheDirectory := os.LookupEnv("XDG_CACHE_HOME")
-	if err := os.Setenv("XDG_CACHE_HOME", cacheDirectory); err != nil {
+	previousConfigDirectory, hadConfigDirectory := os.LookupEnv("XDG_CONFIG_HOME")
+	restoreEnvironment := func() {
+		if hadConfigDirectory {
+			_ = os.Setenv("XDG_CONFIG_HOME", previousConfigDirectory)
+		} else {
+			_ = os.Unsetenv("XDG_CONFIG_HOME")
+		}
+		if hadCacheDirectory {
+			_ = os.Setenv("XDG_CACHE_HOME", previousCacheDirectory)
+		} else {
+			_ = os.Unsetenv("XDG_CACHE_HOME")
+		}
 		if hadHome {
 			_ = os.Setenv("HOME", previousHome)
 		} else {
 			_ = os.Unsetenv("HOME")
 		}
+	}
+	if err := os.Setenv("HOME", cacheDirectory); err != nil {
+		restoreEnvironment()
+		_ = os.RemoveAll(cacheDirectory)
+		os.Exit(1)
+	}
+	if err := os.Setenv("XDG_CACHE_HOME", cacheDirectory); err != nil {
+		restoreEnvironment()
+		_ = os.RemoveAll(cacheDirectory)
+		os.Exit(1)
+	}
+	if err := os.Setenv("XDG_CONFIG_HOME", filepath.Join(cacheDirectory, "config")); err != nil {
+		restoreEnvironment()
 		_ = os.RemoveAll(cacheDirectory)
 		os.Exit(1)
 	}
 	exitCode := m.Run()
-	if hadCacheDirectory {
-		_ = os.Setenv("XDG_CACHE_HOME", previousCacheDirectory)
-	} else {
-		_ = os.Unsetenv("XDG_CACHE_HOME")
-	}
-	if hadHome {
-		_ = os.Setenv("HOME", previousHome)
-	} else {
-		_ = os.Unsetenv("HOME")
-	}
+	restoreEnvironment()
 	_ = os.RemoveAll(cacheDirectory)
 	os.Exit(exitCode)
 }
