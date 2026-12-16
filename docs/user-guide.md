@@ -31,10 +31,7 @@ This checks podsync's managed files without changing the device.
 For route-specific first-sync instructions, see the
 [README](../README.md#first-sync).
 Sync deletes only paths in the managed-file manifest. It may replace files at
-generated destinations; unrelated paths are left alone. Dry-run does not
-download media or change the device. It still writes the normal host-side log when
-available and, if a temporary-directory parent is configured, may create that
-parent and a per-run directory beneath it before removing the latter.
+generated destinations; unrelated paths are left alone.
 
 Podsync reuses existing podcast audio. Use `--repair-metadata` to inspect
 existing MP3 tags and repair missing fields; new MP3 downloads are tagged
@@ -296,8 +293,8 @@ removed episodes first.
 
 Only the configured number of episodes stays in Trash; older entries beyond
 the limit become eligible for deletion. Enabling Trash can therefore remove
-older managed audio beyond the limit. Review `sync --dry-run` before the first
-sync; it lists Trash additions and files to be deleted.
+older managed audio beyond the limit. Review `sync --dry-run` before syncing
+after changing Trash settings.
 
 Changing `title` renames the playlist without changing its order. If the section
 is removed, podsync keeps the last Trash playlist and its audio. Restore
@@ -338,10 +335,18 @@ Preview changes:
 podsync sync --dry-run
 ```
 
-Review the selected-episode, playlist, Trash-retention, and managed-deletion
-counts, then inspect the listed paths for Trash additions, retained episodes,
-and managed deletions. The preview does not list every selected episode or
-predict downloads versus reuse. Apply the sync only when the plan is acceptable:
+Dry-run reports selected-episode, playlist, Trash-retention, and managed-deletion
+counts, plus Trash-add, Trash-retain, and managed-deletion paths. It previews
+intended playlist, Trash, and managed-file changes without modifying the device,
+but is not a per-episode transfer plan. It does not compare selected episodes
+with existing device media or the host cache to determine download requirements,
+check remote media availability, or download or convert media.
+Actual sync results may differ if conditions change or media acquisition fails.
+The host-side log is still written when available. With a configured temporary
+directory, dry-run may create its parent and a per-run directory, which it
+removes afterward.
+
+Review the reported counts and paths before applying an acceptable plan:
 
 ```bash
 podsync sync

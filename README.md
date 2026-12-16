@@ -189,16 +189,10 @@ Preview the sync:
 "$PODSYNC" sync --device-root "$device_root" --dry-run
 ```
 
-The preview reports selected-episode and playlist counts, Trash-retention and
-managed-deletion counts, and individual Trash-add, Trash-retain, and managed
-deletion paths. It does not enumerate every selected episode or establish which
-episodes will be downloaded versus reused. Dry-run does not apply sync changes
-to the device, but the command can still write its normal host-side diagnostic
-log and create the configured temporary-directory parent if needed, then create
-and remove a per-run temporary directory beneath it.
-
-Review the reported counts and paths before proceeding. When the plan is
-acceptable, apply the sync:
+Review the counts and paths before proceeding. Dry-run summarizes the plan
+without changing the device; it is not a media-acquisition preview. See the
+[user guide](docs/user-guide.md#common-commands) for its limits and host-side
+effects. When the plan is acceptable, apply the sync:
 
 ```bash
 "$PODSYNC" sync --device-root "$device_root"
