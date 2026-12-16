@@ -182,12 +182,10 @@ device_root=/media/ipod # replace with the mounted iPod root
 "$PODSYNC" refresh --device-root "$device_root"
 ```
 
-Preview and review the reported counts, Trash entries, and managed deletion
-paths before applying the sync:
+Preview the sync:
 
 ```bash
 "$PODSYNC" sync --device-root "$device_root" --dry-run
-"$PODSYNC" sync --device-root "$device_root"
 ```
 
 The preview reports selected-episode and playlist counts, Trash-retention and
@@ -197,6 +195,13 @@ episodes will be downloaded versus reused. Dry-run does not apply sync changes
 to the device, but the command can still write its normal host-side diagnostic
 log and create the configured temporary-directory parent if needed, then create
 and remove a per-run temporary directory beneath it.
+
+Review the reported counts and paths before proceeding. When the plan is
+acceptable, apply the sync:
+
+```bash
+"$PODSYNC" sync --device-root "$device_root"
+```
 
 Review the [sync safety and deletion behavior](docs/user-guide.md#safety-model)
 before the first real sync. Only manifest-listed podsync paths are eligible for
