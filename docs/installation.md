@@ -11,7 +11,7 @@ bash install-podsync.sh
 
 Run the same command later to upgrade. The installer places the executable at
 `~/.local/bin/podsync`, creates `~/.local/bin` when needed, and uses the latest
-stable GitHub release. It does not need root privileges, a connected iPod, or
+stable GitHub release. It does not need root privileges, a connected device, or
 interactive input. It never edits shell startup files. If the install directory
 is not on `PATH`, it prints a current-session command and instructions for the
 detected Bash, Zsh, or other shell.
@@ -47,16 +47,17 @@ Linux ARM64 is supported; 32-bit ARM is not a published target. The fixtures
 simulate all four targets and Rosetta detection. This simulation does not
 replace native verification on each architecture. macOS CI runs the fixture
 suite natively; consult the release smoke checks for the native architectures
-tested for a given release.
+tested for a given release. These are host operating-system targets, not a
+Rockbox device compatibility matrix; see the [README](../README.md) for the
+intended device target and hardware qualification.
 
 The script requires Bash 3.2 or newer, `curl`, `tar`, `awk`, `sort`, `cmp`,
 `mkfifo`, `install`, `mkdir`, `mktemp`, `mv`, `cp`, `rm`, `chmod`, `sleep`,
-`id`, `uname`, and the platform SHA-256 utility (`sha256sum` on Linux or
-`shasum` on macOS). `sysctl` is used when available to identify Apple Silicon
-from an Intel-reported Rosetta shell. It does not rely on Linux-only locking or
-archive utilities. Prebuilt podsync binaries include SQLite and require no Go
-toolchain or separate SQLite installation. `ffmpeg` and `ffprobe` are optional
-host tools for video-audio extraction.
+`id`, `uname`, and the platform SHA-256 tool (`sha256sum` on Linux or `shasum`
+on macOS). It uses `sysctl` when available to identify Apple Silicon from a
+Rosetta shell. Prebuilt binaries include SQLite and require no Go toolchain or
+separate SQLite installation. `ffmpeg` and `ffprobe` are optional for video-audio
+extraction.
 
 ## Installer behavior and safety
 
@@ -74,25 +75,22 @@ host tools for video-audio extraction.
   in `checksums.txt`, requires an exact set of regular archive members, streams
   only the executable from the archive, and checks its stable version before
   installation.
-- Version checks run with temporary HOME, XDG config/cache/state/data
-  directories, `TMPDIR`, and working directory. Podsync's `--version` startup
-  also performs read-only discovery of standard device mount locations and
-  opens its invocation log. Under the installer's temporary environment, these
-  checks cannot write into the real host configuration, cache, logs, or device;
-  device discovery only lists mount directories and checks for a regular
-  `Podsync/podsync.db` file.
+- Version checks use temporary HOME, XDG directories, `TMPDIR`, and working
+  directory, so they cannot write to the real host configuration, cache, or
+  logs. Podsync's `--version` search only checks standard user directories for a
+  regular `Podsync/podsync.db`; it does not identify hardware or verify that a
+  matching directory is mounted. The check does not write to the device.
 - The executable is staged in the lock directory, on the destination
   filesystem, then moved atomically into place. A fresh install does not create
   a rollback copy. An upgrade retains one prior executable at
   `~/.local/bin/podsync.previous`; the older backup is not replaced until the
   new executable is verified and installed. Handled signals remove an
   interrupted first install or restore an interrupted upgrade where possible.
-- The installer changes only its executable, the one rollback executable, its
-  installation directories, and its temporary lock/work files. It does not
-  change host or device configuration, diagnostic logs, cached media,
-  subscriptions, playback state, device databases, delivery signatures,
-  managed-file manifests, or generated playlists. It does not mount devices,
-  initialize an iPod, install packages, configure systemd, or start a sync.
+- The installer changes only its executable, the one rollback executable,
+  installation directories, and temporary lock/work files. It does not alter
+  podsync configuration or data, host logs or cache, or device files. It does
+  not mount devices, initialize them, install packages, configure systemd, or
+  start a sync.
 
 The checksum detects corruption relative to the downloaded `checksums.txt`.
 Because both are obtained from the same GitHub release, it does not

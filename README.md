@@ -1,8 +1,9 @@
 # podsync
 
-`podsync` synchronizes configured podcasts to a Rockbox iPod. Podcast state,
-configuration, and generated playlists travel with the device; audio downloads
-are staged temporarily on the host.
+`podsync` syncs configured podcasts and playlists to an iPod running Rockbox.
+Feed configuration and durable podcast state stay on the device; downloads are
+staged temporarily on the host. Compatibility is not verified for every iPod
+model or Rockbox build.
 
 **Development disclosure:** This project is developed with AI-assisted tools,
 including [OpenCode](https://github.com/anomalyco/opencode) and
@@ -10,8 +11,8 @@ including [OpenCode](https://github.com/anomalyco/opencode) and
 remains responsible for the project’s direction, review, and published changes.
 
 Linux is the supported application platform. Experimental macOS CLI binaries
-are also published. Podsync expects the iPod to be mounted already and does not
-mount or eject it.
+are also published. Mount the target device before use; podsync does not mount
+or eject devices.
 
 ## Install
 
@@ -28,8 +29,8 @@ bash "$installer"
 ```
 
 The executable is installed at `$HOME/.local/bin/podsync`. The installer does
-not require root or a connected iPod and does not modify shell startup files. If
-`~/.local/bin` is not on `PATH`, follow the instructions it prints. For the
+not require root or a connected device and does not modify shell startup files.
+If `~/.local/bin` is not on `PATH`, follow the instructions it prints. For the
 current shell, you can also run `export PATH="$HOME/.local/bin:$PATH"`; add that
 line to your shell startup file to use `podsync` in future sessions. The
 commands below use the full executable path; after adding it to `PATH`, you can
@@ -69,7 +70,7 @@ HOST_TEMPLATE="$TEMPLATE_DIR/host.template.toml"
 ```
 
 The release executable prints `podsync` followed by its version (for example,
-`podsync v0.4.0`); the commands above use that versioned release URL so each
+`podsync vX.Y.Z`); the commands above use that versioned release URL so each
 template is checked against the matching release's checksum file. The device
 template is needed for first use. The host template is optional; use it only if
 you want per-computer settings. Continue with
@@ -172,12 +173,12 @@ cp "$HOST_TEMPLATE" "$host_config"
 "$PODSYNC" install-host-config --config "$host_config"
 ```
 
-Mount the iPod normally and set `device_root` to its mount root (for example,
+Mount the device normally and set `device_root` to its mount root (for example,
 `/media/ipod`). Podsync does not mount or eject devices. Explicitly install the
 device configuration and refresh feeds:
 
 ```bash
-device_root=/media/ipod # replace with the mounted iPod root
+device_root=/media/ipod # replace with the mounted device root
 "$PODSYNC" install-device-config --device-root "$device_root" --config "$device_config"
 "$PODSYNC" refresh --device-root "$device_root"
 ```
@@ -205,7 +206,7 @@ acceptable, apply the sync:
 
 Review the [sync safety and deletion behavior](docs/user-guide.md#safety-model)
 before the first real sync. Only manifest-listed podsync paths are eligible for
-deletion; generated destinations can be replaced. The iPod remains the
+deletion; generated destinations can be replaced. The device remains the
 authoritative location for podsync state.
 
 An opt-in video-audio fallback is available for audio-declared feeds whose
@@ -243,36 +244,18 @@ calculate a sync plan
 host-side temporary downloads and processing
   |
   v
-iPod: final audio, playlists, configuration, and podsync database
+device: final audio, playlists, configuration, and podsync database
 ```
 
-The host may lose caches and staging files without losing authoritative
+The host may lose caches and temporary files without losing authoritative
 podcast state.
-
-## Development
-
-Use Go 1.26.0 or later. Run the test suite and static checks:
-
-```bash
-go test -count=1 ./...
-go vet ./...
-```
-
-See [CONTRIBUTING.md](CONTRIBUTING.md) for build, formatting, and development
-instructions.
 
 ## Releases
 
-Releases use semantic-version tags and publish Linux amd64/arm64 and macOS Intel
-and Apple Silicon archives, standalone configuration templates, and (for
-releases containing this feature) the version-independent `install-podsync.sh`
-installer, all covered by SHA-256 checksums. The macOS artifacts are
-experimental CLI builds. Prebuilt binaries include SQLite and require no
-separate Go, C compiler, or SQLite installation. Checksums help detect
-corruption but do not independently authenticate a compromised release source.
-Installation and archive verification instructions are above; detailed release
-notes are on the
-[releases page](https://github.com/HansMontana/podsync/releases).
+GitHub [releases](https://github.com/HansMontana/podsync/releases) contain
+platform archives, configuration templates, checksums, and release notes. See
+the [installation guide](docs/installation.md) for platform and verification
+details. Development instructions are in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 

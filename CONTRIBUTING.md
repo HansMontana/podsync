@@ -13,7 +13,7 @@ git diff --check
 ```
 
 The standard tests use synthetic data and temporary directories; they do not
-require a mounted iPod or live podcast feeds. The live-feed workflow is
+require a mounted device or live podcast feeds. The live-feed workflow is
 opt-in, makes external network requests, and uses `PODSYNC_REAL_FEEDS` as a
 test-only opt-in (it is not a podsync runtime setting):
 
@@ -40,7 +40,7 @@ prerelease suffixes, or build metadata. The release workflow checks this format.
 Podsync is currently pre-1.0. While the major version is `0`, use patch releases
 for compatible fixes and increment the minor version for new features or
 breaking changes. Treat the CLI, TOML configuration, supported platforms, and
-persisted iPod state as compatibility concerns. Explain breaking changes and
+persisted device state as compatibility concerns. Explain breaking changes and
 required migrations in the release notes. Reaching `1.0.0` is an explicit
 stability commitment; after that, use major versions for breaking changes,
 minor versions for backward-compatible features, and patch versions for

@@ -13,3 +13,6 @@ and the resulting `database.ipodmini2g` binary, run at the fixture root with a
 `.rockbox/database.ignore` file. The `.tcd.b64` files are the resulting
 `database_idx.tcd` and `database_4.tcd` contents encoded as text so the small
 binary fixtures can be reviewed and reproduced in tests.
+
+This fixture tests TagCache parsing; it does not establish physical device or
+firmware compatibility.
