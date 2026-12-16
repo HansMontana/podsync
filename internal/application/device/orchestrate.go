@@ -456,8 +456,10 @@ func syncEpisodeBatch(ctx context.Context, client *http.Client, stagingDir, devi
 			return false, fmt.Errorf("save pending output ownership: %w", err)
 		}
 	}
-	keep = appendUniquePaths(keep, options.PreservePaths)
-	keep = excludeCopyDestinations(keep, copies)
+	keep = excludeCopyDestinations(appendUniquePaths(keep, options.PreservePaths), copies)
+	if final {
+		planPlaylists = retainManagedPathsInManifest(planPlaylists, appendUniquePaths(options.PreservePaths, keep))
+	}
 	plan, err := options.Files.BuildFilePlan(managed, copies, planPlaylists, keep)
 	if err != nil {
 		return false, fmt.Errorf("build episode sync plan with preserved paths: %w", err)

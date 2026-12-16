@@ -99,11 +99,15 @@ func preserveUnavailableFeedPlaylists(
 		}
 		needsPreservation := false
 		ambiguousMembership := false
+		sectionCounts := make(map[string]int, len(plan.groups))
+		for _, group := range plan.groups {
+			sectionCounts[group.logicalID]++
+		}
 		for _, group := range plan.groups {
 			source := sourceForLogical(cfg, group.logicalID)
 			if _, missing := missingSources[source]; missing {
 				needsPreservation = true
-				if logicalFeedCountForSource(cfg, source) > 1 {
+				if logicalFeedCountForSource(cfg, source) > 1 || sectionCounts[group.logicalID] > 1 {
 					ambiguousMembership = true
 				}
 			}
