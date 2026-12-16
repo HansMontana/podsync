@@ -13,6 +13,7 @@ import (
 	devicefs "github.com/HansMontana/podsync/internal/adapters/devicefs"
 	"github.com/HansMontana/podsync/internal/adapters/hostconfig"
 	"github.com/HansMontana/podsync/internal/adapters/media"
+	"github.com/HansMontana/podsync/internal/adapters/tomlconfig"
 	"github.com/HansMontana/podsync/internal/domain/catalog"
 	"github.com/HansMontana/podsync/internal/domain/curation"
 )
@@ -390,6 +391,16 @@ func TestUpdatePreservesAmbiguousBriefingThroughMediaFailureAndRecovers(t *testi
 	if err := layout.SaveMediaSignatures(map[string]string{replacementPath: "old-media-signature"}); err != nil {
 		t.Fatal(err)
 	}
+	// The old managed files were written while "first" owned the shared
+	// source's physical directory. Reordering the logical feeds changes the
+	// current owner before the failed refresh.
+	cfg.Feeds[0], cfg.Feeds[1] = cfg.Feeds[1], cfg.Feeds[0]
+	writeDeviceConfigFixture(t, configPath, cfg)
+	installDeviceConfigForTest(t, root, configPath)
+	installedConfig, configErr := tomlconfig.Load(layout.ConfigPath())
+	if configErr != nil || installedConfig.Feeds[0].ID != "later" {
+		t.Fatalf("installed config order = %+v, error %v; want later partition first", installedConfig.Feeds, configErr)
+	}
 	settings := hostconfig.Default()
 	settings.Cache.MaxSizeMiB = 0
 	update := func() error {
@@ -418,7 +429,7 @@ func TestUpdatePreservesAmbiguousBriefingThroughMediaFailureAndRecovers(t *testi
 		t.Fatalf("repeated section track count = %d, want 2: %q", strings.Count(string(gotBriefing), "previous-later-one.mp3"), gotBriefing)
 	}
 	gotIndividual, err := os.ReadFile(filepath.Join(root, "Playlists", "Later partition.m3u8"))
-	if err != nil || !strings.Contains(string(gotIndividual), "Previous later partition") {
+	if err != nil || !strings.Contains(string(gotIndividual), "Previous later partition") || !strings.Contains(string(gotIndividual), "../Podcasts/first/previous-later-one.mp3") {
 		t.Fatalf("individual later-partition playlist was not preserved: %q, error %v", gotIndividual, err)
 	}
 	expectedBriefing := strings.Replace(string(previousPlaylists["Playlists/Daily.m3u8"]),

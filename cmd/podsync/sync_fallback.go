@@ -28,6 +28,7 @@ type playlistFallbackGroup struct {
 	selected  []catalog.Episode
 	ordered   []catalog.Episode
 	previous  map[string]struct{}
+	preserved []playlists.Track // Reconstructed tracks retained if another section fails acquisition.
 }
 
 func previousPlaylistPaths(root, relative string, managed map[string]struct{}, files deviceport.DeviceFiles) (map[string]struct{}, error) {
@@ -169,6 +170,7 @@ func addPreviouslyListedFallbacks(
 				}
 				tracks = append(tracks, playlists.Track{Episode: episode, Path: path.Join("..", relative)})
 			}
+			tracks = append(tracks, group.preserved...)
 		}
 		if !changed {
 			continue

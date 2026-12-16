@@ -140,7 +140,8 @@ func preserveUnavailableFeedPlaylists(
 			continue
 		}
 		var tracks []playlists.Track
-		for _, group := range plan.groups {
+		for groupIndex := range plan.groups {
+			group := &plan.groups[groupIndex]
 			if _, missing := missingSources[sourceForLogical(cfg, group.logicalID)]; missing {
 				candidates := previous[group.logicalID]
 				limit := group.limit
@@ -148,6 +149,7 @@ func preserveUnavailableFeedPlaylists(
 					limit = len(candidates)
 				}
 				for _, track := range candidates[:limit] {
+					group.preserved = append(group.preserved, track)
 					tracks = append(tracks, track)
 					mediaPath := strings.TrimPrefix(track.Path, "../")
 					protected = appendUnique(protected, mediaPath)
@@ -180,12 +182,13 @@ func logicalFeedCountForSource(cfg curation.Config, source string) int {
 }
 
 func mediaDirectoriesForSource(cfg curation.Config, source string) map[string]struct{} {
+	directories := make(map[string]struct{})
 	for _, logical := range cfg.Feeds {
 		if logical.Source == source {
-			return map[string]struct{}{logical.ID: {}}
+			directories[logical.ID] = struct{}{}
 		}
 	}
-	return nil
+	return directories
 }
 
 func mediaDirectoriesForBriefing(cfg curation.Config, briefing curation.Briefing) map[string]struct{} {
