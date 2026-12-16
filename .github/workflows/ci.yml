@@ -68,6 +68,26 @@ jobs:
       - name: Run go vet
         run: go vet ./...
 
+  race:
+    name: Race detector / linux-amd64
+    runs-on: ubuntu-24.04
+    env:
+      CGO_ENABLED: 1
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Run race-instrumented tests
+        run: go test -race -count=1 ./...
+
   installer:
     name: Installer (${{ matrix.target }})
     runs-on: ${{ matrix.os }}
@@ -155,7 +175,7 @@ jobs:
   # Keep this check name: main requires the `test` status context.
   test:
     name: test
-    needs: [format, native, installer]
+    needs: [format, native, race, installer]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     steps:
@@ -163,10 +183,11 @@ jobs:
         env:
           FORMAT_RESULT: ${{ needs.format.result }}
           NATIVE_RESULT: ${{ needs.native.result }}
+          RACE_RESULT: ${{ needs.race.result }}
           INSTALLER_RESULT: ${{ needs.installer.result }}
         run: |
-          if [[ "$FORMAT_RESULT" != success || "$NATIVE_RESULT" != success || "$INSTALLER_RESULT" != success ]]; then
-            printf 'CI did not pass: format=%s native=%s installer=%s\n' \
-              "$FORMAT_RESULT" "$NATIVE_RESULT" "$INSTALLER_RESULT" >&2
+          if [[ "$FORMAT_RESULT" != success || "$NATIVE_RESULT" != success || "$RACE_RESULT" != success || "$INSTALLER_RESULT" != success ]]; then
+            printf 'CI did not pass: format=%s native=%s race=%s installer=%s\n' \
+              "$FORMAT_RESULT" "$NATIVE_RESULT" "$RACE_RESULT" "$INSTALLER_RESULT" >&2
             exit 1
           fi
