@@ -27,6 +27,7 @@ type EpisodeSyncOptions struct {
 	PathReplacements    map[string]string
 	RetainedPaths       map[string]struct{}
 	PreservePaths       []string
+	PreservePlaylists   []PlaylistFile
 	BeforeFilePlan      func() error // Runs before each batch applies its device file plan.
 	BeforeFinalFilePlan func() error // Runs once before the complete playlists and deletions are applied.
 	PartialPlan         func(map[string]catalog.Episode, []PlaylistFile, []string) ([]PlaylistFile, []string, error)
@@ -427,7 +428,7 @@ func syncEpisodeBatch(ctx context.Context, client *http.Client, stagingDir, devi
 		reconcileSkippedEpisodePaths(options, skipped, retained)
 	}
 	keep = appendUniquePaths(keep, retained)
-	planPlaylists := filterSkippedPlaylists(playlists, skipped, retained, options.PathReplacements)
+	planPlaylists := filterSkippedPlaylists(playlists, skipped, retained, options.PathReplacements, options.PreservePlaylists, final)
 	if final && len(result.Failures) > 0 && options.PartialPlan != nil {
 		unavailable := make(map[string]catalog.Episode, len(result.Failures))
 		for _, failure := range result.Failures {
@@ -440,6 +441,7 @@ func syncEpisodeBatch(ctx context.Context, client *http.Client, stagingDir, devi
 			if err != nil {
 				return false, fmt.Errorf("reconcile partial episode plan: %w", err)
 			}
+			planPlaylists = restorePreservedPlaylists(planPlaylists, options.PreservePlaylists)
 		}
 	}
 	if len(copies) > 0 {
@@ -455,6 +457,7 @@ func syncEpisodeBatch(ctx context.Context, client *http.Client, stagingDir, devi
 		}
 	}
 	keep = appendUniquePaths(keep, options.PreservePaths)
+	keep = excludeCopyDestinations(keep, copies)
 	plan, err := options.Files.BuildFilePlan(managed, copies, planPlaylists, keep)
 	if err != nil {
 		return false, fmt.Errorf("build episode sync plan with preserved paths: %w", err)

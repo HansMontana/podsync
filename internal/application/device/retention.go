@@ -78,9 +78,12 @@ func appendManagedManifestPaths(content []byte, retained []string) []byte {
 	return []byte(strings.Join(lines, "\n") + "\n")
 }
 
-func filterSkippedPlaylists(playlists []PlaylistFile, skipped map[string]struct{}, retained []string, replacements map[string]string) []PlaylistFile {
+func filterSkippedPlaylists(playlists []PlaylistFile, skipped map[string]struct{}, retained []string, replacements map[string]string, preserved []PlaylistFile, final bool) []PlaylistFile {
 	if len(skipped) == 0 && len(retained) == 0 {
 		if len(replacements) == 0 {
+			if final {
+				return restorePreservedPlaylists(playlists, preserved)
+			}
 			return playlists
 		}
 	}
@@ -126,5 +129,45 @@ func filterSkippedPlaylists(playlists []PlaylistFile, skipped map[string]struct{
 		}
 		filtered[i].Content = []byte(strings.Join(kept, "\n"))
 	}
+	if final {
+		filtered = restorePreservedPlaylists(filtered, preserved)
+	}
 	return filtered
+}
+
+func restorePreservedPlaylists(playlists, preserved []PlaylistFile) []PlaylistFile {
+	result := append([]PlaylistFile(nil), playlists...)
+	for _, keep := range preserved {
+		found := false
+		for i := range result {
+			if result[i].Relative != keep.Relative {
+				continue
+			}
+			result[i].Content = append([]byte(nil), keep.Content...)
+			found = true
+			break
+		}
+		if !found {
+			keep.Content = append([]byte(nil), keep.Content...)
+			result = append(result, keep)
+		}
+	}
+	return result
+}
+
+func excludeCopyDestinations(paths []string, copies []FileCopy) []string {
+	if len(paths) == 0 || len(copies) == 0 {
+		return paths
+	}
+	destinations := make(map[string]struct{}, len(copies))
+	for _, copy := range copies {
+		destinations[copy.Relative] = struct{}{}
+	}
+	result := make([]string, 0, len(paths))
+	for _, relative := range paths {
+		if _, replaced := destinations[relative]; !replaced {
+			result = append(result, relative)
+		}
+	}
+	return result
 }

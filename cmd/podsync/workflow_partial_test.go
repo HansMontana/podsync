@@ -255,92 +255,228 @@ func TestUpdatePreservesUnavailableFeedPlaylistWhileSyncingSuccessfulFeeds(t *te
 	}
 }
 
-func TestUpdateKeepsPriorPlayablePlaylistEntriesAfterTemporaryFailure(t *testing.T) {
-	includeNewest := false
-	failNewest := false
+func TestUpdatePreservesAmbiguousBriefingThroughMediaFailureAndRecovers(t *testing.T) {
+	sharedAvailable := false
+	otherAvailable := false
+	failedMediaAvailable := false
+	replacementRequests := 0
 	var server *httptest.Server
 	server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/feed.xml" {
-			_, _ = fmt.Fprintf(w, `<rss><channel><title>News</title>%s<item><title>Older one</title><guid>old-one</guid><pubDate>Fri, 02 Jan 2026 00:00:00 GMT</pubDate><enclosure url="%s/media/old-one" type="audio/ogg"/></item><item><title>Older two</title><guid>old-two</guid><pubDate>Thu, 01 Jan 2026 00:00:00 GMT</pubDate><enclosure url="%s/media/old-two" type="audio/ogg"/></item></channel></rss>`, func() string {
-				if includeNewest {
-					return fmt.Sprintf(`<item><title>Newest</title><guid>newest</guid><pubDate>Sat, 03 Jan 2026 00:00:00 GMT</pubDate><enclosure url="%s/media/newest" type="audio/ogg"/></item>`, server.URL)
-				}
-				return ""
-			}(), server.URL, server.URL)
-			return
+		switch r.URL.Path {
+		case "/shared.xml":
+			if !sharedAvailable {
+				http.Error(w, "temporarily unavailable", http.StatusServiceUnavailable)
+				return
+			}
+			_, _ = fmt.Fprintf(w, `<rss><channel><title>Shared</title><item><title>Recovered later partition</title><guid>shared-recovered</guid><enclosure url="%s/shared-recovered.mp3" type="audio/mpeg"/></item></channel></rss>`, server.URL)
+		case "/other.xml":
+			if !otherAvailable {
+				http.Error(w, "temporarily unavailable", http.StatusServiceUnavailable)
+				return
+			}
+			_, _ = fmt.Fprintf(w, `<rss><channel><title>Other</title><item><title>Recovered other source</title><guid>other-recovered</guid><enclosure url="%s/other-recovered.mp3" type="audio/mpeg"/></item></channel></rss>`, server.URL)
+		case "/independent.xml":
+			_, _ = fmt.Fprintf(w, `<rss><channel><title>Independent</title>
+			<item><title>Failed acquisition</title><guid>independent-failed</guid><pubDate>Sat, 03 Jan 2026 00:00:00 GMT</pubDate><enclosure url="%s/failed.mp3" type="audio/mpeg"/></item>
+			<item><title>Replacement episode</title><guid>independent-replace</guid><pubDate>Fri, 02 Jan 2026 00:00:00 GMT</pubDate><enclosure url="%s/replacement.mp3" type="audio/mpeg"/></item>
+			<item><title>Independent success</title><guid>independent-success</guid><pubDate>Thu, 01 Jan 2026 00:00:00 GMT</pubDate><enclosure url="%s/success.mp3" type="audio/mpeg"/></item>
+			</channel></rss>`, server.URL, server.URL, server.URL)
+		case "/failed.mp3":
+			if !failedMediaAvailable {
+				http.Error(w, "temporarily unavailable", http.StatusServiceUnavailable)
+				return
+			}
+			_, _ = w.Write([]byte("recovered audio"))
+		case "/replacement.mp3":
+			replacementRequests++
+			_, _ = w.Write([]byte("replacement audio"))
+		case "/success.mp3":
+			_, _ = w.Write([]byte("independent audio"))
+		case "/shared-recovered.mp3":
+			_, _ = w.Write([]byte("shared audio"))
+		case "/other-recovered.mp3":
+			_, _ = w.Write([]byte("other audio"))
+		default:
+			http.NotFound(w, r)
 		}
-		if r.URL.Path == "/media/newest" && failNewest {
-			http.Error(w, "temporarily unavailable", http.StatusServiceUnavailable)
-			return
-		}
-		w.Header().Set("Content-Type", "audio/ogg")
-		_, _ = w.Write([]byte("audio"))
 	}))
 	defer server.Close()
 
+	cfg := curation.Config{
+		Sources: []curation.SourceFeed{
+			{ID: "shared", URL: server.URL + "/shared.xml"},
+			{ID: "independent", URL: server.URL + "/independent.xml"},
+			{ID: "other", URL: server.URL + "/other.xml"},
+		},
+		Feeds: []curation.LogicalFeed{
+			{ID: "first", Title: "First partition", Source: "shared", Order: curation.NewestFirst},
+			{ID: "later", Title: "Later partition", Source: "shared", Order: curation.NewestFirst, Filter: curation.Filter{TitleContains: "later"}},
+			{ID: "independent", Title: "Independent", Source: "independent", Order: curation.NewestFirst},
+			{ID: "other", Title: "Other", Source: "other", Order: curation.NewestFirst},
+		},
+		Briefings: []curation.Briefing{{ID: "daily", Title: "Daily", Sections: []curation.BriefingSection{
+			{Feed: "later", Order: curation.NewestFirst, Limit: 2},
+			{Feed: "later", Order: curation.NewestFirst, Limit: 2},
+			{Feed: "other", Order: curation.NewestFirst, Limit: 2},
+			{Feed: "independent", Order: curation.NewestFirst, Limit: 3},
+		}}},
+	}
 	root := t.TempDir()
 	configPath := filepath.Join(t.TempDir(), "device-config.toml")
-	cfg := curation.Config{
-		Sources:   []curation.SourceFeed{{ID: "news", URL: server.URL + "/feed.xml"}},
-		Feeds:     []curation.LogicalFeed{{ID: "news", Title: "News", Source: "news", Order: curation.NewestFirst, Limit: 2}},
-		Briefings: []curation.Briefing{{ID: "daily", Title: "Daily", Sections: []curation.BriefingSection{{Feed: "news", Order: curation.NewestFirst, Limit: 2}}}},
-		Trash:     &curation.TrashConfig{Limit: 2},
-	}
 	writeDeviceConfigFixture(t, configPath, cfg)
 	installDeviceConfigForTest(t, root, configPath)
-	update := func() error { return runWithHTTPClient([]string{"update", "-device-root", root}, server.Client()) }
-	if err := update(); err != nil {
-		t.Fatalf("initial update failed: %v", err)
-	}
 
-	includeNewest, failNewest = true, true
-	err := update()
-	if err == nil || commandExitCode(err) != 2 || !strings.Contains(err.Error(), "selected episodes unavailable") {
-		t.Fatalf("partial update error = %v, want episode-local partial completion", err)
+	resolver := media.Resolver{1: "first", 2: "independent"}
+	replacementEpisode := catalog.Episode{
+		FeedID: 2, GUID: "independent-replace", Title: "Replacement episode",
+		PublishedAt: time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC),
+		Enclosure:   catalog.Enclosure{URL: server.URL + "/replacement.mp3", Type: "audio/mpeg"},
 	}
-	resolver := media.Resolver{1: "news"}
-	oldOne := resolver.RelativePathFor(catalog.Episode{FeedID: 1, GUID: "old-one", Title: "Older one", PublishedAt: time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC), Enclosure: catalog.Enclosure{URL: server.URL + "/media/old-one", Type: "audio/ogg"}})
-	oldTwo := resolver.RelativePathFor(catalog.Episode{FeedID: 1, GUID: "old-two", Title: "Older two", PublishedAt: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), Enclosure: catalog.Enclosure{URL: server.URL + "/media/old-two", Type: "audio/ogg"}})
-	newest := resolver.RelativePathFor(catalog.Episode{FeedID: 1, GUID: "newest", Title: "Newest", PublishedAt: time.Date(2026, 1, 3, 0, 0, 0, 0, time.UTC), Enclosure: catalog.Enclosure{URL: server.URL + "/media/newest", Type: "audio/ogg"}})
-	for _, name := range []string{"News.m3u8", "Daily.m3u8"} {
-		playlist, readErr := os.ReadFile(filepath.Join(root, "Playlists", name))
-		if readErr != nil {
-			t.Fatal(readErr)
+	replacementPath := resolver.RelativePathFor(replacementEpisode)
+	previousPaths := []string{
+		"Podcasts/first/previous-later-one.mp3",
+		"Podcasts/first/previous-later-two.mp3",
+		"Podcasts/independent/previous-independent.mp3",
+		"Podcasts/other/previous-other.mp3",
+		replacementPath,
+	}
+	unrelatedMedia := "Podcasts/unrelated/old.mp3"
+	previousPlaylists := map[string][]byte{
+		"Playlists/Later partition.m3u8": []byte("#EXTM3U\n#EXTINF:60,Previous later partition\n../Podcasts/first/previous-later-one.mp3\n"),
+		"Playlists/Other.m3u8":           []byte("#EXTM3U\n#EXTINF:60,Previous other source\n../Podcasts/other/previous-other.mp3\n"),
+		"Playlists/Daily.m3u8": []byte("#EXTM3U\n" +
+			"#EXTINF:60,Previous later one\n../Podcasts/first/previous-later-one.mp3\n" +
+			"#EXTINF:60,Previous later two\n../Podcasts/first/previous-later-two.mp3\n" +
+			"#EXTINF:60,Repeated later one\n../Podcasts/first/previous-later-one.mp3\n" +
+			"#EXTINF:60,Previous other source\n../Podcasts/other/previous-other.mp3\n" +
+			"#EXTINF:60,Previous independent\n../Podcasts/independent/previous-independent.mp3\n" +
+			"#EXTINF:60,Replacement episode\n../" + replacementPath + "\n" +
+			"#EXTINF:60,Unrelated managed media\n../" + unrelatedMedia + "\n" +
+			"#EXTINF:60,Unowned media\n../Podcasts/first/unowned.mp3\n" +
+			"#EXTINF:60,Traversal media\n../Podcasts/../outside.mp3\n" +
+			"#EXTINF:60,Invalid relative media\nPodcasts/first/previous-later-one.mp3\n"),
+	}
+	for _, relative := range append(append([]string(nil), previousPaths...), "Podcasts/first/unowned.mp3", unrelatedMedia) {
+		fullPath := filepath.Join(root, filepath.FromSlash(relative))
+		if err := os.MkdirAll(filepath.Dir(fullPath), 0o755); err != nil {
+			t.Fatal(err)
 		}
-		if !strings.Contains(string(playlist), oldOne) || !strings.Contains(string(playlist), oldTwo) || strings.Contains(string(playlist), newest) {
-			t.Errorf("partial playlist %s = %q; want prior playable entries and no unavailable episode", name, playlist)
+		content := []byte("previous managed audio")
+		if relative == replacementPath {
+			content = []byte("old replacement audio")
+		}
+		if err := os.WriteFile(fullPath, content, 0o644); err != nil {
+			t.Fatal(err)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(oldTwo))); err != nil {
-		t.Fatalf("previously playable fallback was removed: %v", err)
+	for relative, content := range previousPlaylists {
+		fullPath := filepath.Join(root, filepath.FromSlash(relative))
+		if err := os.MkdirAll(filepath.Dir(fullPath), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(fullPath, content, 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
-	manifest, err := os.ReadFile(filepath.Join(root, "Podsync", "managed-files.txt"))
-	if err != nil || !strings.Contains(string(manifest), oldTwo) || strings.Contains(string(manifest), newest) {
-		t.Fatalf("manifest after partial update = %q, error %v", manifest, err)
-	}
-	trashPlaylist, err := os.ReadFile(filepath.Join(root, "Playlists", "Trash.m3u8"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(trashPlaylist), oldTwo) {
-		t.Fatalf("fallback episode remains in Trash playlist: %q", trashPlaylist)
+	managed := append([]string(nil), previousPaths...)
+	managed = append(managed, unrelatedMedia)
+	for relative := range previousPlaylists {
+		managed = append(managed, relative)
 	}
 	layout := devicefs.Layout{Root: root}
-	trashState, err := layout.LoadTrashState()
+	if err := os.WriteFile(layout.ManifestPath(), []byte(manifestContent(managed)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := layout.SaveMediaSignatures(map[string]string{replacementPath: "old-media-signature"}); err != nil {
+		t.Fatal(err)
+	}
+	settings := hostconfig.Default()
+	settings.Cache.MaxSizeMiB = 0
+	update := func() error {
+		return runWithSettings([]string{"update", "-device-root", root}, server.Client(), settings)
+	}
+
+	err := update()
+	if err == nil || commandExitCode(err) != 2 || !strings.Contains(err.Error(), "refresh feed") {
+		t.Fatalf("mixed-failure update error = %v, want partial feed and media failures", err)
+	}
+	gotBriefing, err := os.ReadFile(filepath.Join(root, "Playlists", "Daily.m3u8"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, entry := range trashState.Entries {
-		if entry.Relative == oldTwo {
-			t.Fatalf("fallback episode remains in committed Trash state: %+v", trashState)
+	if strings.Contains(string(gotBriefing), "Unowned media") || strings.Contains(string(gotBriefing), "unowned.mp3") {
+		t.Fatalf("preserved briefing adopted unowned media: %q", gotBriefing)
+	}
+	for _, want := range []string{
+		"Previous later one", "Previous later two", "Repeated later one", "Previous other source", "Previous independent", "Replacement episode",
+	} {
+		if !strings.Contains(string(gotBriefing), want) {
+			t.Errorf("preserved briefing omitted %q: %q", want, gotBriefing)
 		}
 	}
-
-	failNewest = false
-	if err := update(); err != nil {
-		t.Fatalf("subsequent update did not recover unavailable episode: %v", err)
+	if strings.Count(string(gotBriefing), "previous-later-one.mp3") != 2 {
+		t.Fatalf("repeated section track count = %d, want 2: %q", strings.Count(string(gotBriefing), "previous-later-one.mp3"), gotBriefing)
 	}
-	if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(newest))); err != nil {
-		t.Fatalf("previously unavailable episode was not retried: %v", err)
+	gotIndividual, err := os.ReadFile(filepath.Join(root, "Playlists", "Later partition.m3u8"))
+	if err != nil || !strings.Contains(string(gotIndividual), "Previous later partition") {
+		t.Fatalf("individual later-partition playlist was not preserved: %q, error %v", gotIndividual, err)
+	}
+	expectedBriefing := strings.Replace(string(previousPlaylists["Playlists/Daily.m3u8"]),
+		"#EXTINF:60,Unrelated managed media\n../"+unrelatedMedia+"\n"+
+			"#EXTINF:60,Unowned media\n../Podcasts/first/unowned.mp3\n"+
+			"#EXTINF:60,Traversal media\n../Podcasts/../outside.mp3\n"+
+			"#EXTINF:60,Invalid relative media\nPodcasts/first/previous-later-one.mp3\n", "", 1)
+	if string(gotBriefing) != expectedBriefing {
+		t.Fatalf("preserved briefing sequence = %q, want validated prior sequence %q", gotBriefing, expectedBriefing)
+	}
+	for _, relative := range previousPaths {
+		if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(relative))); err != nil {
+			t.Errorf("previous managed media %q was not retained: %v", relative, err)
+		}
+	}
+	if data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(replacementPath))); err != nil || !strings.Contains(string(data), "replacement audio") {
+		t.Errorf("valid replacement at protected path = %q, error %v", data, err)
+	}
+	if replacementRequests != 1 {
+		t.Fatalf("replacement media requests = %d, want one successful replacement", replacementRequests)
+	}
+	if data, err := os.ReadFile(filepath.Join(root, "Playlists", "Independent.m3u8")); err != nil || !strings.Contains(string(data), "Independent success") || strings.Contains(string(data), "Failed acquisition") {
+		t.Errorf("independent playlist did not retain successful sync while omitting failed media: %q, error %v", data, err)
+	}
+	manifest, err := os.ReadFile(layout.ManifestPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, relative := range previousPaths {
+		if !strings.Contains(string(manifest), relative) {
+			t.Errorf("managed manifest lost retained media %q: %q", relative, manifest)
+		}
+	}
+	if strings.Contains(string(manifest), "unowned.mp3") || strings.Contains(string(manifest), unrelatedMedia) {
+		t.Fatalf("managed manifest retained unowned or unrelated media: %q", manifest)
+	}
+	signatures, err := layout.LoadMediaSignatures()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if signatures[replacementPath] == "old-media-signature" || signatures[replacementPath] == "" {
+		t.Fatalf("replacement signature = %q, want signature for stored replacement media", signatures[replacementPath])
+	}
+
+	sharedAvailable = true
+	otherAvailable = true
+	failedMediaAvailable = true
+	if err := update(); err != nil {
+		t.Fatalf("subsequent successful update did not recover: %v", err)
+	}
+	if replacementRequests != 1 {
+		t.Fatalf("successful recovery redownloaded already replaced media: requests = %d", replacementRequests)
+	}
+	recovered, err := os.ReadFile(filepath.Join(root, "Playlists", "Daily.m3u8"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(string(recovered), "#EXTINF:0,Recovered later partition\n") != 2 || !strings.Contains(string(recovered), "Failed acquisition") || !strings.Contains(string(recovered), "Recovered other source") {
+		t.Fatalf("briefing did not resume normal generation after recovery: %q", recovered)
 	}
 }

@@ -152,6 +152,48 @@ func TestEpisodesPreservesSourceSignatureForSkippedSamePathReplacement(t *testin
 	}
 }
 
+func TestEpisodesRestoresPreservedPlaylistAfterPathReplacementFiltering(t *testing.T) {
+	root := t.TempDir()
+	oldPath := "Podcasts/news/previous.mp3"
+	newPath := "Podcasts/news/replacement.m4a"
+	playlistPath := "Playlists/Daily.m3u8"
+	fullMediaPath := filepath.Join(root, filepath.FromSlash(oldPath))
+	if err := os.MkdirAll(filepath.Dir(fullMediaPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(fullMediaPath, []byte("previous playable media"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	previous := PlaylistFile{
+		Relative: playlistPath,
+		Content:  []byte("#EXTM3U\n#EXTINF:60,Previous episode\n../" + oldPath + "\n"),
+	}
+	playlists := []PlaylistFile{
+		{Relative: playlistPath, Content: []byte("#EXTM3U\n#EXTINF:60,Current replacement\n../" + oldPath + "\n")},
+		{Relative: "Podsync/managed-files.txt", Content: []byte(oldPath + "\n" + playlistPath + "\n")},
+	}
+	options := EpisodeSyncOptions{
+		MediaOps:          realMediaOperations(),
+		Files:             realDeviceFiles(),
+		PathReplacements:  map[string]string{oldPath: newPath},
+		PreservePaths:     []string{oldPath},
+		PreservePlaylists: []PlaylistFile{previous},
+	}
+	if err := Episodes(context.Background(), http.DefaultClient, t.TempDir(), root, nil, playlists, []string{oldPath, playlistPath}, media.Resolver{1: "news"}, options); err != nil {
+		t.Fatalf("Episodes() returned error: %v", err)
+	}
+	data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(playlistPath)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != string(previous.Content) {
+		t.Fatalf("preserved playlist = %q, want %q", data, previous.Content)
+	}
+	if _, err := os.Stat(fullMediaPath); err != nil {
+		t.Fatalf("previous managed media was not retained: %v", err)
+	}
+}
+
 func TestChunkedEpisodesDoNotRetainMissingPathsForSkippedEpisodes(t *testing.T) {
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/video" {
