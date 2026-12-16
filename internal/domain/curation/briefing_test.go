@@ -1,6 +1,7 @@
 package curation
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -132,4 +133,42 @@ func TestBuildFiltersConsumedEpisodesWithinBriefingWindowWithoutBackfill(t *test
 	if len(plan.Episodes) != 2 || plan.Episodes[0].GUID != "newest" || plan.Episodes[1].GUID != "third" {
 		t.Fatalf("got plan episodes %+v", plan.Episodes)
 	}
+}
+
+func TestSelectBriefingSectionSeparatesWindowSelectionAndRecoveryCandidates(t *testing.T) {
+	cfg := Config{
+		Sources: []SourceFeed{{ID: "one", URL: "https://example.com/one.xml"}},
+		Feeds:   []LogicalFeed{{ID: "first", Source: "one", Order: NewestFirst}},
+	}
+	newest := catalog.Episode{FeedID: 1, GUID: "newest", PublishedAt: time.Date(2026, 9, 4, 0, 0, 0, 0, time.UTC)}
+	second := catalog.Episode{FeedID: 1, GUID: "second", PublishedAt: time.Date(2026, 9, 3, 0, 0, 0, 0, time.UTC)}
+	third := catalog.Episode{FeedID: 1, GUID: "third", PublishedAt: time.Date(2026, 9, 2, 0, 0, 0, 0, time.UTC)}
+	oldest := catalog.Episode{FeedID: 1, GUID: "oldest", PublishedAt: time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)}
+	state := playback.State{Known: true, PlayCount: 1, LogKnown: true, LogCompleted: false}
+	states := map[string]playback.State{newest.IdentityKey(): state}
+	section := BriefingSection{Feed: "first", Order: NewestFirst, Limit: 3, UnplayedOnly: true}
+
+	selection, err := SelectBriefingSection(cfg, catalog.Catalog{
+		Feeds:    []catalog.Feed{{ID: 1, URL: "https://example.com/one.xml"}},
+		Episodes: []catalog.Episode{oldest, third, newest, second},
+	}, section, states)
+	if err != nil {
+		t.Fatalf("SelectBriefingSection() returned error: %v", err)
+	}
+	if state.Played() || !state.Consumed() {
+		t.Fatalf("test playback state Played/Consumed = %v/%v, want false/true", state.Played(), state.Consumed())
+	}
+	assertGUIDs := func(name string, episodes []catalog.Episode, want ...string) {
+		t.Helper()
+		got := make([]string, len(episodes))
+		for i, episode := range episodes {
+			got[i] = episode.GUID
+		}
+		if strings.Join(got, ",") != strings.Join(want, ",") {
+			t.Errorf("%s GUIDs = %v, want %v", name, got, want)
+		}
+	}
+	assertGUIDs("ordered window", selection.Window, "newest", "second", "third")
+	assertGUIDs("window selection", selection.Selected, "second", "third")
+	assertGUIDs("broader recovery candidates", selection.Eligible, "second", "third", "oldest")
 }

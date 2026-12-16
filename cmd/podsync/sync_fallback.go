@@ -90,33 +90,11 @@ func makeLogicalPlaylistFallbackPlan(cfg curation.Config, current catalog.Catalo
 func makeBriefingPlaylistFallbackPlan(cfg curation.Config, current catalog.Catalog, briefing curation.Briefing, states map[string]playback.State, relative string, previous map[string]struct{}, resolver media.PathResolver, managed map[string]struct{}) (playlistFallbackPlan, error) {
 	groups := make([]playlistFallbackGroup, 0, len(briefing.Sections))
 	for _, section := range briefing.Sections {
-		ordered, err := curation.FeedOrdered(cfg, current, section.Feed, states, false, section.Order)
+		selection, err := curation.SelectBriefingSection(cfg, current, section, states)
 		if err != nil {
 			return playlistFallbackPlan{}, err
 		}
-		selected := append([]catalog.Episode(nil), ordered...)
-		if len(selected) > section.Limit {
-			selected = selected[:section.Limit]
-		}
-		if section.UnplayedOnly {
-			unplayed := selected[:0]
-			for _, episode := range selected {
-				if !states[episode.IdentityKey()].Consumed() {
-					unplayed = append(unplayed, episode)
-				}
-			}
-			selected = unplayed
-		}
-		fallbackOrder := ordered
-		if section.UnplayedOnly {
-			fallbackOrder = make([]catalog.Episode, 0, len(ordered))
-			for _, episode := range ordered {
-				if !states[episode.IdentityKey()].Consumed() {
-					fallbackOrder = append(fallbackOrder, episode)
-				}
-			}
-		}
-		groups = append(groups, makePlaylistFallbackGroup(section.Feed, section.Limit, selected, fallbackOrder, previous, resolver, managed))
+		groups = append(groups, makePlaylistFallbackGroup(section.Feed, section.Limit, selection.Selected, selection.Eligible, previous, resolver, managed))
 	}
 	return playlistFallbackPlan{relative: relative, groups: groups}, nil
 }
