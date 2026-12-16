@@ -34,8 +34,16 @@ Before the first real sync:
    `install-device-config`.
 4. Run `refresh` to fetch the configured RSS feeds.
 5. Run `sync --dry-run` (or `sync --no-action`).
-6. Review the episodes to add or keep, Trash entries, and files to remove.
+6. Review its selected-episode and playlist counts, Trash-retention and
+   managed-deletion counts, and the listed Trash-add, Trash-retain, and managed
+   deletion paths. It does not list every selected episode or determine which
+   episodes will be downloaded versus reused.
 7. Run `sync` only after the plan is acceptable.
+
+Dry-run does not download media or apply sync changes to the device. It still
+uses the normal host-side invocation logging when available. If `--temp-dir` or
+`temp.directory` is configured, sync may create the temporary-directory parent
+if needed, then create and remove a per-run temporary directory beneath it.
 
 Podsync reuses existing podcast audio. Use `--repair-metadata` if you want it to
 inspect existing MP3 tags and repair missing fields; new MP3 downloads are tagged
@@ -63,9 +71,11 @@ go build -o podsync ./cmd/podsync
 ## Host Configuration
 
 Optional host settings belong to one computer, not the iPod. Copy
-`host.template.toml` from the release archive (or `configs/host.template.toml`
-from a source checkout) to a working file. Edit it with a text editor, then
-validate and install it explicitly:
+`host.template.toml` from the exact release matching an installer-installed
+binary (see the [README installer template steps](../README.md#install)), from
+the extracted release archive, or `configs/host.template.toml` from the source
+checkout. Copy it to a working file. Edit it with a text editor, then validate
+and install it explicitly:
 
 ```bash
 podsync validate-host-config --config ./host.toml
@@ -229,9 +239,11 @@ failures remain fatal.
 
 ## Device Configuration
 
-The complete device configuration reference is `device.template.toml` in each
-release archive (or `configs/device.template.toml` in a source checkout). Copy
-it to a working file and edit the TOML with a text editor. The template is fully
+The complete device configuration reference is `device.template.toml` in the
+exact release matching an installer-installed binary (see the
+[README installer template steps](../README.md#install)), in each extracted
+release archive, or `configs/device.template.toml` in a source checkout. Copy it
+to a working file and edit the TOML with a text editor. The template is fully
 commented, so it has no active subscriptions until you uncomment and customize
 the example blocks. Sources, logical feeds, filters, briefings, Trash, and
 Rockbox settings are all managed in this file; there is no subscription editor
