@@ -62,11 +62,14 @@ podcast and playlist files to match the current configuration.
 ## Build
 
 For release downloads and checksum verification, see the [README](../README.md).
-To build from source, install Go 1.26.0 or later and run:
+To build from source, install Go 1.26.0 or later and run this from the root of
+the checkout (the directory containing `go.mod`):
 
 ```bash
 go build -o podsync ./cmd/podsync
 ```
+
+This writes the executable to `podsync` in the checkout root.
 
 ## Host Configuration
 
