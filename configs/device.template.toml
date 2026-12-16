@@ -6,7 +6,7 @@
 #   podsync validate-device-config --config ./device.toml
 #   podsync install-device-config --device-root /media/ipod --config ./device.toml
 #
-# The installed configuration and durable podcast state live on the iPod at
+# The installed configuration and durable podcast state live on the device at
 # Podsync/podsync.toml and Podsync/podsync.db. Changes should be made in a
 # working copy, validated, and explicitly installed. Installation normalizes
 # TOML formatting and removes comments; omitted keys remain omitted.

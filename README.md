@@ -1,8 +1,9 @@
 # podsync
 
-`podsync` synchronizes configured podcasts to a Rockbox iPod. Podcast state,
-configuration, and generated playlists travel with the device; audio downloads
-are staged temporarily on the host.
+`podsync` syncs configured podcasts and playlists to an iPod running Rockbox.
+Feed configuration and durable podcast state stay on the device; downloads are
+staged temporarily on the host. Compatibility is not verified for every iPod
+model or Rockbox build.
 
 **Development disclosure:** This project is developed with AI-assisted tools,
 including [OpenCode](https://github.com/anomalyco/opencode) and
@@ -10,8 +11,8 @@ including [OpenCode](https://github.com/anomalyco/opencode) and
 remains responsible for the project’s direction, review, and published changes.
 
 Linux is the supported application platform. Experimental macOS CLI binaries
-are also published. Podsync expects the iPod to be mounted already and does not
-mount or eject it.
+are also published. Mount the target device before use; podsync does not mount
+or eject devices.
 
 ## Install
 
@@ -20,93 +21,186 @@ The installer supports a fresh installation and upgrades of an existing
 before running it:
 
 ```bash
-curl -fLO https://github.com/HansMontana/podsync/releases/latest/download/install-podsync.sh
-bash install-podsync.sh
+installer="$HOME/install-podsync.sh"
+curl -fL \
+  https://github.com/HansMontana/podsync/releases/latest/download/install-podsync.sh \
+  -o "$installer"
+bash "$installer"
 ```
 
-Run `bash install-podsync.sh` again later to check for and install upgrades. It
-does not require root or a connected iPod, and it does not modify shell startup
-files. If `~/.local/bin` is not on `PATH`, the installer prints instructions.
+The executable is installed at `$HOME/.local/bin/podsync`. The installer does
+not require root or a connected device and does not modify shell startup files.
+If `~/.local/bin` is not on `PATH`, follow the instructions it prints. For the
+current shell, you can also run `export PATH="$HOME/.local/bin:$PATH"`; add that
+line to your shell startup file to use `podsync` in future sessions. The
+commands below use the full executable path; after adding it to `PATH`, you can
+set `PODSYNC=podsync` instead. Run the installer again later to check for and
+install upgrades.
+
+The installer prints template links, but does not download the templates. To
+obtain templates and `checksums.txt` from the exact release used by the installed
+binary, run:
+
+```bash
+set -eu
+PODSYNC="$HOME/.local/bin/podsync"
+VERSION="$("$PODSYNC" --version | awk '{print $2}')"
+TEMPLATE_DIR="$HOME/podsync-templates-$VERSION"
+RELEASE_URL="https://github.com/HansMontana/podsync/releases/download/$VERSION"
+mkdir -p "$TEMPLATE_DIR"
+for asset in device.template.toml host.template.toml checksums.txt; do
+  curl -fL "$RELEASE_URL/$asset" -o "$TEMPLATE_DIR/$asset"
+done
+
+for asset in device.template.toml host.template.toml; do
+  expected="$(awk -v name="$asset" '$2 == name {print $1}' "$TEMPLATE_DIR/checksums.txt")"
+  if command -v sha256sum >/dev/null 2>&1; then
+    actual="$(sha256sum "$TEMPLATE_DIR/$asset" | awk '{print $1}')"
+  else
+    actual="$(shasum -a 256 "$TEMPLATE_DIR/$asset" | awk '{print $1}')"
+  fi
+  if [ -z "$expected" ] || [ "$actual" != "$expected" ]; then
+    printf 'Checksum verification failed for %s\n' "$asset" >&2
+    exit 1
+  fi
+done
+
+DEVICE_TEMPLATE="$TEMPLATE_DIR/device.template.toml"
+HOST_TEMPLATE="$TEMPLATE_DIR/host.template.toml"
+```
+
+The release executable prints `podsync` followed by its version (for example,
+`podsync vX.Y.Z`); the commands above use that versioned release URL so each
+template is checked against the matching release's checksum file. The device
+template is needed for first use. The host template is optional; use it only if
+you want per-computer settings. Continue with
+[First sync](#first-sync) in the same shell, or set `PODSYNC`, `DEVICE_TEMPLATE`,
+and `HOST_TEMPLATE` to these paths in a later shell.
+
 See the [installation guide](docs/installation.md) for platform support,
 integrity limitations, recovery, and rollback details.
 
 ### Manual installation
 
-To install manually, download the archive for your platform and
-`checksums.txt` from [GitHub Releases](https://github.com/HansMontana/podsync/releases/latest).
-Verify the archive before extracting it:
+Choose a release tag and the archive for your platform from
+[GitHub Releases](https://github.com/HansMontana/podsync/releases). This example
+uses Linux amd64; use `linux-arm64`, `darwin-amd64`, or `darwin-arm64` as
+appropriate. The macOS binaries are experimental. Set `release` to the exact
+tag you selected and download the archive and checksum file from that same
+versioned release:
 
 ```bash
 set -eu
-artifact=podsync_VERSION_linux-amd64.tar.gz # replace VERSION and platform for your release
-expected="$(awk -v name="$artifact" '$2 == name {print $1}' checksums.txt)"
+release=vX.Y.Z # replace with the selected release tag, including the v
+target=linux-amd64
+release_dir="$HOME/Downloads/podsync-$release"
+release_url="https://github.com/HansMontana/podsync/releases/download/$release"
+archive="podsync_${release#v}_${target}.tar.gz"
+mkdir -p "$release_dir"
+curl -fL "$release_url/$archive" -o "$release_dir/$archive"
+curl -fL "$release_url/checksums.txt" -o "$release_dir/checksums.txt"
+
+expected="$(awk -v name="$archive" '$2 == name {print $1}' "$release_dir/checksums.txt")"
 if command -v sha256sum >/dev/null 2>&1; then
-  actual="$(sha256sum "$artifact" | awk '{print $1}')"
+  actual="$(sha256sum "$release_dir/$archive" | awk '{print $1}')"
 else
-  actual="$(shasum -a 256 "$artifact" | awk '{print $1}')"
+  actual="$(shasum -a 256 "$release_dir/$archive" | awk '{print $1}')"
 fi
 if [ -z "$expected" ] || [ "$actual" != "$expected" ]; then
-  printf 'Checksum verification failed for %s\n' "$artifact" >&2
+  printf 'Checksum verification failed for %s\n' "$archive" >&2
   exit 1
 fi
-tar -xzf "$artifact"
-./podsync --version
+tar -xzf "$release_dir/$archive" -C "$release_dir"
+"$release_dir/podsync" --version
+
+PODSYNC="$release_dir/podsync"
+DEVICE_TEMPLATE="$release_dir/device.template.toml"
+HOST_TEMPLATE="$release_dir/host.template.toml"
 ```
 
 Each archive contains the executable, `host.template.toml`,
-`device.template.toml`, and a copy of the GPL license. The two templates are also
-published as standalone, checksummed release assets. `checksums.txt` covers the
-archives, both templates, and (for releases containing this feature) the
-installer; verify a downloaded template using the same `expected`/`actual`
-comparison above with its filename (without extracting it). A checksum verifies
-integrity relative to the published checksum; it does not independently
-authenticate a compromised release. macOS binaries are experimental, unsigned,
-and not notarized; verify the checksum before opening one.
+`device.template.toml`, and a copy of the GPL license. `checksums.txt` covers
+the archives, both standalone templates, and (for releases containing this
+feature) the installer. The standalone templates can also be downloaded from
+that same versioned release; the installer route above demonstrates downloading
+them with their matching checksum file and verifying them by filename. A
+checksum verifies integrity relative to the published checksum; it does not
+independently authenticate a compromised release. macOS binaries are
+experimental, unsigned, and not notarized; verify the checksum before opening
+one.
 
 Alternatively, build from source with Go 1.26.0 or later:
 
 ```bash
-go build -o podsync ./cmd/podsync
+set -eu
+repo="$HOME/src/podsync" # set this to the absolute path of your checkout
+go -C "$repo" build -o "$repo/podsync" ./cmd/podsync
+PODSYNC="$repo/podsync"
+DEVICE_TEMPLATE="$repo/configs/device.template.toml"
+HOST_TEMPLATE="$repo/configs/host.template.toml"
+"$PODSYNC" --version
 ```
+
+The source build uses the templates in that checkout's `configs/` directory.
+No release download or checksum applies to a locally built executable.
 
 ## First sync
 
-1. Mount the iPod normally and identify its mount root (for example,
-   `/media/ipod`). Podsync does not mount or eject devices.
-2. Copy `device.template.toml` from the extracted release archive to a working
-   location (from a source checkout, use `configs/device.template.toml`). Edit
-   the copy with a text editor: uncomment the source and feed blocks you need,
-   replace the placeholder URL and metadata, and add or remove feeds and sections
-   directly in TOML. The unmodified template is valid but contains no active
-   subscriptions; installing it replaces the device config with an empty one.
-3. Validate the edited device configuration:
+The installation steps above set `PODSYNC`, `DEVICE_TEMPLATE`, and `HOST_TEMPLATE`
+to absolute paths for each route. Run the command blocks below in the same shell
+so their variables remain set; in a new shell, assign them to the paths shown
+for your route. The commands work from any current directory.
 
-   ```bash
-   ./podsync validate-device-config --config ./my-device.toml
-   ```
+Copy and edit the device template, then validate it:
 
-4. Install the device configuration, then fetch feed data:
+```bash
+device_config="$HOME/my-device.toml"
+cp "$DEVICE_TEMPLATE" "$device_config"
+# Edit the copy: enable the source and feed blocks you need, replace placeholders,
+# and configure the feeds and sections in TOML.
+"$PODSYNC" validate-device-config --config "$device_config"
+```
 
-   ```bash
-   ./podsync install-device-config --device-root /media/ipod --config ./my-device.toml
-   ./podsync refresh --device-root /media/ipod
-   ```
+The unmodified template is valid but has no active subscriptions. Installing it
+replaces the device configuration with an empty one. If you want host-specific
+settings, edit, validate, and explicitly install the optional host template:
 
-5. Preview selected files, Trash retention, and managed deletions:
+```bash
+host_config="$HOME/my-host.toml"
+cp "$HOST_TEMPLATE" "$host_config"
+# Edit the host settings you want to use.
+"$PODSYNC" validate-host-config --config "$host_config"
+"$PODSYNC" install-host-config --config "$host_config"
+```
 
-   ```bash
-   ./podsync sync --device-root /media/ipod --dry-run
-   ```
+Mount the device normally and set `device_root` to its mount root (for example,
+`/media/ipod`). Podsync does not mount or eject devices. Explicitly install the
+device configuration and refresh feeds:
 
-6. If the plan is acceptable, apply it:
+```bash
+device_root=/media/ipod # replace with the mounted device root
+"$PODSYNC" install-device-config --device-root "$device_root" --config "$device_config"
+"$PODSYNC" refresh --device-root "$device_root"
+```
 
-   ```bash
-   ./podsync sync --device-root /media/ipod
-   ```
+Preview the sync:
+
+```bash
+"$PODSYNC" sync --device-root "$device_root" --dry-run
+```
+
+Review the counts and paths before proceeding. Dry-run summarizes the plan
+without changing the device; it is not a media-acquisition preview. See the
+[user guide](docs/user-guide.md#common-commands) for its limits and host-side
+effects. When the plan is acceptable, apply the sync:
+
+```bash
+"$PODSYNC" sync --device-root "$device_root"
+```
 
 Review the [sync safety and deletion behavior](docs/user-guide.md#safety-model)
 before the first real sync. Only manifest-listed podsync paths are eligible for
-deletion; generated destinations can be replaced. The iPod remains the
+deletion; generated destinations can be replaced. The device remains the
 authoritative location for podsync state.
 
 An opt-in video-audio fallback is available for audio-declared feeds whose
@@ -114,14 +208,9 @@ enclosure URLs return video. It is not support for subscribing to video feeds.
 See [video-audio fallback](docs/user-guide.md#video-audio-fallback) for the
 FFmpeg requirement and `--extract-video-audio` flag.
 
-Optional per-computer defaults can be configured by copying `host.template.toml`
-from the release archive (from a source checkout, use
-`configs/host.template.toml`), editing the copy, and running
-`./podsync validate-host-config --config ./host.toml` followed by
-`./podsync install-host-config --config ./host.toml`. Host configuration is
-stored in the operating system's user configuration directory; see the
-[user guide](docs/user-guide.md#host-configuration). See
-[examples](examples/) for the populated daily-briefing example, and the
+Optional host configuration is stored in the operating system's user
+configuration directory; see the [user guide](docs/user-guide.md#host-configuration).
+See [examples](examples/) for the populated daily-briefing example, and the
 [user guide](docs/user-guide.md) for configuration workflows, commands,
 playback, diagnostic logs, terminal output, and limitations. Build and
 development checks are in
@@ -149,36 +238,18 @@ calculate a sync plan
 host-side temporary downloads and processing
   |
   v
-iPod: final audio, playlists, configuration, and podsync database
+device: final audio, playlists, configuration, and podsync database
 ```
 
-The host may lose caches and staging files without losing authoritative
+The host may lose caches and temporary files without losing authoritative
 podcast state.
-
-## Development
-
-Use Go 1.26.0 or later. Run the test suite and static checks:
-
-```bash
-go test -count=1 ./...
-go vet ./...
-```
-
-See [CONTRIBUTING.md](CONTRIBUTING.md) for build, formatting, and development
-instructions.
 
 ## Releases
 
-Releases use semantic-version tags and publish Linux amd64/arm64 and macOS Intel
-and Apple Silicon archives, standalone configuration templates, and (for
-releases containing this feature) the version-independent `install-podsync.sh`
-installer, all covered by SHA-256 checksums. The macOS artifacts are
-experimental CLI builds. Prebuilt binaries include SQLite and require no
-separate Go, C compiler, or SQLite installation. Checksums help detect
-corruption but do not independently authenticate a compromised release source.
-Installation and archive verification instructions are above; detailed release
-notes are on the
-[releases page](https://github.com/HansMontana/podsync/releases).
+GitHub [releases](https://github.com/HansMontana/podsync/releases) contain
+platform archives, configuration templates, checksums, and release notes. See
+the [installation guide](docs/installation.md) for platform and verification
+details. Development instructions are in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 

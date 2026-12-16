@@ -14,15 +14,15 @@
 # settings you need. Paths must be absolute. Command-line values override these
 # settings for one invocation where a matching option exists.
 
-# Optional mounted iPod root. By default, podsync detects one initialized iPod
-# mounted in a standard user mount location. Pass --device-root PATH or -d PATH
-# to override for one command. A new device must be initialized with an explicit
-# mount root.
+# Optional device root. By default, podsync searches standard user directories
+# for one initialized root containing Podsync/podsync.db. It does not verify that
+# the root is mounted or identify its hardware. Pass --device-root PATH or -d
+# PATH to override for one command. Initialize a new device with an explicit root.
 # [device]
-# root = "/absolute/path/to/mounted-ipod"
+# root = "/absolute/path/to/mounted-device"
 
 # Optional parent directory for temporary downloads and work files. Default:
-# the operating system temporary directory. It must be outside the iPod.
+# the operating system temporary directory. It must be outside the device.
 # Pass --temp-dir PATH or -T PATH to override for sync or update.
 # [temp]
 # directory = "/absolute/path/to/temporary-directory"
@@ -38,7 +38,7 @@
 # Default: 2048 MiB (2 GiB). Set to 0 to disable the cache; negative values are
 # invalid, and the value must fit in an int64 byte count. The cache is kept in
 # the operating system's user cache directory at podsync/episode-cache-v1, not
-# beside the executable or on the iPod. There is no command-line override.
+# beside the executable or on the device. There is no command-line override.
 # Episodes larger than the cache limit are downloaded normally but not retained
 # in the cache.
 # [cache]
