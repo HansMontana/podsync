@@ -259,10 +259,30 @@ func TestApplyFilePlanLeavesIdenticalFilesUntouchedAndReplacesChangedPlaylist(t 
 }
 
 func TestBuildFilePlanRejectsUnownedManifestPaths(t *testing.T) {
-	for _, current := range []string{"iPod_Control/iTunes/iTunesDB", "Podsync/podsync.db", "Music/manual.mp3", "Podcasts/feed-1/aaaaaaaaaaaaaaaa.mp3"} {
+	for _, current := range []string{"iPod_Control/iTunes/iTunesDB", "Podsync/podsync.db", "Music/manual.mp3", "Podcasts/feed-1/aaaaaaaaaaaaaaaa.mp3", "Podcasts/feed-10/aaaaaaaaaaaaaaaa.mp3"} {
 		if _, err := BuildFilePlan([]string{current}, nil, nil, nil); err == nil {
 			t.Fatalf("BuildFilePlan() accepted %q", current)
 		}
+	}
+}
+
+func TestBuildFilePlanRejectsLegacyMediaDirectoryPathsForCopies(t *testing.T) {
+	for _, directory := range []string{"feed-1", "feed-10"} {
+		path := "Podcasts/" + directory + "/aaaaaaaaaaaaaaaa.mp3"
+		if _, err := BuildFilePlan(nil, []FileCopy{{Relative: path}}, nil, nil); err == nil {
+			t.Errorf("BuildFilePlan() accepted desired path in legacy media directory %q", path)
+		}
+	}
+}
+
+func TestBuildFilePlanAcceptsNearMatchMediaDirectories(t *testing.T) {
+	for _, directory := range []string{"feed-0", "feed-01", "feed-", "feed-x", "Feed-1"} {
+		t.Run(directory, func(t *testing.T) {
+			path := "Podcasts/" + directory + "/episode.mp3"
+			if _, err := BuildFilePlan(nil, []FileCopy{{Relative: path}}, nil, nil); err != nil {
+				t.Fatalf("BuildFilePlan() rejected near-match media path %q: %v", path, err)
+			}
+		})
 	}
 }
 

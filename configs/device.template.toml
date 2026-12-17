@@ -18,7 +18,8 @@
 # letters, digits, dot, underscore, or hyphen. Source IDs and logical feed IDs
 # must be unique within their respective lists. Briefing IDs must not conflict
 # with logical feed IDs. Playlist filenames must be distinct (case-insensitive
-# after filename sanitization).
+# after filename sanitization). Logical feed IDs matching feed-<positive decimal
+# integer without leading zeros> are reserved for legacy media directories.
 
 # A source is one RSS URL. Repeat [[source]] for each source. Its id is required
 # and is referenced by logical feeds. Replace this placeholder URL before use.

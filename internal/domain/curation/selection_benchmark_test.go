@@ -13,7 +13,7 @@ func BenchmarkFeedForSyncWith23398Episodes(b *testing.B) {
 	const episodeCount = 23_398
 	cfg := Config{
 		Sources: make([]SourceFeed, feedCount),
-		Feeds:   []LogicalFeed{{ID: "feed-1", Source: "source-1", Order: NewestFirst, Limit: 10, UnplayedOnly: true}},
+		Feeds:   []LogicalFeed{{ID: "feed-main", Source: "source-1", Order: NewestFirst, Limit: 10, UnplayedOnly: true}},
 	}
 	current := catalog.Catalog{
 		Feeds:    make([]catalog.Feed, feedCount),
@@ -38,7 +38,7 @@ func BenchmarkFeedForSyncWith23398Episodes(b *testing.B) {
 	b.ReportMetric(float64(len(current.Episodes)), "episodes/op")
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		selected, err := FeedForSync(cfg, current, "feed-1", nil, false)
+		selected, err := FeedForSync(cfg, current, "feed-main", nil, false)
 		if err != nil {
 			b.Fatal(err)
 		}

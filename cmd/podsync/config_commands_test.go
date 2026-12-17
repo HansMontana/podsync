@@ -96,6 +96,45 @@ func TestInstallDeviceConfigValidatesBeforeTouchingDevice(t *testing.T) {
 	}
 }
 
+func TestReservedLogicalFeedIDIsRejectedByValidationAndInstallation(t *testing.T) {
+	configPath := filepath.Join(t.TempDir(), "reserved-feed.toml")
+	input := []byte("" +
+		"[[source]]\nid = \"source\"\nurl = \"https://example.com/feed.xml\"\n\n" +
+		"[[feed]]\nid = \"primary\"\nsource = \"source\"\norder = \"newest_first\"\n\n" +
+		"[[feed]]\nid = \"feed-1\"\nsource = \"source\"\norder = \"newest_first\"\n")
+	if err := os.WriteFile(configPath, input, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	validationErr := run([]string{"validate-device-config", "--config", configPath})
+	if validationErr == nil || !strings.Contains(validationErr.Error(), `"feed-1"`) || !strings.Contains(validationErr.Error(), "legacy media directory") {
+		t.Errorf("validate-device-config error = %v, want actionable reserved-ID validation error", validationErr)
+	}
+
+	deviceRoot := t.TempDir()
+	deviceState := filepath.Join(deviceRoot, "Podsync")
+	if err := os.MkdirAll(deviceState, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	markerPath := filepath.Join(deviceState, "preserve-me")
+	if err := os.WriteFile(markerPath, []byte("existing device state"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	installErr := run([]string{"install-device-config", "--device-root", deviceRoot, "--config", configPath})
+	if installErr == nil || !strings.Contains(installErr.Error(), `"feed-1"`) || !strings.Contains(installErr.Error(), "legacy media directory") {
+		t.Errorf("install-device-config error = %v, want same reserved-ID validation error", installErr)
+	}
+	marker, err := os.ReadFile(markerPath)
+	if err != nil || string(marker) != "existing device state" {
+		t.Fatalf("invalid installation changed existing device data to %q, read error = %v", marker, err)
+	}
+	for _, path := range []string{filepath.Join(deviceState, "podsync.toml"), filepath.Join(deviceState, "podsync.db")} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Errorf("invalid installation created device state %q, stat error = %v", path, err)
+		}
+	}
+}
+
 func TestInstallingConfigWithoutSourceRetainsCatalogHistory(t *testing.T) {
 	root := t.TempDir()
 	initialPath := filepath.Join(t.TempDir(), "initial.toml")

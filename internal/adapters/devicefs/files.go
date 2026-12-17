@@ -10,6 +10,8 @@ import (
 	"regexp"
 	"strings"
 	"unicode"
+
+	"github.com/HansMontana/podsync/internal/domain/curation"
 )
 
 type FileCopy struct {
@@ -346,7 +348,7 @@ func validAudioPath(value string) bool {
 	if len(parts) != 3 || parts[0] != "Podcasts" || parts[1] == "" {
 		return false
 	}
-	if isLegacyFeedDirectory(parts[1]) {
+	if curation.IsLegacyMediaFeedDirectory(parts[1]) {
 		return false
 	}
 	for _, character := range parts[1] {
@@ -365,19 +367,6 @@ func validAudioPath(value string) bool {
 			continue
 		}
 		return false
-	}
-	return true
-}
-
-func isLegacyFeedDirectory(value string) bool {
-	digits := strings.TrimPrefix(value, "feed-")
-	if digits == value || digits == "" || digits[0] == '0' {
-		return false
-	}
-	for _, character := range digits {
-		if character < '0' || character > '9' {
-			return false
-		}
 	}
 	return true
 }
