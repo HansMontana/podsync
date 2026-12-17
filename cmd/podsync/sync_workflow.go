@@ -185,7 +185,7 @@ func syncDeviceContext(ctx context.Context, options syncOptions) error {
 		}
 		fallbackPlans = append(fallbackPlans, fallbackPlan)
 	}
-	playlistFiles, protectedPaths, err := preserveUnavailableFeedPlaylists(deviceRoot, cfg, current, options.failedFeedIDs, managed, files, fallbackPlans, resolver, playlistFiles)
+	playlistFiles, protectedPaths, preservedBriefings, err := preserveUnavailableFeedPlaylists(deviceRoot, cfg, current, options.failedFeedIDs, managed, files, fallbackPlans, resolver, playlistFiles)
 	if err != nil {
 		return err
 	}
@@ -325,6 +325,7 @@ func syncDeviceContext(ctx context.Context, options syncOptions) error {
 		PathReplacements:    make(map[string]string),
 		RetainedPaths:       retainedPaths,
 		PreservePaths:       preservePaths,
+		PreservePlaylists:   preservedBriefings,
 		VerifyDevice: func() error {
 			return devicefs.VerifyRootIdentity(layout.Root, identity)
 		},

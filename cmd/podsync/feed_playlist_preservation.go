@@ -26,13 +26,14 @@ func preserveUnavailableFeedPlaylists(
 	fallbackPlans []playlistFallbackPlan,
 	resolver media.PathResolver,
 	playlistFiles []applicationdevice.PlaylistFile,
-) ([]applicationdevice.PlaylistFile, []string, error) {
+) ([]applicationdevice.PlaylistFile, []string, []applicationdevice.PlaylistFile, error) {
 	missingSources := sourcesWithoutPersistedEpisodes(cfg, current, failedFeedIDs)
 	if len(missingSources) == 0 {
-		return playlistFiles, nil, nil
+		return playlistFiles, nil, nil, nil
 	}
 	managedSet := pathSet(managed)
 	protected := make([]string, 0)
+	preservedBriefings := make([]applicationdevice.PlaylistFile, 0)
 	preservedPlaylists := make(map[string]struct{})
 	missingLogicalIDs := make([]string, 0)
 	knownLogicalIDs := make(map[string]struct{})
@@ -51,19 +52,19 @@ func preserveUnavailableFeedPlaylists(
 			}
 			exists, err := existingManagedAudio(root, relative, files)
 			if err != nil {
-				return nil, nil, fmt.Errorf("inspect media for failed source %q: %w", logicalID, err)
+				return nil, nil, nil, fmt.Errorf("inspect media for failed source %q: %w", logicalID, err)
 			}
 			if exists {
 				protected = appendUnique(protected, relative)
 			}
 		}
 	}
-	preserve := func(relative string) error {
+	preserve := func(relative string, mediaDirectories map[string]struct{}) error {
 		if _, exists := preservedPlaylists[relative]; exists {
 			return nil
 		}
 		preservedPlaylists[relative] = struct{}{}
-		content, paths, exists, err := previousPlaylistForPreservation(root, relative, managedSet, files)
+		content, paths, exists, err := previousPlaylistForPreservation(root, relative, managedSet, files, mediaDirectories)
 		if err != nil {
 			return err
 		}
@@ -86,8 +87,8 @@ func preserveUnavailableFeedPlaylists(
 			continue
 		}
 		relative := path.Join("Playlists", playlists.Filename(logical.Title, logical.ID)+".m3u8")
-		if err := preserve(relative); err != nil {
-			return nil, nil, err
+		if err := preserve(relative, mediaDirectoriesForSource(cfg, logical.Source)); err != nil {
+			return nil, nil, nil, err
 		}
 	}
 	for _, briefing := range cfg.Briefings {
@@ -97,24 +98,54 @@ func preserveUnavailableFeedPlaylists(
 			continue
 		}
 		needsPreservation := false
+		ambiguousMembership := false
+		sectionCounts := make(map[string]int, len(plan.groups))
 		for _, group := range plan.groups {
-			if _, missing := missingSources[sourceForLogical(cfg, group.logicalID)]; missing {
+			sectionCounts[group.logicalID]++
+		}
+		for _, group := range plan.groups {
+			source := sourceForLogical(cfg, group.logicalID)
+			if _, missing := missingSources[source]; missing {
 				needsPreservation = true
-				break
+				if logicalFeedCountForSource(cfg, source) > 1 || sectionCounts[group.logicalID] > 1 {
+					ambiguousMembership = true
+				}
 			}
 		}
 		if !needsPreservation {
 			continue
 		}
-		previous, exists, err := previousPlaylistTracksByLogicalID(root, relative, managedSet, files)
+		if ambiguousMembership {
+			mediaDirectories := mediaDirectoriesForBriefing(cfg, briefing)
+			content, paths, exists, err := previousPlaylistForPreservation(root, relative, managedSet, files, mediaDirectories)
+			if err != nil {
+				return nil, nil, nil, err
+			}
+			if !exists || len(paths) == 0 {
+				continue
+			}
+			for index := range playlistFiles {
+				if playlistFiles[index].Relative == relative {
+					playlistFiles[index].Content = content
+					break
+				}
+			}
+			preservedBriefings = append(preservedBriefings, applicationdevice.PlaylistFile{Relative: relative, Content: content})
+			for _, mediaPath := range paths {
+				protected = appendUnique(protected, mediaPath)
+			}
+			continue
+		}
+		previous, exists, err := previousPlaylistTracksByLogicalID(root, relative, managedSet, files, mediaDirectoriesForBriefing(cfg, briefing))
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		if !exists {
 			continue
 		}
 		var tracks []playlists.Track
-		for _, group := range plan.groups {
+		for groupIndex := range plan.groups {
+			group := &plan.groups[groupIndex]
 			if _, missing := missingSources[sourceForLogical(cfg, group.logicalID)]; missing {
 				candidates := previous[group.logicalID]
 				limit := group.limit
@@ -122,6 +153,7 @@ func preserveUnavailableFeedPlaylists(
 					limit = len(candidates)
 				}
 				for _, track := range candidates[:limit] {
+					group.preserved = append(group.preserved, track)
 					tracks = append(tracks, track)
 					mediaPath := strings.TrimPrefix(track.Path, "../")
 					protected = appendUnique(protected, mediaPath)
@@ -140,7 +172,39 @@ func preserveUnavailableFeedPlaylists(
 			}
 		}
 	}
-	return playlistFiles, protected, nil
+	return playlistFiles, protected, preservedBriefings, nil
+}
+
+func logicalFeedCountForSource(cfg curation.Config, source string) int {
+	count := 0
+	for _, logical := range cfg.Feeds {
+		if logical.Source == source {
+			count++
+		}
+	}
+	return count
+}
+
+func mediaDirectoriesForSource(cfg curation.Config, source string) map[string]struct{} {
+	directories := make(map[string]struct{})
+	for _, logical := range cfg.Feeds {
+		if logical.Source == source {
+			directories[logical.ID] = struct{}{}
+		}
+	}
+	return directories
+}
+
+func mediaDirectoriesForBriefing(cfg curation.Config, briefing curation.Briefing) map[string]struct{} {
+	directories := make(map[string]struct{}, len(briefing.Sections))
+	for _, section := range briefing.Sections {
+		if directory := mediaDirectoriesForSource(cfg, sourceForLogical(cfg, section.Feed)); len(directory) > 0 {
+			for logicalID := range directory {
+				directories[logicalID] = struct{}{}
+			}
+		}
+	}
+	return directories
 }
 
 func fallbackPlanForPlaylist(plans []playlistFallbackPlan, relative string) *playlistFallbackPlan {
@@ -196,7 +260,7 @@ func sourcesWithoutPersistedEpisodes(cfg curation.Config, current catalog.Catalo
 	return result
 }
 
-func previousPlaylistForPreservation(root, relative string, managed map[string]struct{}, files deviceport.DeviceFiles) ([]byte, []string, bool, error) {
+func previousPlaylistForPreservation(root, relative string, managed map[string]struct{}, files deviceport.DeviceFiles, mediaDirectories map[string]struct{}) ([]byte, []string, bool, error) {
 	if _, exists := managed[relative]; !exists {
 		return nil, nil, false, nil
 	}
@@ -233,8 +297,17 @@ func previousPlaylistForPreservation(root, relative string, managed map[string]s
 		if strings.HasPrefix(line, "#") {
 			continue
 		}
+		if !strings.HasPrefix(line, "../Podcasts/") {
+			pendingTitle = ""
+			continue
+		}
 		relativeMedia := strings.TrimPrefix(line, "../")
-		if !strings.HasPrefix(relativeMedia, "Podcasts/") {
+		parts := strings.Split(relativeMedia, "/")
+		if path.Clean(relativeMedia) != relativeMedia || len(parts) != 3 || parts[0] != "Podcasts" || parts[1] == "" || parts[2] == "" {
+			pendingTitle = ""
+			continue
+		}
+		if _, expectedDirectory := mediaDirectories[parts[1]]; !expectedDirectory {
 			pendingTitle = ""
 			continue
 		}
@@ -250,7 +323,7 @@ func previousPlaylistForPreservation(root, relative string, managed map[string]s
 			if pendingTitle != "" {
 				result = append(result, pendingTitle)
 			}
-			result = append(result, line)
+			result = append(result, path.Join("..", relativeMedia))
 			protected = appendUnique(protected, relativeMedia)
 		}
 		pendingTitle = ""
@@ -258,8 +331,8 @@ func previousPlaylistForPreservation(root, relative string, managed map[string]s
 	return []byte(strings.Join(result, "\n") + "\n"), protected, true, nil
 }
 
-func previousPlaylistTracksByLogicalID(root, relative string, managed map[string]struct{}, files deviceport.DeviceFiles) (map[string][]playlists.Track, bool, error) {
-	content, _, exists, err := previousPlaylistForPreservation(root, relative, managed, files)
+func previousPlaylistTracksByLogicalID(root, relative string, managed map[string]struct{}, files deviceport.DeviceFiles, mediaDirectories map[string]struct{}) (map[string][]playlists.Track, bool, error) {
+	content, _, exists, err := previousPlaylistForPreservation(root, relative, managed, files, mediaDirectories)
 	if err != nil || !exists {
 		return nil, exists, err
 	}

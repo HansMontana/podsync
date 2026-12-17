@@ -13,6 +13,47 @@ type Plan struct {
 	Episodes []catalog.Episode
 }
 
+// BriefingSectionSelection separates the fixed ordered window from its
+// consumption-filtered selection and the broader ordered recovery candidates.
+type BriefingSectionSelection struct {
+	Window   []catalog.Episode // Ordered episodes within the section limit, before consumption filtering.
+	Selected []catalog.Episode // Unconsumed episodes from Window when UnplayedOnly is enabled.
+	Eligible []catalog.Episode // Broader ordered recovery candidates, consumption-filtered only when requested.
+}
+
+// SelectBriefingSection applies the fixed ordered window before consumption filtering.
+func SelectBriefingSection(cfg Config, current catalog.Catalog, section BriefingSection, playbackStates map[string]playback.State) (BriefingSectionSelection, error) {
+	ordered, err := FeedOrdered(cfg, current, section.Feed, playbackStates, false, section.Order)
+	if err != nil {
+		return BriefingSectionSelection{}, err
+	}
+	window := ordered
+	if len(window) > section.Limit {
+		window = window[:section.Limit]
+	}
+	selected := window
+	eligible := ordered
+	if section.UnplayedOnly {
+		selected = unconsumedEpisodes(window, playbackStates)
+		eligible = unconsumedEpisodes(ordered, playbackStates)
+	}
+	return BriefingSectionSelection{
+		Window:   append([]catalog.Episode(nil), window...),
+		Selected: append([]catalog.Episode(nil), selected...),
+		Eligible: append([]catalog.Episode(nil), eligible...),
+	}, nil
+}
+
+func unconsumedEpisodes(episodes []catalog.Episode, states map[string]playback.State) []catalog.Episode {
+	selected := make([]catalog.Episode, 0, len(episodes))
+	for _, episode := range episodes {
+		if !states[episode.IdentityKey()].Consumed() {
+			selected = append(selected, episode)
+		}
+	}
+	return selected
+}
+
 func Build(cfg Config, current catalog.Catalog, briefingID string, playbackStates map[string]playback.State) (Plan, error) {
 	var briefingConfig *Briefing
 	for i := range cfg.Briefings {
@@ -27,23 +68,11 @@ func Build(cfg Config, current catalog.Catalog, briefingID string, playbackState
 
 	plan := Plan{ID: briefingConfig.ID, Title: briefingConfig.Title}
 	for _, section := range briefingConfig.Sections {
-		episodes, err := FeedOrdered(cfg, current, section.Feed, playbackStates, false, section.Order)
+		selection, err := SelectBriefingSection(cfg, current, section, playbackStates)
 		if err != nil {
 			return Plan{}, fmt.Errorf("briefing %q section %q: %w", briefingID, section.Feed, err)
 		}
-		if len(episodes) > section.Limit {
-			episodes = episodes[:section.Limit]
-		}
-		if section.UnplayedOnly {
-			unplayed := episodes[:0]
-			for _, episode := range episodes {
-				if !playbackStates[episode.IdentityKey()].Consumed() {
-					unplayed = append(unplayed, episode)
-				}
-			}
-			episodes = unplayed
-		}
-		plan.Episodes = append(plan.Episodes, episodes...)
+		plan.Episodes = append(plan.Episodes, selection.Selected...)
 	}
 	return plan, nil
 }
