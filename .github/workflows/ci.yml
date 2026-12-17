@@ -3,9 +3,16 @@ name: CI
 on:
   push:
     branches:
-      - "**"
+      - main
   pull_request:
   workflow_call:
+
+# Only PRs share a cancellation group. workflow_call inherits the caller's
+# event context, so other invocations get a unique run group and cannot cancel
+# PR, main, or release verification.
+concurrency:
+  group: ${{ github.event.pull_request.number && format('podsync-ci-pr-{0}', github.event.pull_request.number) || format('podsync-ci-run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
