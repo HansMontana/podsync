@@ -53,21 +53,23 @@ func (Operations) BuildFilePlan(managed []string, copies []deviceport.FileCopy, 
 		return deviceport.FilePlan{}, err
 	}
 	return deviceport.FilePlan{
-		Copies:       convertCopies(plan.Copies),
-		Playlists:    convertPlaylists(plan.Playlists),
-		Keep:         plan.Keep,
-		Deletes:      plan.Deletes,
-		VerifyDevice: plan.VerifyDevice,
+		Copies:           convertCopies(plan.Copies),
+		Playlists:        convertPlaylists(plan.Playlists),
+		Keep:             plan.Keep,
+		Deletes:          plan.Deletes,
+		ReplaceablePaths: plan.ReplaceablePaths,
+		VerifyDevice:     plan.VerifyDevice,
 	}, nil
 }
 
 func (Operations) ApplyFilePlan(ctx context.Context, root string, plan deviceport.FilePlan, progress deviceport.FileProgressFunc) error {
 	technicalPlan := FilePlan{
-		Copies:       convertTechnicalCopies(plan.Copies),
-		Playlists:    convertTechnicalPlaylists(plan.Playlists),
-		Keep:         plan.Keep,
-		Deletes:      plan.Deletes,
-		VerifyDevice: plan.VerifyDevice,
+		Copies:           convertTechnicalCopies(plan.Copies),
+		Playlists:        convertTechnicalPlaylists(plan.Playlists),
+		Keep:             plan.Keep,
+		Deletes:          plan.Deletes,
+		ReplaceablePaths: plan.ReplaceablePaths,
+		VerifyDevice:     plan.VerifyDevice,
 	}
 	var report FileProgressFunc
 	if progress != nil {

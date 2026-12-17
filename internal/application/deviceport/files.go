@@ -1,6 +1,9 @@
 package deviceport
 
-import "context"
+import (
+	"context"
+	"fmt"
+)
 
 // CachedMediaCandidate is a disposable snapshot from a host-cache probe. Token
 // is opaque to the application; retrieval still verifies the media checksum.
@@ -87,12 +90,22 @@ type FileProgress struct {
 
 type FileProgressFunc func(FileProgress)
 
+type UnmanagedMediaDestinationError struct {
+	Relative       string
+	BeforeMutation bool
+}
+
+func (err *UnmanagedMediaDestinationError) Error() string {
+	return fmt.Sprintf("refusing to use unmanaged media at %q; move it before syncing", err.Relative)
+}
+
 type FilePlan struct {
-	Copies       []FileCopy
-	Playlists    []PlaylistFile
-	Keep         []string
-	Deletes      []string
-	VerifyDevice func() error
+	Copies           []FileCopy
+	Playlists        []PlaylistFile
+	Keep             []string
+	Deletes          []string
+	ReplaceablePaths []string
+	VerifyDevice     func() error
 }
 
 // DeviceFiles owns the device filesystem operations required by sync.

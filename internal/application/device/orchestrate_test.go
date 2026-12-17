@@ -241,7 +241,7 @@ func TestEpisodesReusesExistingMatchingFile(t *testing.T) {
 		total     int
 		reused    bool
 	}
-	if err := EpisodesWithProgress(context.Background(), server.Client(), t.TempDir(), root, []catalog.Episode{current}, nil, nil, nil, media.Resolver{1: "podcast-1"}, EpisodeSyncOptions{MediaOps: realMediaOperations(), Files: realDeviceFiles()}, func(completed, total int, current catalog.Episode, reused bool) {
+	if err := EpisodesWithProgress(context.Background(), server.Client(), t.TempDir(), root, []catalog.Episode{current}, nil, []string{relative}, nil, media.Resolver{1: "podcast-1"}, EpisodeSyncOptions{MediaOps: realMediaOperations(), Files: realDeviceFiles()}, func(completed, total int, current catalog.Episode, reused bool) {
 		progress.completed = completed
 		progress.total = total
 		progress.reused = reused
@@ -281,7 +281,7 @@ func TestEpisodesReplacesExistingFileWhenEnclosureChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := Episodes(context.Background(), server.Client(), t.TempDir(), root, []catalog.Episode{current}, nil, nil, resolver, EpisodeSyncOptions{MediaOps: realMediaOperations(), Files: realDeviceFiles()}); err != nil {
+	if err := Episodes(context.Background(), server.Client(), t.TempDir(), root, []catalog.Episode{current}, nil, []string{relative}, resolver, EpisodeSyncOptions{MediaOps: realMediaOperations(), Files: realDeviceFiles()}); err != nil {
 		t.Fatalf("Episodes() returned error: %v", err)
 	}
 	if requests.Load() != 1 {
@@ -312,7 +312,7 @@ func TestEpisodesReusesExistingMP3WithWrongKnownSize(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := EpisodesWithResolverAndProgressAndWarningsWithOptions(context.Background(), server.Client(), t.TempDir(), root, []catalog.Episode{current}, nil, nil, nil, media.Resolver{1: "podcast-1"}, EpisodeSyncOptions{MediaOps: realMediaOperations(), Files: realDeviceFiles()}, nil, nil, nil); err != nil {
+	if err := EpisodesWithResolverAndProgressAndWarningsWithOptions(context.Background(), server.Client(), t.TempDir(), root, []catalog.Episode{current}, nil, []string{relative}, nil, media.Resolver{1: "podcast-1"}, EpisodeSyncOptions{MediaOps: realMediaOperations(), Files: realDeviceFiles()}, nil, nil, nil); err != nil {
 		t.Fatalf("Episodes() returned error: %v", err)
 	}
 	if requests.Load() != 0 {
@@ -342,7 +342,7 @@ func TestEpisodesFastPathDoesNotInspectExistingMP3(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := Episodes(context.Background(), server.Client(), t.TempDir(), root, []catalog.Episode{current}, nil, nil, media.Resolver{1: "podcast-1"}, EpisodeSyncOptions{MediaOps: realMediaOperations(), Files: realDeviceFiles()}); err != nil {
+	if err := Episodes(context.Background(), server.Client(), t.TempDir(), root, []catalog.Episode{current}, nil, []string{relative}, media.Resolver{1: "podcast-1"}, EpisodeSyncOptions{MediaOps: realMediaOperations(), Files: realDeviceFiles()}); err != nil {
 		t.Fatal(err)
 	}
 	if requests.Load() != 0 {
@@ -373,7 +373,7 @@ func TestEpisodesRedownloadsUnreadableExistingMP3(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := EpisodesWithResolverAndProgressAndWarningsWithOptions(context.Background(), server.Client(), t.TempDir(), root, []catalog.Episode{current}, nil, nil, nil, media.Resolver{1: "podcast-1"}, EpisodeSyncOptions{VerifyMedia: true, MediaOps: realMediaOperations(), Files: realDeviceFiles()}, nil, nil, nil); err != nil {
+	if err := EpisodesWithResolverAndProgressAndWarningsWithOptions(context.Background(), server.Client(), t.TempDir(), root, []catalog.Episode{current}, nil, []string{relative}, nil, media.Resolver{1: "podcast-1"}, EpisodeSyncOptions{VerifyMedia: true, MediaOps: realMediaOperations(), Files: realDeviceFiles()}, nil, nil, nil); err != nil {
 		t.Fatalf("Episodes() returned error: %v", err)
 	}
 	_ = os.Chmod(destination, 0o644)

@@ -349,8 +349,15 @@ func TestEpisodesRejectsUnsafePreviouslyManagedPathForSkippedEpisode(t *testing.
 
 func TestManifestRemembersExtractedMediaPathAcrossSyncs(t *testing.T) {
 	root := t.TempDir()
-	resolverBase := media.Resolver{1: "podcast-1"}
+	resolverBase := media.Resolver{1: "feed-1"}
 	episode := catalog.Episode{FeedID: 1, GUID: "episode-guid", Title: "Episode", Enclosure: catalog.Enclosure{URL: "https://example.com/episode", Type: "audio/mpeg"}}
+	unmanaged := filepath.Join(root, "Music", "user.mp3")
+	if err := os.MkdirAll(filepath.Dir(unmanaged), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(unmanaged, []byte("user music"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	sourcePath := resolverBase.SourcePathFor(episode)
 	resolver := resolverBase.WithManagedPaths([]catalog.Episode{episode}, nil)
 	playlistPath := "Playlists/test.m3u8"
@@ -401,6 +408,19 @@ func TestManifestRemembersExtractedMediaPathAcrossSyncs(t *testing.T) {
 	}
 	if operations.downloads != 1 {
 		t.Fatalf("second sync redownloaded extracted media; download count = %d", operations.downloads)
+	}
+	managed, err = (devicefs.Layout{Root: root}).LoadManagedPaths()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Episodes(context.Background(), nil, t.TempDir(), root, nil, []PlaylistFile{{Relative: "Podsync/managed-files.txt"}}, managed, reopenedResolver, options); err != nil {
+		t.Fatalf("sync reconciliation failed: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(actualPath))); !os.IsNotExist(err) {
+		t.Fatalf("obsolete feed-1 media remains after reconciliation, error: %v", err)
+	}
+	if data, err := os.ReadFile(unmanaged); err != nil || string(data) != "user music" {
+		t.Fatalf("unmanaged music after feed-1 reconciliation = %q, error %v", data, err)
 	}
 }
 

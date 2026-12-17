@@ -109,9 +109,6 @@ func (c Config) Validate() error {
 		if !validID(logical.ID) {
 			return fmt.Errorf("logical feed ID %q is invalid", logical.ID)
 		}
-		if IsLegacyMediaFeedDirectory(logical.ID) {
-			return fmt.Errorf("logical feed ID %q is reserved for legacy media directory names; choose a different ID", logical.ID)
-		}
 		if _, exists := logicalFeeds[logical.ID]; exists {
 			return fmt.Errorf("duplicate logical feed ID %q", logical.ID)
 		}
@@ -209,22 +206,6 @@ var idPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
 func validID(id string) bool {
 	return idPattern.MatchString(id) && id != "." && id != ".."
-}
-
-// IsLegacyMediaFeedDirectory reports whether value matches a legacy
-// Podcasts/feed-N directory, where N is a positive ASCII integer without
-// leading zeros.
-func IsLegacyMediaFeedDirectory(value string) bool {
-	digits := strings.TrimPrefix(value, "feed-")
-	if digits == value || digits == "" || digits[0] == '0' {
-		return false
-	}
-	for _, character := range digits {
-		if character < '0' || character > '9' {
-			return false
-		}
-	}
-	return true
 }
 
 func validateOrder(order Order) error {

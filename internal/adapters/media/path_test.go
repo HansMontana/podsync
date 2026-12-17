@@ -79,7 +79,7 @@ func TestValidatedLogicalFeedIDProducesManagedMediaPath(t *testing.T) {
 	url := "https://example.com/feed.xml"
 	cfg := curation.Config{
 		Sources: []curation.SourceFeed{{ID: "source", URL: url}},
-		Feeds:   []curation.LogicalFeed{{ID: "feed-01", Source: "source", Order: curation.NewestFirst}},
+		Feeds:   []curation.LogicalFeed{{ID: "feed-1", Source: "source", Order: curation.NewestFirst}},
 	}
 	current := catalog.Catalog{Feeds: []catalog.Feed{{ID: 7, URL: url}}}
 	logicalIDs, err := cfg.LogicalFeedIDs(current)

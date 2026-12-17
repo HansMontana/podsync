@@ -100,7 +100,7 @@ func TestComparisonSummaryPrecedesAcquisitionAndTracksActualSources(t *testing.T
 
 	err := EpisodesWithResolverAndProgressAndWarningsWithOptions(
 		context.Background(), &http.Client{}, staging, root,
-		[]catalog.Episode{deviceEpisode, cacheEpisode, downloadEpisode}, nil, nil, nil, resolver,
+		[]catalog.Episode{deviceEpisode, cacheEpisode, downloadEpisode}, nil, []string{resolver.RelativePathFor(deviceEpisode)}, nil, resolver,
 		EpisodeSyncOptions{
 			MediaOps: operations,
 			Files:    realDeviceFiles(),
@@ -181,7 +181,7 @@ func TestRevalidatesPreviouslyReusableEpisodesAfterChunkedAcquisition(t *testing
 	}
 
 	err := EpisodesWithResolverAndProgressAndWarningsWithOptions(
-		context.Background(), &http.Client{}, staging, root, episodes, nil, nil, nil, resolver,
+		context.Background(), &http.Client{}, staging, root, episodes, nil, []string{resolver.RelativePathFor(deviceEpisode)}, nil, resolver,
 		EpisodeSyncOptions{
 			MediaOps: operations,
 			Files:    files,
@@ -224,7 +224,7 @@ func TestRevalidatesDeviceReuseWhenNoPreparationChunksExist(t *testing.T) {
 	operations := &classifiedMediaOperations{}
 
 	err := EpisodesWithResolverAndProgressAndWarningsWithOptions(
-		context.Background(), &http.Client{}, staging, root, []catalog.Episode{episode}, nil, nil, nil, resolver,
+		context.Background(), &http.Client{}, staging, root, []catalog.Episode{episode}, nil, []string{resolver.RelativePathFor(episode)}, nil, resolver,
 		EpisodeSyncOptions{
 			MediaOps: operations,
 			Files:    realDeviceFiles(),

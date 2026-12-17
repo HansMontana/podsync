@@ -11,7 +11,7 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/HansMontana/podsync/internal/domain/curation"
+	"github.com/HansMontana/podsync/internal/application/deviceport"
 )
 
 type FileCopy struct {
@@ -39,11 +39,12 @@ type FileProgress struct {
 type FileProgressFunc func(FileProgress)
 
 type FilePlan struct {
-	Copies       []FileCopy
-	Playlists    []PlaylistFile
-	Keep         []string
-	Deletes      []string
-	VerifyDevice func() error
+	Copies           []FileCopy
+	Playlists        []PlaylistFile
+	Keep             []string
+	Deletes          []string
+	ReplaceablePaths []string
+	VerifyDevice     func() error
 }
 
 // VerifyManagedFiles checks that every manifest entry is a valid, non-empty
@@ -118,6 +119,10 @@ func VerifyManagedFilesWithProgressContext(ctx context.Context, deviceRoot strin
 // BuildFilePlan limits every device operation to podsync-owned paths.
 func BuildFilePlan(managed []string, copies []FileCopy, playlists []PlaylistFile, keep []string) (FilePlan, error) {
 	plan := FilePlan{Copies: append([]FileCopy(nil), copies...), Playlists: append([]PlaylistFile(nil), playlists...), Keep: append([]string(nil), keep...)}
+	owned := make(map[string]struct{}, len(managed))
+	for _, relative := range managed {
+		owned[relative] = struct{}{}
+	}
 	desired := make(map[string]struct{}, len(copies)+len(playlists)+len(keep))
 	for _, relative := range append(copyPaths(copies), append(playlistPaths(playlists), keep...)...) {
 		if err := validateManagedPath(relative); err != nil {
@@ -127,6 +132,11 @@ func BuildFilePlan(managed []string, copies []FileCopy, playlists []PlaylistFile
 			return FilePlan{}, fmt.Errorf("duplicate desired path: %q", relative)
 		}
 		desired[relative] = struct{}{}
+	}
+	for _, copy := range copies {
+		if _, exists := owned[copy.Relative]; exists {
+			plan.ReplaceablePaths = append(plan.ReplaceablePaths, copy.Relative)
+		}
 	}
 	for _, relative := range managed {
 		if err := validateManagedPath(relative); err != nil {
@@ -165,12 +175,20 @@ func ApplyFilePlanWithProgress(ctx context.Context, deviceRoot string, plan File
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	if err := validateCopyDestinations(deviceRoot, plan.Copies, plan.ReplaceablePaths); err != nil {
+		return err
+	}
+	replaceable := make(map[string]struct{}, len(plan.ReplaceablePaths))
+	for _, relative := range plan.ReplaceablePaths {
+		replaceable[relative] = struct{}{}
+	}
 	copyTotal := len(plan.Copies)
 	if progress != nil && copyTotal > 0 {
 		progress(FileProgress{Phase: "copy", Total: copyTotal})
 	}
 	for i, copy := range plan.Copies {
-		bytesCopied, totalBytes, err := copyFileWithProgress(ctx, deviceRoot, copy, plan.VerifyDevice, i, copyTotal, progress)
+		_, canReplace := replaceable[copy.Relative]
+		bytesCopied, totalBytes, err := copyFileWithProgress(ctx, deviceRoot, copy, canReplace, plan.VerifyDevice, i, copyTotal, progress)
 		if err != nil {
 			if progress != nil {
 				progress(FileProgress{Phase: "copy", Completed: i, Total: copyTotal, Relative: copy.Relative, Bytes: bytesCopied, TotalBytes: totalBytes, Err: err})
@@ -299,6 +317,33 @@ func ApplyFilePlanWithProgress(ctx context.Context, deviceRoot string, plan File
 	return nil
 }
 
+func validateCopyDestinations(root string, copies []FileCopy, replaceable []string) error {
+	owned := make(map[string]struct{}, len(replaceable))
+	for _, relative := range replaceable {
+		owned[relative] = struct{}{}
+	}
+	for _, copy := range copies {
+		destination, err := SafeDevicePath(root, copy.Relative, false)
+		if err != nil {
+			return fmt.Errorf("resolve media destination %q: %w", copy.Relative, err)
+		}
+		info, err := os.Lstat(destination)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("inspect media destination %q: %w", copy.Relative, err)
+		}
+		if _, exists := owned[copy.Relative]; !exists {
+			return &deviceport.UnmanagedMediaDestinationError{Relative: copy.Relative, BeforeMutation: true}
+		}
+		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+			return fmt.Errorf("previously managed media destination %q is not a regular file", copy.Relative)
+		}
+	}
+	return nil
+}
+
 func fileMatchesContent(root, relative string, content []byte) (bool, error) {
 	destination, err := SafeDevicePath(root, relative, false)
 	if err != nil {
@@ -346,9 +391,6 @@ func validateManagedPath(relative string) error {
 func validAudioPath(value string) bool {
 	parts := strings.Split(value, "/")
 	if len(parts) != 3 || parts[0] != "Podcasts" || parts[1] == "" {
-		return false
-	}
-	if curation.IsLegacyMediaFeedDirectory(parts[1]) {
 		return false
 	}
 	for _, character := range parts[1] {

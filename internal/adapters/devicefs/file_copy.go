@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/HansMontana/podsync/internal/application/deviceport"
 )
 
 const (
@@ -16,7 +18,7 @@ const (
 	copyProgressMinimumInterval = 75 * time.Millisecond
 )
 
-func copyFileWithProgress(ctx context.Context, root string, copy FileCopy, verifyDevice func() error, completed, total int, progress FileProgressFunc) (int64, int64, error) {
+func copyFileWithProgress(ctx context.Context, root string, copy FileCopy, replaceExisting bool, verifyDevice func() error, completed, total int, progress FileProgressFunc) (int64, int64, error) {
 	input, err := os.Open(copy.Source)
 	if err != nil {
 		return 0, 0, fmt.Errorf("open copy source %q: %w", copy.Source, err)
@@ -36,16 +38,16 @@ func copyFileWithProgress(ctx context.Context, root string, copy FileCopy, verif
 			progress(FileProgress{Phase: "copy", Completed: completed, Total: total, Relative: copy.Relative, Bytes: bytes, TotalBytes: totalBytes})
 		}
 	}
-	bytesCopied, err := writeFromReaderProgress(ctx, root, copy.Relative, input, verifyDevice, reportBytes)
+	bytesCopied, err := writeFromReaderProgress(ctx, root, copy.Relative, input, verifyDevice, reportBytes, replaceExisting)
 	return bytesCopied, totalBytes, err
 }
 
 func writeFile(ctx context.Context, root, relative string, content []byte, verifyDevice func() error) error {
-	_, err := writeFromReaderProgress(ctx, root, relative, bytes.NewReader(content), verifyDevice, nil)
+	_, err := writeFromReaderProgress(ctx, root, relative, bytes.NewReader(content), verifyDevice, nil, true)
 	return err
 }
 
-func writeFromReaderProgress(ctx context.Context, root, relative string, reader io.Reader, verifyDevice func() error, report func(int64)) (int64, error) {
+func writeFromReaderProgress(ctx context.Context, root, relative string, reader io.Reader, verifyDevice func() error, report func(int64), replaceExisting bool) (int64, error) {
 	destination, err := SafeDevicePath(root, relative, true)
 	if err != nil {
 		return 0, fmt.Errorf("resolve destination: %w", err)
@@ -88,13 +90,42 @@ func writeFromReaderProgress(ctx context.Context, root, relative string, reader 
 			return bytesCopied, fmt.Errorf("verify device before installing %q: %w", relative, err)
 		}
 	}
-	if err := os.Rename(temporaryPath, destination); err != nil {
-		return bytesCopied, fmt.Errorf("install %q: %w", relative, err)
+	if replaceExisting {
+		if err := os.Rename(temporaryPath, destination); err != nil {
+			return bytesCopied, fmt.Errorf("install %q: %w", relative, err)
+		}
+	} else {
+		if err := installNewFile(temporaryPath, destination, relative); err != nil {
+			return bytesCopied, err
+		}
 	}
 	if err := syncDirectory(filepath.Dir(destination)); err != nil {
 		return bytesCopied, fmt.Errorf("sync destination directory: %w", err)
 	}
 	return bytesCopied, nil
+}
+
+func installNewFile(temporaryPath, destination, relative string) error {
+	info, err := os.Stat(temporaryPath)
+	if err != nil {
+		return fmt.Errorf("inspect temporary media for %q: %w", relative, err)
+	}
+	reservation, err := os.OpenFile(destination, os.O_CREATE|os.O_EXCL|os.O_WRONLY, info.Mode().Perm())
+	if os.IsExist(err) {
+		return &deviceport.UnmanagedMediaDestinationError{Relative: relative}
+	}
+	if err != nil {
+		return fmt.Errorf("reserve new media destination %q: %w", relative, err)
+	}
+	if err := reservation.Close(); err != nil {
+		_ = os.Remove(destination)
+		return fmt.Errorf("close reserved media destination %q: %w", relative, err)
+	}
+	if err := os.Rename(temporaryPath, destination); err != nil {
+		_ = os.Remove(destination)
+		return fmt.Errorf("install new media %q: %w", relative, err)
+	}
+	return nil
 }
 
 type contextReader struct {

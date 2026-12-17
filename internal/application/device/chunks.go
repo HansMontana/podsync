@@ -57,7 +57,7 @@ func planEpisodePreparation(ctx context.Context, deviceRoot string, episodes []c
 			Stage: PreparationComparisonItemStarted, Completed: index, Total: len(episodes), Episode: current,
 		})
 		relative := resolvedEpisodePath(current, resolver, options.EpisodePaths)
-		exists, size, err := inspectReusableFile(deviceRoot, relative, resolver.SourcePathFor(current), current, signatures, options.Files)
+		exists, size, err := inspectReusableFile(deviceRoot, relative, resolver.SourcePathFor(current), current, signatures, options.ownership.paths, options.Files)
 		if err != nil {
 			return nil, fmt.Errorf("compare existing episode %q: %w", current.Title, err)
 		}
@@ -234,7 +234,7 @@ func revalidateDeviceReuse(ctx context.Context, deviceRoot string, episodes []*e
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		exists, size, err := inspectReusableFile(deviceRoot, item.relative, resolver.SourcePathFor(item.episode), item.episode, signatures, options.Files)
+		exists, size, err := inspectReusableFile(deviceRoot, item.relative, resolver.SourcePathFor(item.episode), item.episode, signatures, options.ownership.paths, options.Files)
 		if err != nil {
 			return nil, fmt.Errorf("revalidate existing episode %q: %w", item.episode.Title, err)
 		}
@@ -283,19 +283,15 @@ func revalidateDeviceReuse(ctx context.Context, deviceRoot string, episodes []*e
 	return unavailable, nil
 }
 
-func inspectReusableFile(deviceRoot, relative, sourceRelative string, current catalog.Episode, signatures map[string]string, files DeviceFiles) (bool, int64, error) {
-	path, err := files.SafeDevicePath(deviceRoot, relative, false)
+func inspectReusableFile(deviceRoot, relative, sourceRelative string, current catalog.Episode, signatures map[string]string, previouslyOwned map[string]struct{}, files DeviceFiles) (bool, int64, error) {
+	fileInfo, err := inspectMediaDestination(deviceRoot, relative, previouslyOwned, files)
 	if err != nil {
 		return false, 0, err
 	}
-	fileInfo, err := os.Lstat(path)
-	if os.IsNotExist(err) {
+	if fileInfo == nil {
 		return false, 0, nil
 	}
-	if err != nil {
-		return false, 0, err
-	}
-	if !fileInfo.Mode().IsRegular() || fileInfo.Size() == 0 {
+	if fileInfo.Size() == 0 {
 		return false, 0, nil
 	}
 	if signature, exists := signatures[relative]; exists {
@@ -308,4 +304,25 @@ func inspectReusableFile(deviceRoot, relative, sourceRelative string, current ca
 		return false, fileInfo.Size(), nil
 	}
 	return true, fileInfo.Size(), nil
+}
+
+func inspectMediaDestination(deviceRoot, relative string, previouslyOwned map[string]struct{}, files DeviceFiles) (os.FileInfo, error) {
+	path, err := files.SafeDevicePath(deviceRoot, relative, false)
+	if err != nil {
+		return nil, err
+	}
+	fileInfo, err := os.Lstat(path)
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if _, exists := previouslyOwned[relative]; !exists {
+		return nil, &deviceport.UnmanagedMediaDestinationError{Relative: relative, BeforeMutation: true}
+	}
+	if fileInfo.Mode()&os.ModeSymlink != 0 || !fileInfo.Mode().IsRegular() {
+		return nil, fmt.Errorf("previously managed media destination %q is not a non-empty regular file", relative)
+	}
+	return fileInfo, nil
 }

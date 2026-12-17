@@ -18,49 +18,17 @@ func TestValidateRejectsPlaylistFilenameCollision(t *testing.T) {
 	}
 }
 
-func TestValidateRejectsLegacyMediaDirectoryIDsForEveryLogicalFeed(t *testing.T) {
-	for _, id := range []string{"feed-1", "feed-10", "feed-123456789012345678901234567890"} {
-		t.Run(id, func(t *testing.T) {
-			cfg := Config{
-				Sources: []SourceFeed{{ID: "source", URL: "https://example.com/feed.xml"}},
-				Feeds: []LogicalFeed{
-					{ID: "primary", Source: "source", Order: NewestFirst},
-					{ID: id, Source: "source", Order: NewestFirst},
-				},
-			}
-			err := cfg.Validate()
-			if err == nil || !strings.Contains(err.Error(), `logical feed ID "`+id+`"`) || !strings.Contains(err.Error(), "legacy media directory") {
-				t.Fatalf("Validate() error = %v, want actionable legacy media directory error for %q", err, id)
-			}
-		})
-	}
-}
-
-func TestValidateAllowsNearMatchLogicalFeedIDs(t *testing.T) {
-	for _, id := range []string{"feed-0", "feed-01", "feed-", "feed-x", "Feed-1"} {
-		t.Run(id, func(t *testing.T) {
-			cfg := Config{
-				Sources: []SourceFeed{{ID: "source", URL: "https://example.com/feed.xml"}},
-				Feeds:   []LogicalFeed{{ID: id, Source: "source", Order: NewestFirst}},
-			}
-			if err := cfg.Validate(); err != nil {
-				t.Fatalf("Validate() rejected near-match logical feed ID %q: %v", id, err)
-			}
-		})
-	}
-}
-
-func TestValidateLeavesSourceAndBriefingIDsOutsideLegacyMediaRestriction(t *testing.T) {
+func TestValidateAllowsNumberedLogicalFeedIDs(t *testing.T) {
 	cfg := Config{
-		Sources: []SourceFeed{{ID: "feed-1", URL: "https://example.com/feed.xml"}},
-		Feeds:   []LogicalFeed{{ID: "daily-show", Source: "feed-1", Order: NewestFirst}},
-		Briefings: []Briefing{{
-			ID:       "feed-1",
-			Sections: []BriefingSection{{Feed: "daily-show", Order: NewestFirst, Limit: 1}},
-		}},
+		Sources: []SourceFeed{{ID: "source", URL: "https://example.com/feed.xml"}},
+		Feeds: []LogicalFeed{
+			{ID: "primary", Source: "source", Order: NewestFirst},
+			{ID: "feed-1", Source: "source", Order: NewestFirst},
+			{ID: "feed-10", Source: "source", Order: NewestFirst},
+		},
 	}
 	if err := cfg.Validate(); err != nil {
-		t.Fatalf("Validate() restricted a source or briefing ID: %v", err)
+		t.Fatalf("Validate() rejected numbered logical feed ID: %v", err)
 	}
 }
 
