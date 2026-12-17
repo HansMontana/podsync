@@ -86,6 +86,8 @@ jobs:
     uses: ./.github/workflows/release-smoke.yml
     with:
       tag: ${{ github.ref_name }}
+      source_sha: ${{ github.sha }}
+      run_source_checks: false
 
   publish:
     needs: [release, smoke]

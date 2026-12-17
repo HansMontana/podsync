@@ -7,6 +7,15 @@ on:
         description: Release tag to test
         required: true
         type: string
+      source_sha:
+        description: Immutable source revision already verified by release CI
+        required: true
+        type: string
+      run_source_checks:
+        description: Run Go tests and vet before the artifact smoke checks
+        required: false
+        default: true
+        type: boolean
   workflow_dispatch:
     inputs:
       tag:
@@ -48,27 +57,29 @@ jobs:
       - name: Check out release source
         uses: actions/checkout@v7
         with:
-          # Manual checks use current tests against the selected release assets.
-          ref: ${{ github.event_name == 'workflow_dispatch' && github.ref || inputs.tag }}
+          # Manual checks use current tests against the selected release assets;
+          # release calls use the immutable SHA that passed the CI gate.
+          ref: ${{ github.event_name == 'workflow_dispatch' && github.ref || inputs.source_sha }}
           persist-credentials: false
 
       - name: Set up Go
+        if: ${{ github.event_name == 'workflow_dispatch' || inputs.run_source_checks }}
         uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           cache: true
 
-      - name: Run the native test suite
+      - name: Run Go tests and vet
+        if: ${{ github.event_name == 'workflow_dispatch' || inputs.run_source_checks }}
         env:
           CGO_ENABLED: 0
+        run: go test -count=1 ./... && go vet ./...
+
+      - name: Run installer fixture tests
         run: |
-          go test -count=1 ./...
-          go vet ./...
-          if [ -f tests/install-podsync-test.sh ]; then
-            bash -n scripts/install-podsync.sh
-            bash -n tests/install-podsync-test.sh
-            bash tests/install-podsync-test.sh
-          fi
+          bash -n scripts/install-podsync.sh
+          bash -n tests/install-podsync-test.sh
+          bash tests/install-podsync-test.sh
 
       - name: Download release asset
         id: templates
