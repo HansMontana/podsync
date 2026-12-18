@@ -33,6 +33,8 @@ func TestNormalizeURLRemovesDefaultPorts(t *testing.T) {
 		want string
 	}{
 		{raw: "https://example.com:443/feed.xml", want: "https://example.com/feed.xml"},
+		{raw: "https://192.0.2.1:443/feed.xml", want: "https://192.0.2.1/feed.xml"},
+		{raw: "https://[2001:db8::1]:443/feed.xml", want: "https://[2001:db8::1]/feed.xml"},
 	} {
 		got, err := NormalizeURL(test.raw)
 		if err != nil {
@@ -41,6 +43,25 @@ func TestNormalizeURLRemovesDefaultPorts(t *testing.T) {
 		if got != test.want {
 			t.Fatalf("NormalizeURL(%q) = %q, want %q", test.raw, got, test.want)
 		}
+	}
+}
+
+func TestNormalizeURLPreservesNonDefaultIPv6Port(t *testing.T) {
+	got, err := NormalizeURL("https://[2001:db8::1]:8443/feed.xml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "https://[2001:db8::1]:8443/feed.xml"; got != want {
+		t.Fatalf("NormalizeURL() = %q, want %q", got, want)
+	}
+}
+
+func TestIPv6FeedIdentityUsesNormalizedDefaultPort(t *testing.T) {
+	withPort := Feed{URL: "https://[2001:db8::1]:443/feed.xml"}
+	withoutPort := Feed{URL: "https://[2001:db8::1]/feed.xml"}
+
+	if !withPort.SameIdentity(withoutPort) {
+		t.Fatal("IPv6 feed URLs with and without the default port should have the same identity")
 	}
 }
 

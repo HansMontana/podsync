@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"net"
 	"net/url"
 	"strings"
 	"time"
@@ -45,6 +46,9 @@ func NormalizeURL(raw string) (string, error) {
 
 	if parsed.Port() == "443" {
 		parsed.Host = parsed.Hostname()
+		if strings.Contains(parsed.Host, ":") {
+			parsed.Host = strings.TrimSuffix(net.JoinHostPort(parsed.Host, ""), ":")
+		}
 	}
 
 	if parsed.Path == "" {
