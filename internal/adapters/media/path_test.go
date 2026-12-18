@@ -5,7 +5,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/HansMontana/podsync/internal/adapters/devicefs"
 	"github.com/HansMontana/podsync/internal/domain/catalog"
+	"github.com/HansMontana/podsync/internal/domain/curation"
 )
 
 func TestRelativePathForKeepsIdentityHashWhenMetadataChanges(t *testing.T) {
@@ -70,6 +72,24 @@ func TestRelativePathForUsesLogicalIDTitleDateAndHash(t *testing.T) {
 	got := (Resolver{7: "welcome-to-night-vale"}).RelativePathFor(episodeValue)
 	if !strings.HasPrefix(got, "Podcasts/welcome-to-night-vale/A B New Episode! - 2026-09-20 -- ") || !strings.HasSuffix(got, ".mp3") {
 		t.Fatalf("got path %q", got)
+	}
+}
+
+func TestValidatedLogicalFeedIDProducesManagedMediaPath(t *testing.T) {
+	url := "https://example.com/feed.xml"
+	cfg := curation.Config{
+		Sources: []curation.SourceFeed{{ID: "source", URL: url}},
+		Feeds:   []curation.LogicalFeed{{ID: "feed-1", Source: "source", Order: curation.NewestFirst}},
+	}
+	current := catalog.Catalog{Feeds: []catalog.Feed{{ID: 7, URL: url}}}
+	logicalIDs, err := cfg.LogicalFeedIDs(current)
+	if err != nil {
+		t.Fatalf("LogicalFeedIDs() returned error: %v", err)
+	}
+	episodeValue := catalog.Episode{FeedID: 7, GUID: "episode-1", Title: "Episode", Enclosure: catalog.Enclosure{Type: "audio/mpeg"}}
+	relative := (Resolver(logicalIDs)).RelativePathFor(episodeValue)
+	if _, err := devicefs.BuildFilePlan(nil, []devicefs.FileCopy{{Relative: relative}}, nil, nil); err != nil {
+		t.Fatalf("BuildFilePlan() rejected path for validated logical ID %q (%q): %v", cfg.Feeds[0].ID, relative, err)
 	}
 }
 

@@ -18,6 +18,20 @@ func TestValidateRejectsPlaylistFilenameCollision(t *testing.T) {
 	}
 }
 
+func TestValidateAllowsNumberedLogicalFeedIDs(t *testing.T) {
+	cfg := Config{
+		Sources: []SourceFeed{{ID: "source", URL: "https://example.com/feed.xml"}},
+		Feeds: []LogicalFeed{
+			{ID: "primary", Source: "source", Order: NewestFirst},
+			{ID: "feed-1", Source: "source", Order: NewestFirst},
+			{ID: "feed-10", Source: "source", Order: NewestFirst},
+		},
+	}
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("Validate() rejected numbered logical feed ID: %v", err)
+	}
+}
+
 func TestPlaylistFilenamePreservesFilesystemSafeCharacters(t *testing.T) {
 	tests := []struct {
 		title    string

@@ -1,6 +1,9 @@
 package deviceport
 
-import "context"
+import (
+	"context"
+	"fmt"
+)
 
 // CachedMediaCandidate is a disposable snapshot from a host-cache probe. Token
 // is opaque to the application; retrieval still verifies the media checksum.
@@ -87,19 +90,32 @@ type FileProgress struct {
 
 type FileProgressFunc func(FileProgress)
 
+type UnmanagedMediaDestinationError struct {
+	Relative string
+}
+
+func (err *UnmanagedMediaDestinationError) Error() string {
+	return fmt.Sprintf("refusing to use unmanaged media at %q; move it before syncing", err.Relative)
+}
+
 type FilePlan struct {
-	Copies       []FileCopy
-	Playlists    []PlaylistFile
-	Keep         []string
-	Deletes      []string
-	VerifyDevice func() error
+	Copies           []FileCopy
+	Playlists        []PlaylistFile
+	Keep             []string
+	Deletes          []string
+	ReplaceablePaths []string
+	VerifyDevice     func() error
+	// CopyPublished runs after one copy is completely installed and its
+	// destination directory has been synchronized where supported.
+	CopyPublished func(FileCopy) error
 }
 
 // DeviceFiles owns the device filesystem operations required by sync.
 type DeviceFiles interface {
+	// LoadManagedPaths reads committed ownership, excluding pending intent.
 	LoadManagedPaths(root string) ([]string, error)
-	LoadPendingManagedPaths(root string) ([]string, error)
-	SavePendingManagedPaths(root string, paths []string) error
+	// SaveCommittedManagedPaths persists established ownership paths.
+	SaveCommittedManagedPaths(root string, paths []string) error
 	ClearPendingManagedPaths(root string) error
 	LoadMediaSignatures(root string) (map[string]string, error)
 	SaveMediaSignatures(root string, signatures map[string]string) error

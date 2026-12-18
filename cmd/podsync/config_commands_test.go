@@ -96,6 +96,32 @@ func TestInstallDeviceConfigValidatesBeforeTouchingDevice(t *testing.T) {
 	}
 }
 
+func TestNumberedLogicalFeedIDValidatesAndInstalls(t *testing.T) {
+	configPath := filepath.Join(t.TempDir(), "numbered-feed.toml")
+	input := []byte("" +
+		"[[source]]\nid = \"source\"\nurl = \"https://example.com/feed.xml\"\n\n" +
+		"[[feed]]\nid = \"feed-1\"\nsource = \"source\"\norder = \"newest_first\"\n")
+	if err := os.WriteFile(configPath, input, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := run([]string{"validate-device-config", "--config", configPath}); err != nil {
+		t.Fatalf("validate-device-config rejected feed-1: %v", err)
+	}
+
+	deviceRoot := t.TempDir()
+	if err := run([]string{"install-device-config", "--device-root", deviceRoot, "--config", configPath}); err != nil {
+		t.Fatalf("install-device-config rejected feed-1: %v", err)
+	}
+	installed, err := tomlconfig.Load(filepath.Join(deviceRoot, "Podsync", "podsync.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(installed.Feeds) != 1 || installed.Feeds[0].ID != "feed-1" {
+		t.Fatalf("installed logical feeds = %+v, want feed-1", installed.Feeds)
+	}
+}
+
 func TestInstallingConfigWithoutSourceRetainsCatalogHistory(t *testing.T) {
 	root := t.TempDir()
 	initialPath := filepath.Join(t.TempDir(), "initial.toml")

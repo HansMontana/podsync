@@ -221,25 +221,7 @@ func (l Layout) ManifestRelativePath() string {
 }
 
 func (l Layout) LoadManagedPaths() ([]string, error) {
-	paths, err := l.LoadCommittedManagedPaths()
-	if err != nil {
-		return nil, err
-	}
-	pending, err := loadPathList(l.PendingManifestPath())
-	if err != nil {
-		return nil, err
-	}
-	seen := make(map[string]struct{}, len(paths)+len(pending))
-	for _, path := range paths {
-		seen[path] = struct{}{}
-	}
-	for _, path := range pending {
-		if _, exists := seen[path]; !exists {
-			paths = append(paths, path)
-			seen[path] = struct{}{}
-		}
-	}
-	return paths, nil
+	return l.LoadCommittedManagedPaths()
 }
 
 func (l Layout) LoadCommittedManagedPaths() ([]string, error) {
@@ -257,6 +239,15 @@ func (l Layout) SavePendingManagedPaths(paths []string) error {
 		}
 	}
 	return writePathList(l.PendingManifestPath(), paths)
+}
+
+func (l Layout) SaveCommittedManagedPaths(paths []string) error {
+	for _, path := range paths {
+		if err := validateOwnedPath(path); err != nil {
+			return err
+		}
+	}
+	return writePathList(l.ManifestPath(), paths)
 }
 
 func (l Layout) ClearPendingManagedPaths() error {

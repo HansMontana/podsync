@@ -3,11 +3,14 @@ package devicefs
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/HansMontana/podsync/internal/application/deviceport"
 )
 
 const (
@@ -16,7 +19,7 @@ const (
 	copyProgressMinimumInterval = 75 * time.Millisecond
 )
 
-func copyFileWithProgress(ctx context.Context, root string, copy FileCopy, verifyDevice func() error, completed, total int, progress FileProgressFunc) (int64, int64, error) {
+func copyFileWithProgress(ctx context.Context, root string, copy FileCopy, replaceExisting bool, verifyDevice func() error, completed, total int, progress FileProgressFunc) (int64, int64, error) {
 	input, err := os.Open(copy.Source)
 	if err != nil {
 		return 0, 0, fmt.Errorf("open copy source %q: %w", copy.Source, err)
@@ -36,16 +39,16 @@ func copyFileWithProgress(ctx context.Context, root string, copy FileCopy, verif
 			progress(FileProgress{Phase: "copy", Completed: completed, Total: total, Relative: copy.Relative, Bytes: bytes, TotalBytes: totalBytes})
 		}
 	}
-	bytesCopied, err := writeFromReaderProgress(ctx, root, copy.Relative, input, verifyDevice, reportBytes)
+	bytesCopied, err := writeFromReaderProgress(ctx, root, copy.Relative, input, verifyDevice, reportBytes, replaceExisting)
 	return bytesCopied, totalBytes, err
 }
 
 func writeFile(ctx context.Context, root, relative string, content []byte, verifyDevice func() error) error {
-	_, err := writeFromReaderProgress(ctx, root, relative, bytes.NewReader(content), verifyDevice, nil)
+	_, err := writeFromReaderProgress(ctx, root, relative, bytes.NewReader(content), verifyDevice, nil, true)
 	return err
 }
 
-func writeFromReaderProgress(ctx context.Context, root, relative string, reader io.Reader, verifyDevice func() error, report func(int64)) (int64, error) {
+func writeFromReaderProgress(ctx context.Context, root, relative string, reader io.Reader, verifyDevice func() error, report func(int64), replaceExisting bool) (int64, error) {
 	destination, err := SafeDevicePath(root, relative, true)
 	if err != nil {
 		return 0, fmt.Errorf("resolve destination: %w", err)
@@ -88,13 +91,41 @@ func writeFromReaderProgress(ctx context.Context, root, relative string, reader 
 			return bytesCopied, fmt.Errorf("verify device before installing %q: %w", relative, err)
 		}
 	}
-	if err := os.Rename(temporaryPath, destination); err != nil {
-		return bytesCopied, fmt.Errorf("install %q: %w", relative, err)
+	if replaceExisting {
+		if err := os.Rename(temporaryPath, destination); err != nil {
+			return bytesCopied, fmt.Errorf("install %q: %w", relative, err)
+		}
+	} else {
+		if err := installNewFile(temporaryPath, destination, relative); err != nil {
+			return bytesCopied, err
+		}
 	}
 	if err := syncDirectory(filepath.Dir(destination)); err != nil {
 		return bytesCopied, fmt.Errorf("sync destination directory: %w", err)
 	}
 	return bytesCopied, nil
+}
+
+func installNewFile(temporaryPath, destination, relative string) error {
+	return installNewFileWith(temporaryPath, destination, relative, nil)
+}
+
+func installNewFileWith(temporaryPath, destination, relative string, beforePublish func() error) error {
+	if beforePublish != nil {
+		if err := beforePublish(); err != nil {
+			return fmt.Errorf("prepare publication for %q: %w", relative, err)
+		}
+	}
+	if err := renameNoReplace(temporaryPath, destination); err != nil {
+		if errors.Is(err, os.ErrExist) {
+			return &deviceport.UnmanagedMediaDestinationError{Relative: relative}
+		}
+		if isUnsupportedNoReplace(err) {
+			return fmt.Errorf("atomic no-replace publication is unsupported for destination %q; use a compatible OS/filesystem: %w", relative, err)
+		}
+		return fmt.Errorf("publish new media %q without replacing an existing destination: %w", relative, err)
+	}
+	return nil
 }
 
 type contextReader struct {

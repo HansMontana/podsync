@@ -31,7 +31,10 @@ This checks podsync's managed files without changing the device.
 For route-specific first-sync instructions, see the
 [README](../README.md#first-sync).
 Sync deletes only paths in the managed-file manifest. It may replace files at
-generated destinations; unrelated paths are left alone.
+committed generated destinations; unrelated paths are left alone. A file at an
+uncommitted generated media destination is refused rather than adopted or
+overwritten. See [media ownership and interrupted sync recovery](device-media-ownership.md)
+for the recovery behavior.
 
 Podsync reuses existing podcast audio. Use `--repair-metadata` to inspect
 existing MP3 tags and repair missing fields; new MP3 downloads are tagged

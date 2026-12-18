@@ -113,6 +113,51 @@ func TestPlanTrashDoesNotReAdmitEntriesPendingDeletionAfterInterruption(t *testi
 	}
 }
 
+func TestPlanTrashUnownedMetadataDoesNotAffectAdmissionOrPendingDeletion(t *testing.T) {
+	root := t.TempDir()
+	resolver := media.Resolver{1: "news"}
+	owned := trashTestEpisode(1, "owned", "Owned", time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC))
+	ownedPendingDelete := trashTestEpisode(1, "owned-pending-delete", "Owned pending delete", time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC))
+	unownedEntry := trashTestEpisode(1, "unowned-entry", "Unowned entry", time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC))
+	unownedPendingDelete := trashTestEpisode(1, "unowned-pending-delete", "Unowned pending delete", time.Date(2026, 12, 4, 0, 0, 0, 0, time.UTC))
+	ownedPath := resolver.RelativePathFor(owned)
+	ownedPendingDeletePath := resolver.RelativePathFor(ownedPendingDelete)
+	unownedEntryPath := resolver.RelativePathFor(unownedEntry)
+	unownedPendingDeletePath := resolver.RelativePathFor(unownedPendingDelete)
+	writeTrashTestFiles(t, root, []string{ownedPath, ownedPendingDeletePath, unownedEntryPath, unownedPendingDeletePath})
+
+	now := time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)
+	plan, err := planTrash(
+		root,
+		&curation.TrashConfig{Limit: 10},
+		catalog.Catalog{Episodes: []catalog.Episode{owned, ownedPendingDelete, unownedEntry, unownedPendingDelete}},
+		map[string]catalog.Episode{},
+		devicefs.TrashState{
+			Entries:        []devicefs.TrashEntry{{Relative: unownedEntryPath, Title: unownedEntry.Title, EnteredAt: now.Add(24 * time.Hour)}},
+			PendingDeletes: []string{ownedPendingDeletePath, unownedPendingDeletePath},
+		},
+		[]string{ownedPath, ownedPendingDeletePath},
+		resolver,
+		devicefs.New(),
+		now,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.state.Entries) != 1 || plan.state.Entries[0].Relative != ownedPath {
+		t.Fatalf("Trash entries = %+v, want only owned path %q", plan.state.Entries, ownedPath)
+	}
+	if !plan.state.Entries[0].EnteredAt.Equal(now) {
+		t.Fatalf("new owned entry admission = %v, want %v unaffected by unowned future metadata", plan.state.Entries[0].EnteredAt, now)
+	}
+	if len(plan.state.PendingDeletes) != 1 || plan.state.PendingDeletes[0] != ownedPendingDeletePath {
+		t.Fatalf("pending deletions = %v, want only owned interrupted deletion %q", plan.state.PendingDeletes, ownedPendingDeletePath)
+	}
+	if !reflect.DeepEqual(plan.preserve, []string{ownedPath}) {
+		t.Fatalf("preserved paths = %v, want only owned Trash media %q", plan.preserve, ownedPath)
+	}
+}
+
 func TestPlanTrashAdmissionTimeRemainsMonotonicAcrossHostClocks(t *testing.T) {
 	root := t.TempDir()
 	resolver := media.Resolver{1: "news"}
@@ -187,7 +232,7 @@ func TestPlanTrashDisabledPreservesExistingPlaylistAndEntries(t *testing.T) {
 		Entries:  []devicefs.TrashEntry{{Relative: "Podcasts/old/episode.mp3", Title: "Episode", EnteredAt: time.Unix(1, 0)}},
 	}
 	writeTrashTestFiles(t, root, []string{state.Playlist, state.Entries[0].Relative})
-	plan, err := planTrash(root, nil, catalog.Catalog{}, nil, state, nil, media.Resolver{}, devicefs.New(), time.Now())
+	plan, err := planTrash(root, nil, catalog.Catalog{}, nil, state, []string{state.Playlist, state.Entries[0].Relative}, media.Resolver{}, devicefs.New(), time.Now())
 	if err != nil {
 		t.Fatalf("planTrash() returned error: %v", err)
 	}

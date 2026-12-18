@@ -47,6 +47,26 @@ func planTrash(
 	files deviceport.DeviceFiles,
 	now time.Time,
 ) (plannedTrash, error) {
+	managedSet := pathSet(managed)
+	var ownedEntries []devicefs.TrashEntry
+	for _, entry := range previous.Entries {
+		if _, owned := managedSet[entry.Relative]; owned {
+			ownedEntries = append(ownedEntries, entry)
+		}
+	}
+	if len(previous.Entries) > 0 {
+		previous.Entries = ownedEntries
+	}
+	var ownedPendingDeletes []string
+	for _, relative := range previous.PendingDeletes {
+		if _, owned := managedSet[relative]; owned {
+			ownedPendingDeletes = append(ownedPendingDeletes, relative)
+		}
+	}
+	if len(previous.PendingDeletes) > 0 {
+		previous.PendingDeletes = ownedPendingDeletes
+	}
+
 	activeIdentities := make(map[string]struct{}, len(active))
 	activeHashes := make(map[string]struct{}, len(active))
 	activePaths := make(map[string]struct{}, len(active))

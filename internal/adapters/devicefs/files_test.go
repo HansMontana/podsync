@@ -259,10 +259,21 @@ func TestApplyFilePlanLeavesIdenticalFilesUntouchedAndReplacesChangedPlaylist(t 
 }
 
 func TestBuildFilePlanRejectsUnownedManifestPaths(t *testing.T) {
-	for _, current := range []string{"iPod_Control/iTunes/iTunesDB", "Podsync/podsync.db", "Music/manual.mp3", "Podcasts/feed-1/aaaaaaaaaaaaaaaa.mp3"} {
+	for _, current := range []string{"iPod_Control/iTunes/iTunesDB", "Podsync/podsync.db", "Music/manual.mp3"} {
 		if _, err := BuildFilePlan([]string{current}, nil, nil, nil); err == nil {
 			t.Fatalf("BuildFilePlan() accepted %q", current)
 		}
+	}
+}
+
+func TestBuildFilePlanAcceptsNumberedFeedDirectories(t *testing.T) {
+	for _, directory := range []string{"feed-1", "feed-10", "feed-01"} {
+		path := "Podcasts/" + directory + "/aaaaaaaaaaaaaaaa.mp3"
+		t.Run(directory, func(t *testing.T) {
+			if _, err := BuildFilePlan(nil, []FileCopy{{Relative: path}}, nil, nil); err != nil {
+				t.Fatalf("BuildFilePlan() rejected numbered feed directory %q: %v", path, err)
+			}
+		})
 	}
 }
 
