@@ -26,6 +26,8 @@ type Config struct {
 
 const DefaultTrashPlaylistTitle = "Trash"
 
+const maxGeneratedPathComponentBytes = 255
+
 type TrashConfig struct {
 	Title string
 	Limit int
@@ -108,6 +110,9 @@ func (c Config) Validate() error {
 	for _, logical := range c.Feeds {
 		if !validID(logical.ID) {
 			return fmt.Errorf("logical feed ID %q is invalid", logical.ID)
+		}
+		if len(logical.ID) > maxGeneratedPathComponentBytes {
+			return fmt.Errorf("logical feed ID %q exceeds the %d-byte device directory component limit", logical.ID, maxGeneratedPathComponentBytes)
 		}
 		if _, exists := logicalFeeds[logical.ID]; exists {
 			return fmt.Errorf("duplicate logical feed ID %q", logical.ID)
@@ -194,6 +199,10 @@ func PlaylistFilename(title, fallback string) string {
 
 func registerPlaylistName(names map[string]string, id, title string) error {
 	filename := PlaylistFilename(title, id)
+	component := filename + ".m3u8"
+	if len(component) > maxGeneratedPathComponentBytes {
+		return fmt.Errorf("playlist filename %q exceeds the %d-byte device component limit including .m3u8", component, maxGeneratedPathComponentBytes)
+	}
 	key := strings.ToLower(filename)
 	if previous, exists := names[key]; exists {
 		return fmt.Errorf("playlist filename %q conflicts with %q", filename, previous)

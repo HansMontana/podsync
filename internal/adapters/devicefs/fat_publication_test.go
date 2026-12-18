@@ -99,6 +99,7 @@ func TestMountedFATPublication(t *testing.T) {
 	if _, err := os.Stat(applicationTemporary); err != nil {
 		t.Fatalf("application collision consumed staged source: %v", err)
 	}
+	validateMountedLongUnicodeComponents(t, deviceRoot, mediaDirectory)
 
 	reservationPath := filepath.Join(mediaDirectory, "exclusive-create.txt")
 	reservation, err := os.OpenFile(reservationPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
@@ -165,7 +166,60 @@ func TestMountedFATPublication(t *testing.T) {
 	if loaded, err := layout.LoadMediaSignatures(); err != nil || loaded[relative] != strings.Repeat("a", 64) {
 		t.Fatalf("reopened signature = %v, error %v", loaded, err)
 	}
-	t.Logf("%s: exclusive create, no-replace publication, collision preservation, legacy-pending refusal, and file state writes passed", label)
+	t.Logf("%s: exclusive create, no-replace publication, 255-byte Unicode media/playlist components, collision preservation, legacy-pending refusal, and file state writes passed", label)
+}
+
+func validateMountedLongUnicodeComponents(t *testing.T, deviceRoot, mediaDirectory string) {
+	t.Helper()
+	mediaName := strings.Repeat("é", 124) + "abc.mp3"
+	if len(mediaName) != 255 {
+		t.Fatalf("Unicode media fixture length = %d bytes, want 255", len(mediaName))
+	}
+	mediaRelative := "Podcasts/feed-1/" + mediaName
+	mediaDestination := filepath.Join(deviceRoot, filepath.FromSlash(mediaRelative))
+	mediaTemporary := writeMountedTempFile(t, mediaDirectory, "255-byte Unicode media")
+	mediaPlan, err := BuildFilePlan(nil, []FileCopy{{Source: mediaTemporary, Relative: mediaRelative}}, nil, nil)
+	if err != nil {
+		t.Fatalf("build 255-byte Unicode media plan: %v", err)
+	}
+	if err := ApplyFilePlan(context.Background(), deviceRoot, mediaPlan); err != nil {
+		t.Fatalf("publish 255-byte Unicode media component: %v", err)
+	}
+	if content, err := os.ReadFile(mediaDestination); err != nil || string(content) != "255-byte Unicode media" {
+		t.Fatalf("reopen 255-byte Unicode media = %q, error %v", content, err)
+	}
+
+	collisionTemporary := writeMountedTempFile(t, mediaDirectory, "must not replace Unicode media")
+	collisionPlan, err := BuildFilePlan(nil, []FileCopy{{Source: collisionTemporary, Relative: mediaRelative}}, nil, nil)
+	if err != nil {
+		t.Fatalf("build Unicode media collision plan: %v", err)
+	}
+	err = ApplyFilePlan(context.Background(), deviceRoot, collisionPlan)
+	var collision *deviceport.UnmanagedMediaDestinationError
+	if !errors.As(err, &collision) || collision.Relative != mediaRelative {
+		t.Fatalf("255-byte Unicode media collision = %v, want no-replace refusal", err)
+	}
+	if content, err := os.ReadFile(mediaDestination); err != nil || string(content) != "255-byte Unicode media" {
+		t.Fatalf("Unicode media after collision = %q, error %v", content, err)
+	}
+
+	playlistName := strings.Repeat("é", 124) + "ab.m3u8"
+	if len(playlistName) != 255 {
+		t.Fatalf("Unicode playlist fixture length = %d bytes, want 255", len(playlistName))
+	}
+	playlistRelative := "Playlists/" + playlistName
+	playlistContent := []byte("#EXTM3U\n#EXTINF:0,Unicode episode\n../" + mediaRelative + "\n")
+	playlistPlan, err := BuildFilePlan(nil, nil, []PlaylistFile{{Relative: playlistRelative, Content: playlistContent}}, nil)
+	if err != nil {
+		t.Fatalf("build 255-byte Unicode playlist plan: %v", err)
+	}
+	if err := ApplyFilePlan(context.Background(), deviceRoot, playlistPlan); err != nil {
+		t.Fatalf("publish 255-byte Unicode playlist component: %v", err)
+	}
+	playlistPath := filepath.Join(deviceRoot, filepath.FromSlash(playlistRelative))
+	if content, err := os.ReadFile(playlistPath); err != nil || string(content) != string(playlistContent) {
+		t.Fatalf("reopen 255-byte Unicode playlist = %q, error %v", content, err)
+	}
 }
 
 func TestMountedFATPublicationInterruptionChild(t *testing.T) {

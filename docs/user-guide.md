@@ -252,6 +252,18 @@ TOML stops refreshing and selecting it but retains its existing catalog records.
 Previously managed audio may be removed by a later sync unless another feed or
 Trash still selects it.
 
+Generated device filename components are limited to 255 UTF-8 bytes. A logical
+feed ID is also its media directory name; feed, briefing, and Trash titles
+produce playlist filenames (including `.m3u8`). Validation rejects values that
+would exceed those limits. Shorten the playlist title or logical feed ID in the
+working TOML before syncing. Podsync does not automatically migrate paths when
+you rename either value: a playlist title change gives the playlist a new path,
+and changing the first configured logical feed ID for a source gives its media
+a new directory. Committed media paths that still match an episode and are
+usable remain reusable, including older long filenames on filesystems that
+support them. Review the dry-run and keep a device backup when changing an ID or
+playlist title used by existing paths.
+
 For a regular feed, filters run first, then `unplayed_only`, then `limit`. Podsync
 selects the most recent eligible episodes; `order` controls their playlist order.
 For example, `limit = 3` with `order = "oldest_first"` selects the three most

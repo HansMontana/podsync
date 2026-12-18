@@ -3,7 +3,10 @@
 New media is published with atomic no-replace rename: Linux uses
 `renameat2(RENAME_NOREPLACE)` and macOS uses `renameatx_np(RENAME_EXCL)`. The
 mounted filesystem must support the operation; Podsync does not fall back to
-overwriting an existing destination.
+overwriting an existing destination. The publication test also creates and
+reopens 255-byte UTF-8 media and playlist components, then verifies that a
+no-replace attempt cannot overwrite the long Unicode media file. Case-alias
+checks remain part of the same mounted-filesystem test.
 
 To test a **verified, disposable, already-mounted** filesystem:
 

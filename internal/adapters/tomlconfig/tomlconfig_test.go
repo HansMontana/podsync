@@ -294,6 +294,14 @@ limit = 0
 	}
 }
 
+func TestParseRejectsOverlongGeneratedPlaylistBeforeDeviceUse(t *testing.T) {
+	input := "[[source]]\nid = \"source\"\nurl = \"https://example.com/feed.xml\"\n\n" +
+		"[[feed]]\nid = \"feed\"\nsource = \"source\"\norder = \"newest_first\"\ntitle = \"" + strings.Repeat("a", 251) + "\"\n"
+	if _, err := Parse(strings.NewReader(input)); err == nil || !strings.Contains(err.Error(), "playlist filename") {
+		t.Fatalf("Parse() error = %v, want overlong generated playlist filename rejection", err)
+	}
+}
+
 func TestConfigRejectsNegativeLogicalFeedLimit(t *testing.T) {
 	input := `
 [[source]]
