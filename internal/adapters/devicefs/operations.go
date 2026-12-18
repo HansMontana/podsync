@@ -19,12 +19,8 @@ func (Operations) LoadManagedPaths(root string) ([]string, error) {
 	return (Layout{Root: root}).LoadManagedPaths()
 }
 
-func (Operations) LoadPendingManagedPaths(root string) ([]string, error) {
-	return (Layout{Root: root}).LoadPendingManagedPaths()
-}
-
-func (Operations) SavePendingManagedPaths(root string, paths []string) error {
-	return (Layout{Root: root}).SavePendingManagedPaths(paths)
+func (Operations) SaveCommittedManagedPaths(root string, paths []string) error {
+	return (Layout{Root: root}).SaveCommittedManagedPaths(paths)
 }
 
 func (Operations) ClearPendingManagedPaths(root string) error {
@@ -70,6 +66,7 @@ func (Operations) ApplyFilePlan(ctx context.Context, root string, plan devicepor
 		Deletes:          plan.Deletes,
 		ReplaceablePaths: plan.ReplaceablePaths,
 		VerifyDevice:     plan.VerifyDevice,
+		CopyPublished:    convertTechnicalPublishedCopy(plan.CopyPublished),
 	}
 	var report FileProgressFunc
 	if progress != nil {
@@ -82,6 +79,15 @@ func (Operations) ApplyFilePlan(ctx context.Context, root string, plan devicepor
 		}
 	}
 	return ApplyFilePlanWithProgress(ctx, root, technicalPlan, report)
+}
+
+func convertTechnicalPublishedCopy(report func(deviceport.FileCopy) error) func(FileCopy) error {
+	if report == nil {
+		return nil
+	}
+	return func(copy FileCopy) error {
+		return report(deviceport.FileCopy{Source: copy.Source, Relative: copy.Relative})
+	}
 }
 
 func (Operations) SafeDevicePath(root, relative string, allowMissing bool) (string, error) {

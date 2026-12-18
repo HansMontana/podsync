@@ -31,7 +31,7 @@ type EpisodeSyncOptions struct {
 	BeforeFilePlan      func() error // Runs before each batch applies its device file plan.
 	BeforeFinalFilePlan func() error // Runs once before the complete playlists and deletions are applied.
 	PartialPlan         func(map[string]catalog.Episode, []PlaylistFile, []string) ([]PlaylistFile, []string, error)
-	ownership           mediaOwnership
+	ownership           *mediaOwnership
 }
 
 const (
@@ -62,15 +62,13 @@ func EpisodesWithResolverAndProgressAndWarningsWithOptionsResult(ctx context.Con
 	if err := ctx.Err(); err != nil {
 		return result, err
 	}
-	ownership, err := loadMediaOwnership(deviceRoot, managed, playlists, options.PreservePlaylists, options.Files)
-	if err != nil {
-		return result, err
-	}
-	options.ownership = ownership
+	ownership := loadMediaOwnership(managed)
 	signatures, err := options.Files.LoadMediaSignatures(deviceRoot)
 	if err != nil {
 		return result, fmt.Errorf("load media signatures: %w", err)
 	}
+	ownership.signatures = signatures
+	options.ownership = ownership
 	preparationProgress := newPreparationProgress(len(episodes), resolver, progress)
 	plan, err := planEpisodePreparation(ctx, deviceRoot, episodes, resolver, signatures, options, warning)
 	if err != nil {
@@ -130,9 +128,13 @@ func EpisodesWithResolverAndProgressAndWarningsWithOptionsResult(ctx context.Con
 		result.MediaChanged = mediaChanged
 		return result, fmt.Errorf("clear pending episode ownership: %w", err)
 	}
-	if err := saveEpisodeSignatures(deviceRoot, episodes, signatures, options, resolver); err != nil {
+	if err := saveEpisodeSignatures(deviceRoot, episodes, ownership.signatures, options, resolver); err != nil {
 		result.MediaChanged = mediaChanged
 		return result, err
+	}
+	if ownership.signatureSaveError != nil {
+		result.MediaChanged = mediaChanged
+		return result, fmt.Errorf("a media-signature checkpoint failed before final persistence: %w", ownership.signatureSaveError)
 	}
 	result.MediaChanged = mediaChanged
 	return result, nil
@@ -422,61 +424,51 @@ func syncEpisodeBatch(ctx context.Context, client *http.Client, stagingDir, devi
 		return false, fmt.Errorf("build episode sync plan with preserved paths: %w", err)
 	}
 	plan = allowReplacingOwnedMedia(plan, copies, options.ownership.paths)
-	pendingBeforeBatch, restorePending, err := preparePendingOwnership(deviceRoot, copies, keep, options.PreservePaths, options.ownership.pendingPlaylistPaths, planPlaylists, options.Files)
-	if err != nil {
-		return false, err
-	}
 	if options.VerifyDevice != nil {
 		if err := options.VerifyDevice(); err != nil {
-			if saveErr := restorePending(); saveErr != nil {
-				return false, fmt.Errorf("verify device before file application: %w (restore pending ownership: %v)", err, saveErr)
-			}
 			return false, fmt.Errorf("verify device before file application: %w", err)
 		}
 		plan.VerifyDevice = options.VerifyDevice
 	}
 	if options.BeforeFilePlan != nil {
 		if err := options.BeforeFilePlan(); err != nil {
-			if saveErr := restorePending(); saveErr != nil {
-				return false, fmt.Errorf("prepare file plan: %w (restore pending ownership: %v)", err, saveErr)
-			}
 			return false, fmt.Errorf("prepare file plan: %w", err)
 		}
 	}
 	if (managed != nil || playlists != nil) && options.BeforeFinalFilePlan != nil {
 		if err := options.BeforeFinalFilePlan(); err != nil {
-			if saveErr := restorePending(); saveErr != nil {
-				return false, fmt.Errorf("prepare final file plan: %w (restore pending ownership: %v)", err, saveErr)
-			}
 			return false, fmt.Errorf("prepare final file plan: %w", err)
 		}
 	}
 	if err := validateMediaCopies(deviceRoot, copies, options.ownership.paths, options.Files); err != nil {
-		if saveErr := restorePending(); saveErr != nil {
-			return false, fmt.Errorf("%w (restore pending ownership: %v)", err, saveErr)
-		}
 		return false, err
 	}
 	if err := prepareMediaMutation(plan, options); err != nil {
-		if saveErr := restorePending(); saveErr != nil {
-			return false, fmt.Errorf("%w (restore pending ownership: %v)", err, saveErr)
-		}
 		return false, err
 	}
-	batchProgress := fileProgress
+	copySignatures := make(map[string]string, len(copies))
+	for _, item := range items {
+		if item.actualRelative != "" {
+			copySignatures[item.actualRelative] = mediaSignature(item.episode)
+		}
+	}
+	transferred, err := applyMediaCopies(ctx, deviceRoot, plan, copies, copySignatures, options.ownership, options.Files, fileProgress, batchNumber)
+	result.Transferred += transferred
+	if err != nil {
+		return transferred > 0, fmt.Errorf("apply episode media copies: %w", err)
+	}
+	plan.Copies = nil
+	plan.ReplaceablePaths = nil
+	plan.CopyPublished = nil
+	var batchProgress FileProgressFunc
 	if fileProgress != nil {
-		reportProgress := fileProgress
 		batchProgress = func(current FileProgress) {
 			current.Batch = batchNumber
-			reportProgress(current)
+			fileProgress(current)
 		}
 	}
 	if err := options.Files.ApplyFilePlan(ctx, deviceRoot, plan, batchProgress); err != nil {
-		if saveErr := rollbackPendingAfterUnmanagedCollision(err, deviceRoot, copies, options.ownership.paths, pendingBeforeBatch, options.Files); saveErr != nil {
-			return false, fmt.Errorf("apply episode sync plan: %w (restore pending ownership: %v)", err, saveErr)
-		}
-		return false, fmt.Errorf("apply episode sync plan: %w", err)
+		return transferred > 0, fmt.Errorf("apply episode sync plan: %w", err)
 	}
-	result.Transferred += len(plan.Copies)
-	return mediaChanged(plan), nil
+	return transferred > 0 || mediaChanged(plan), nil
 }

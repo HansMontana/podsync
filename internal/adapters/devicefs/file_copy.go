@@ -3,6 +3,7 @@ package devicefs
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -106,24 +107,23 @@ func writeFromReaderProgress(ctx context.Context, root, relative string, reader 
 }
 
 func installNewFile(temporaryPath, destination, relative string) error {
-	info, err := os.Stat(temporaryPath)
-	if err != nil {
-		return fmt.Errorf("inspect temporary media for %q: %w", relative, err)
+	return installNewFileWith(temporaryPath, destination, relative, nil)
+}
+
+func installNewFileWith(temporaryPath, destination, relative string, beforePublish func() error) error {
+	if beforePublish != nil {
+		if err := beforePublish(); err != nil {
+			return fmt.Errorf("prepare publication for %q: %w", relative, err)
+		}
 	}
-	reservation, err := os.OpenFile(destination, os.O_CREATE|os.O_EXCL|os.O_WRONLY, info.Mode().Perm())
-	if os.IsExist(err) {
-		return &deviceport.UnmanagedMediaDestinationError{Relative: relative}
-	}
-	if err != nil {
-		return fmt.Errorf("reserve new media destination %q: %w", relative, err)
-	}
-	if err := reservation.Close(); err != nil {
-		_ = os.Remove(destination)
-		return fmt.Errorf("close reserved media destination %q: %w", relative, err)
-	}
-	if err := os.Rename(temporaryPath, destination); err != nil {
-		_ = os.Remove(destination)
-		return fmt.Errorf("install new media %q: %w", relative, err)
+	if err := renameNoReplace(temporaryPath, destination); err != nil {
+		if errors.Is(err, os.ErrExist) {
+			return &deviceport.UnmanagedMediaDestinationError{Relative: relative}
+		}
+		if isUnsupportedNoReplace(err) {
+			return fmt.Errorf("atomic no-replace publication is unsupported for destination %q; use a compatible OS/filesystem: %w", relative, err)
+		}
+		return fmt.Errorf("publish new media %q without replacing an existing destination: %w", relative, err)
 	}
 	return nil
 }

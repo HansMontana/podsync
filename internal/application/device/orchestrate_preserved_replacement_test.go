@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/HansMontana/podsync/internal/adapters/devicefs"
 	"github.com/HansMontana/podsync/internal/adapters/media"
 	"github.com/HansMontana/podsync/internal/domain/catalog"
 )
@@ -60,15 +61,15 @@ func TestEpisodesKeepsPendingAndCommittedOwnershipForPreservedPathReplacement(t 
 	}
 	beforeFinalFilePlan := false
 	options.BeforeFinalFilePlan = func() error {
-		pending, err := options.Files.LoadPendingManagedPaths(root)
+		committed, err := (devicefs.Layout{Root: root}).LoadCommittedManagedPaths()
 		if err != nil {
 			return err
 		}
-		if !containsPath(pending, oldPath) || !containsPath(pending, newPath) {
-			return fmt.Errorf("pending ownership = %v, want both %q and %q", pending, oldPath, newPath)
+		if !containsPath(committed, oldPath) || !containsPath(committed, newPath) {
+			return fmt.Errorf("committed ownership = %v, want both %q and %q", committed, oldPath, newPath)
 		}
-		if pathCount(pending, oldPath) != 1 || pathCount(pending, newPath) != 1 {
-			return fmt.Errorf("pending ownership contains duplicate replacement paths: %v", pending)
+		if pathCount(committed, oldPath) != 1 || pathCount(committed, newPath) != 1 {
+			return fmt.Errorf("committed ownership contains duplicate replacement paths: %v", committed)
 		}
 		beforeFinalFilePlan = true
 		return nil
@@ -100,7 +101,7 @@ func TestEpisodesKeepsPendingAndCommittedOwnershipForPreservedPathReplacement(t 
 	if signatures[oldPath] != previousSignature || signatures[newPath] != mediaSignature(current) {
 		t.Fatalf("signatures = %v, want prior original and current replacement signatures", signatures)
 	}
-	pending, err := options.Files.LoadPendingManagedPaths(root)
+	pending, err := (devicefs.Layout{Root: root}).LoadPendingManagedPaths()
 	if err != nil || len(pending) != 0 {
 		t.Fatalf("pending ownership after commit = %v, error %v", pending, err)
 	}

@@ -45,6 +45,7 @@ type FilePlan struct {
 	Deletes          []string
 	ReplaceablePaths []string
 	VerifyDevice     func() error
+	CopyPublished    func(FileCopy) error
 }
 
 // VerifyManagedFiles checks that every manifest entry is a valid, non-empty
@@ -195,6 +196,11 @@ func ApplyFilePlanWithProgress(ctx context.Context, deviceRoot string, plan File
 			}
 			return err
 		}
+		if plan.CopyPublished != nil {
+			if err := plan.CopyPublished(copy); err != nil {
+				return fmt.Errorf("record published media %q: %w", copy.Relative, err)
+			}
+		}
 		if progress != nil {
 			progress(FileProgress{Phase: "copy", Completed: i + 1, Total: copyTotal, Relative: copy.Relative, Bytes: bytesCopied, TotalBytes: totalBytes})
 		}
@@ -335,7 +341,7 @@ func validateCopyDestinations(root string, copies []FileCopy, replaceable []stri
 			return fmt.Errorf("inspect media destination %q: %w", copy.Relative, err)
 		}
 		if _, exists := owned[copy.Relative]; !exists {
-			return &deviceport.UnmanagedMediaDestinationError{Relative: copy.Relative, BeforeMutation: true}
+			return &deviceport.UnmanagedMediaDestinationError{Relative: copy.Relative}
 		}
 		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
 			return fmt.Errorf("previously managed media destination %q is not a regular file", copy.Relative)

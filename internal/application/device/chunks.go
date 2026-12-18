@@ -319,7 +319,7 @@ func inspectMediaDestination(deviceRoot, relative string, previouslyOwned map[st
 		return nil, err
 	}
 	if _, exists := previouslyOwned[relative]; !exists {
-		return nil, &deviceport.UnmanagedMediaDestinationError{Relative: relative, BeforeMutation: true}
+		return nil, &deviceport.UnmanagedMediaDestinationError{Relative: relative}
 	}
 	if fileInfo.Mode()&os.ModeSymlink != 0 || !fileInfo.Mode().IsRegular() {
 		return nil, fmt.Errorf("previously managed media destination %q is not a non-empty regular file", relative)

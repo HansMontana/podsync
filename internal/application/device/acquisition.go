@@ -406,8 +406,15 @@ func prepareAcquiredEpisode(ctx context.Context, stagingDir string, item *episod
 }
 
 func acquireProcessingSlot(ctx context.Context, processing chan struct{}) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	select {
 	case processing <- struct{}{}:
+		if err := ctx.Err(); err != nil {
+			releaseProcessingSlot(processing)
+			return err
+		}
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()

@@ -47,7 +47,7 @@ func TestSaveMediaSignaturesSkipsUnchangedFile(t *testing.T) {
 	}
 }
 
-func TestPendingManagedPathsRecoverOwnership(t *testing.T) {
+func TestPendingManagedPathsDoNotGrantOwnership(t *testing.T) {
 	layout := Layout{Root: t.TempDir()}
 	if err := os.MkdirAll(layout.StateDirectory(), 0o755); err != nil {
 		t.Fatal(err)
@@ -62,8 +62,15 @@ func TestPendingManagedPathsRecoverOwnership(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(managed) != 2 || managed[1] != "Podcasts/old/episode.mp3" {
-		t.Fatalf("got managed paths %+v", managed)
+	if len(managed) != 1 || managed[0] != "Podcasts/current/episode.mp3" {
+		t.Fatalf("pending paths altered committed ownership: %+v", managed)
+	}
+	pending, err := layout.LoadPendingManagedPaths()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pending) != 2 || pending[1] != "Podcasts/old/episode.mp3" {
+		t.Fatalf("pending paths = %+v", pending)
 	}
 	if err := layout.ClearPendingManagedPaths(); err != nil {
 		t.Fatal(err)

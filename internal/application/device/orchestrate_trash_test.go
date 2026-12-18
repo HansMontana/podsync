@@ -36,8 +36,8 @@ func TestEpisodesPreservesTrashPathsAndRunsPreparationBeforeApplyingFiles(t *tes
 			if err != nil {
 				return err
 			}
-			if !containsPath(pending, oldPath) {
-				t.Errorf("pending ownership %v does not include retained Trash file %q", pending, oldPath)
+			if len(pending) != 0 {
+				t.Errorf("sync unexpectedly wrote pending ownership: %v", pending)
 			}
 			if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(playlistPath))); !os.IsNotExist(err) {
 				t.Errorf("playlist was applied before preparation hook: %v", err)

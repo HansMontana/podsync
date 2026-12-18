@@ -87,7 +87,63 @@ func TestEpisodesRetryAfterManifestCommitButSignatureSaveFailure(t *testing.T) {
 	}
 }
 
-func TestEpisodesRetainsPendingOwnershipAfterDeviceRunsOutOfSpace(t *testing.T) {
+func TestOwnedReplacementMarkerForcesReacquisitionAfterSignatureSaveFailure(t *testing.T) {
+	requests := 0
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests++
+		w.Header().Set("Content-Type", "audio/ogg")
+		_, _ = w.Write([]byte("new media"))
+	}))
+	defer server.Close()
+
+	root := t.TempDir()
+	resolver := media.Resolver{1: "podcast"}
+	oldEpisode := catalog.Episode{FeedID: 1, GUID: "replacement-marker", Title: "Episode", Enclosure: catalog.Enclosure{URL: "https://example.com/old.ogg", Type: "audio/ogg"}}
+	current := oldEpisode
+	current.Enclosure.URL = server.URL
+	relative := resolver.RelativePathFor(current)
+	destination := filepath.Join(root, filepath.FromSlash(relative))
+	if err := os.MkdirAll(filepath.Dir(destination), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(destination, []byte("old media"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	files := &failMediaSignatureSaveFrom{DeviceFiles: realDeviceFiles(), failFrom: 3, fail: errInjectedSignatureSave}
+	if err := files.SaveCommittedManagedPaths(root, []string{relative}); err != nil {
+		t.Fatal(err)
+	}
+	if err := files.SaveMediaSignatures(root, map[string]string{relative: mediaSignature(oldEpisode)}); err != nil {
+		t.Fatal(err)
+	}
+	err := Episodes(context.Background(), server.Client(), t.TempDir(), root, []catalog.Episode{current}, nil, []string{relative}, resolver, EpisodeSyncOptions{MediaOps: realMediaOperations(), Files: files})
+	if !errors.Is(err, errInjectedSignatureSave) {
+		t.Fatalf("first replacement error = %v, want signature persistence failure", err)
+	}
+	if content, readErr := os.ReadFile(destination); readErr != nil || string(content) != "new media" {
+		t.Fatalf("replacement after failed signature persistence = %q, read error %v", content, readErr)
+	}
+	signatures, err := files.LoadMediaSignatures(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if signatures[relative] != mediaSignaturePendingReplacement {
+		t.Fatalf("replacement marker = %q, want %q", signatures[relative], mediaSignaturePendingReplacement)
+	}
+
+	if err := Episodes(context.Background(), server.Client(), t.TempDir(), root, []catalog.Episode{current}, nil, []string{relative}, resolver, EpisodeSyncOptions{MediaOps: realMediaOperations(), Files: realDeviceFiles()}); err != nil {
+		t.Fatalf("retry after replacement marker failed: %v", err)
+	}
+	if requests != 2 {
+		t.Fatalf("network requests = %d, want retry to reacquire marked replacement", requests)
+	}
+	signatures, err = (devicefs.Layout{Root: root}).LoadMediaSignatures()
+	if err != nil || signatures[relative] != mediaSignature(current) {
+		t.Fatalf("replacement signature = %v, error %v", signatures, err)
+	}
+}
+
+func TestEpisodesDoesNotCommitOwnershipWhenDeviceRunsOutOfSpaceBeforePublication(t *testing.T) {
 	requests := 0
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		requests++
@@ -125,8 +181,15 @@ func TestEpisodesRetainsPendingOwnershipAfterDeviceRunsOutOfSpace(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !containsPath(pending, relative) || !containsPath(pending, playlistPath) {
-		t.Fatalf("pending ownership after ENOSPC = %v", pending)
+	if len(pending) != 0 {
+		t.Fatalf("ENOSPC created pending ownership: %v", pending)
+	}
+	committed, err := (devicefs.Layout{Root: root}).LoadCommittedManagedPaths()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(committed) != 0 {
+		t.Fatalf("unpublished media acquired committed ownership: %v", committed)
 	}
 	if _, err := os.Stat(filepath.Join(root, "Podsync", "managed-files.txt")); !os.IsNotExist(err) {
 		t.Fatalf("manifest committed despite ENOSPC, error %v", err)
@@ -155,6 +218,21 @@ var errInjectedSignatureSave = errors.New("injected media signature save failure
 type failOnceMediaSignatureSave struct {
 	DeviceFiles
 	fail bool
+}
+
+type failMediaSignatureSaveFrom struct {
+	DeviceFiles
+	calls    int
+	failFrom int
+	fail     error
+}
+
+func (files *failMediaSignatureSaveFrom) SaveMediaSignatures(root string, signatures map[string]string) error {
+	files.calls++
+	if files.calls >= files.failFrom {
+		return files.fail
+	}
+	return files.DeviceFiles.SaveMediaSignatures(root, signatures)
 }
 
 func (files *failOnceMediaSignatureSave) SaveMediaSignatures(root string, signatures map[string]string) error {

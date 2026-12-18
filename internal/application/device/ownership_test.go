@@ -2,10 +2,14 @@ package device
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/HansMontana/podsync/internal/adapters/devicefs"
@@ -62,6 +66,193 @@ func TestEpisodesRejectsUnmanagedGeneratedMediaWithoutAdoptingIt(t *testing.T) {
 		})
 	}
 }
+
+func TestPendingIntentDoesNotAdoptFileAppearingAfterENOSPC(t *testing.T) {
+	requests := 0
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests++
+		w.Header().Set("Content-Type", "audio/ogg")
+		_, _ = w.Write([]byte("podsync media"))
+	}))
+	defer server.Close()
+
+	root := t.TempDir()
+	resolver := media.Resolver{1: "feed-1"}
+	episode := catalog.Episode{FeedID: 1, GUID: "pending-collision", Title: "Episode", Enclosure: catalog.Enclosure{URL: server.URL, Type: "audio/ogg"}}
+	relative := resolver.RelativePathFor(episode)
+	playlists := []PlaylistFile{{Relative: "Podsync/managed-files.txt", Content: []byte(relative + "\n")}}
+	err := Episodes(context.Background(), server.Client(), t.TempDir(), root, []catalog.Episode{episode}, playlists, nil, resolver, EpisodeSyncOptions{
+		MediaOps: realMediaOperations(),
+		Files:    &noSpaceFilePlan{DeviceFiles: realDeviceFiles()},
+	})
+	if !errors.Is(err, syscall.ENOSPC) {
+		t.Fatalf("first sync error = %v, want ENOSPC", err)
+	}
+	layout := devicefs.Layout{Root: root}
+	if err := layout.SavePendingManagedPaths([]string{relative}); err != nil {
+		t.Fatal(err)
+	}
+
+	destination := filepath.Join(root, filepath.FromSlash(relative))
+	if err := os.MkdirAll(filepath.Dir(destination), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(destination, []byte("unrelated user file"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	managed, err := layout.LoadManagedPaths()
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = Episodes(context.Background(), server.Client(), t.TempDir(), root, []catalog.Episode{episode}, playlists, managed, resolver, EpisodeSyncOptions{MediaOps: realMediaOperations(), Files: realDeviceFiles()})
+	var collision *deviceport.UnmanagedMediaDestinationError
+	if !errors.As(err, &collision) || collision.Relative != relative {
+		t.Fatalf("retry error = %v, want unmanaged collision at %q", err, relative)
+	}
+	if content, readErr := os.ReadFile(destination); readErr != nil || string(content) != "unrelated user file" {
+		t.Fatalf("unrelated destination = %q, read error = %v", content, readErr)
+	}
+	committed, err := layout.LoadCommittedManagedPaths()
+	if err != nil || containsPath(committed, relative) {
+		t.Fatalf("committed paths = %v, want no ownership of %q; error = %v", committed, relative, err)
+	}
+	if requests != 1 {
+		t.Fatalf("download requests = %d, want no download after collision", requests)
+	}
+	pending, err := layout.LoadPendingManagedPaths()
+	if err != nil || !containsPath(pending, relative) {
+		t.Fatalf("legacy pending intent changed after refusal: %v, error %v", pending, err)
+	}
+	if err := Episodes(context.Background(), server.Client(), t.TempDir(), root, nil, []PlaylistFile{{Relative: "Podsync/managed-files.txt"}}, managed, resolver, EpisodeSyncOptions{MediaOps: realMediaOperations(), Files: realDeviceFiles()}); err != nil {
+		t.Fatalf("empty reconciliation failed: %v", err)
+	}
+	if content, readErr := os.ReadFile(destination); readErr != nil || string(content) != "unrelated user file" {
+		t.Fatalf("reconciliation deleted or replaced pending-only destination = %q, read error = %v", content, readErr)
+	}
+}
+
+func TestPublishedMediaIsNotAdoptedWhenOwnershipCheckpointFails(t *testing.T) {
+	requests := 0
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests++
+		w.Header().Set("Content-Type", "audio/ogg")
+		_, _ = w.Write([]byte("complete media"))
+	}))
+	defer server.Close()
+
+	root := t.TempDir()
+	resolver := media.Resolver{1: "feed-1"}
+	episode := catalog.Episode{FeedID: 1, GUID: "checkpoint-failure", Title: "Episode", Enclosure: catalog.Enclosure{URL: server.URL, Type: "audio/ogg"}}
+	relative := resolver.RelativePathFor(episode)
+	files := &failCommittedManagedSaveAt{DeviceFiles: realDeviceFiles(), failAt: 1}
+	err := Episodes(context.Background(), server.Client(), t.TempDir(), root, []catalog.Episode{episode}, nil, nil, resolver, EpisodeSyncOptions{MediaOps: realMediaOperations(), Files: files})
+	if !errors.Is(err, errInjectedOwnershipSave) {
+		t.Fatalf("first sync error = %v, want injected ownership persistence error", err)
+	}
+	destination := filepath.Join(root, filepath.FromSlash(relative))
+	if content, readErr := os.ReadFile(destination); readErr != nil || string(content) != "complete media" {
+		t.Fatalf("published media = %q, read error = %v", content, readErr)
+	}
+	layout := devicefs.Layout{Root: root}
+	committed, err := layout.LoadCommittedManagedPaths()
+	if err != nil || containsPath(committed, relative) {
+		t.Fatalf("ownership checkpoint unexpectedly committed %v, error %v", committed, err)
+	}
+
+	managed, err := layout.LoadManagedPaths()
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = Episodes(context.Background(), server.Client(), t.TempDir(), root, []catalog.Episode{episode}, nil, managed, resolver, EpisodeSyncOptions{MediaOps: realMediaOperations(), Files: realDeviceFiles()})
+	var collision *deviceport.UnmanagedMediaDestinationError
+	if !errors.As(err, &collision) || collision.Relative != relative {
+		t.Fatalf("retry error = %v, want conservative collision at %q", err, relative)
+	}
+	if content, readErr := os.ReadFile(destination); readErr != nil || string(content) != "complete media" {
+		t.Fatalf("unrecorded publication changed on retry = %q, read error = %v", content, readErr)
+	}
+	if requests != 1 {
+		t.Fatalf("download requests = %d, want no retry download after ambiguous publication", requests)
+	}
+}
+
+func TestOwnershipCheckpointBoundsUnrecordedPublicationsToOneGroup(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "audio/ogg")
+		_, _ = w.Write([]byte("grouped media"))
+	}))
+	defer server.Close()
+
+	root := t.TempDir()
+	resolver := media.Resolver{1: "feed-1"}
+	episodes := make([]catalog.Episode, 2*mediaOwnershipCheckpointSize)
+	for i := range episodes {
+		episodes[i] = catalog.Episode{
+			FeedID: 1,
+			GUID:   fmt.Sprintf("checkpoint-%02d", i),
+			Title:  fmt.Sprintf("Episode %02d", i),
+			Enclosure: catalog.Enclosure{
+				URL:  server.URL,
+				Type: "audio/ogg",
+			},
+		}
+	}
+	files := &failCommittedManagedSaveAt{DeviceFiles: realDeviceFiles(), failAt: 2}
+	err := Episodes(context.Background(), server.Client(), t.TempDir(), root, episodes, nil, nil, resolver, EpisodeSyncOptions{MediaOps: realMediaOperations(), Files: files})
+	if !errors.Is(err, errInjectedOwnershipSave) {
+		t.Fatalf("sync error = %v, want failure at the second ownership checkpoint", err)
+	}
+
+	layout := devicefs.Layout{Root: root}
+	committed, err := layout.LoadCommittedManagedPaths()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(committed) != mediaOwnershipCheckpointSize {
+		t.Fatalf("committed paths after checkpoint failure = %d, want %d", len(committed), mediaOwnershipCheckpointSize)
+	}
+	managed := make(map[string]struct{}, len(committed))
+	for _, relative := range committed {
+		managed[relative] = struct{}{}
+	}
+	unrecorded := 0
+	for _, episode := range episodes {
+		relative := resolver.RelativePathFor(episode)
+		if _, owned := managed[relative]; owned {
+			continue
+		}
+		unrecorded++
+		if content, readErr := os.ReadFile(filepath.Join(root, filepath.FromSlash(relative))); readErr != nil || string(content) != "grouped media" {
+			t.Fatalf("unrecorded published media %q = %q, read error %v", relative, content, readErr)
+		}
+	}
+	if unrecorded != mediaOwnershipCheckpointSize {
+		t.Fatalf("unrecorded media count = %d, want at most one %d-file checkpoint group", unrecorded, mediaOwnershipCheckpointSize)
+	}
+
+	err = Episodes(context.Background(), server.Client(), t.TempDir(), root, episodes, nil, committed, resolver, EpisodeSyncOptions{MediaOps: realMediaOperations(), Files: realDeviceFiles()})
+	var collision *deviceport.UnmanagedMediaDestinationError
+	if !errors.As(err, &collision) {
+		t.Fatalf("retry error = %v, want conservative refusal for uncheckpointed media", err)
+	}
+}
+
+type failCommittedManagedSaveAt struct {
+	DeviceFiles
+	calls  int
+	failAt int
+}
+
+func (files *failCommittedManagedSaveAt) SaveCommittedManagedPaths(root string, paths []string) error {
+	files.calls++
+	if files.calls == files.failAt {
+		return errInjectedOwnershipSave
+	}
+	return files.DeviceFiles.SaveCommittedManagedPaths(root, paths)
+}
+
+var errInjectedOwnershipSave = errors.New("injected committed ownership save failure")
 
 func TestEpisodesRejectsUnmanagedActualOutputDestination(t *testing.T) {
 	root := t.TempDir()

@@ -255,13 +255,9 @@ func TestChunkedSyncResumesBeforeFinalization(t *testing.T) {
 	playlists := []PlaylistFile{{Relative: "Podsync/managed-files.txt", Content: []byte(manifest.String())}}
 
 	ctx, cancel := context.WithCancel(context.Background())
-	var copied int
 	err := EpisodesWithResolverAndProgressAndWarningsWithOptions(ctx, server.Client(), staging, root, episodes, playlists, nil, nil, resolver, EpisodeSyncOptions{MediaOps: realMediaOperations(), Files: realDeviceFiles()}, nil, func(progress FileProgress) {
-		if progress.Phase == "copy" {
-			copied++
-			if copied == chunkEpisodeLimit {
-				cancel()
-			}
+		if progress.Phase == "copy" && progress.Started {
+			cancel()
 		}
 	}, nil)
 	if err == nil {
@@ -318,8 +314,12 @@ func TestSingleBatchInterruptionPreservesPendingOwnership(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(pending) != 1 || pending[0] != relative {
-		t.Fatalf("got pending ownership %v, want %q", pending, relative)
+	if len(pending) != 0 {
+		t.Fatalf("interrupted pre-publication sync left pending ownership %v", pending)
+	}
+	committed, err := (devicefs.Layout{Root: root}).LoadCommittedManagedPaths()
+	if err != nil || containsPath(committed, relative) {
+		t.Fatalf("interrupted pre-publication sync committed %v, error %v", committed, err)
 	}
 
 	secondEpisode := catalog.Episode{FeedID: 1, GUID: "episode-2", Enclosure: catalog.Enclosure{URL: server.URL, Type: "audio/ogg"}}
@@ -338,10 +338,10 @@ func TestSingleBatchInterruptionPreservesPendingOwnership(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(pending) != 2 || pending[0] != relative || pending[1] != secondRelative {
-		t.Fatalf("got pending ownership after second interruption %v, want both paths", pending)
+	if len(pending) != 0 {
+		t.Fatalf("second pre-publication interruption left pending ownership %v", pending)
 	}
-	if err := EpisodesWithResolverAndProgressAndWarningsWithOptions(context.Background(), server.Client(), staging, root, []catalog.Episode{episodeValue}, playlists, pending, nil, resolver, EpisodeSyncOptions{MediaOps: realMediaOperations(), Files: realDeviceFiles()}, nil, nil, nil); err != nil {
+	if err := EpisodesWithResolverAndProgressAndWarningsWithOptions(context.Background(), server.Client(), staging, root, []catalog.Episode{episodeValue}, playlists, nil, nil, resolver, EpisodeSyncOptions{MediaOps: realMediaOperations(), Files: realDeviceFiles()}, nil, nil, nil); err != nil {
 		t.Fatalf("resume failed: %v", err)
 	}
 	pending, err = (devicefs.Layout{Root: root}).LoadPendingManagedPaths()
@@ -464,8 +464,13 @@ func TestChunkedSyncRecoversAfterFinalizationInterruption(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(pending) == 0 {
-				t.Fatal("interrupted finalization lost pending ownership")
+			if len(pending) != 0 {
+				t.Fatalf("finalization interruption created pending ownership: %v", pending)
+			}
+			committed, err := (devicefs.Layout{Root: root}).LoadCommittedManagedPaths()
+			wantCommitted := len(episodes) + len(initialManaged)
+			if err != nil || len(committed) != wantCommitted {
+				t.Fatalf("checkpointed committed paths = %d, want %d; error %v", len(committed), wantCommitted, err)
 			}
 
 			managed, err := (devicefs.Layout{Root: root}).LoadManagedPaths()

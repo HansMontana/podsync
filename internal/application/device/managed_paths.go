@@ -1,13 +1,5 @@
 package device
 
-func copyDestinationPaths(copies []FileCopy) []string {
-	paths := make([]string, len(copies))
-	for i, copy := range copies {
-		paths[i] = copy.Relative
-	}
-	return paths
-}
-
 func appendUniquePaths(paths, additions []string) []string {
 	result := append([]string(nil), paths...)
 	seen := make(map[string]struct{}, len(result)+len(additions))
