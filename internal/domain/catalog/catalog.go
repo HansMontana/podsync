@@ -200,7 +200,9 @@ func ApplyRefresh(current Catalog, result RefreshResult) (Catalog, error) {
 			}
 		}
 	}
+	refreshedEpisodes := result.Episodes
 	if result.Archive {
+		refreshedEpisodes = append([]Episode(nil), result.Episodes...)
 		known := make(map[string]struct{}, len(result.Episodes))
 		for _, refreshed := range result.Episodes {
 			known[refreshed.IdentityKey()] = struct{}{}
@@ -208,13 +210,14 @@ func ApplyRefresh(current Catalog, result RefreshResult) (Catalog, error) {
 		for _, existing := range previousEpisodes {
 			if existing.FeedID == result.Feed.ID {
 				if _, exists := known[existing.IdentityKey()]; !exists {
-					result.Episodes = append(result.Episodes, existing)
+					refreshedEpisodes = append(refreshedEpisodes, existing)
 				}
 			}
 		}
 	}
+	current.Feeds = append([]Feed(nil), current.Feeds...)
 	current.Feeds[feedIndex] = result.Feed
-	current.Episodes = append(retainedEpisodes, result.Episodes...)
+	current.Episodes = append(retainedEpisodes, refreshedEpisodes...)
 	if err := current.Validate(); err != nil {
 		return Catalog{}, fmt.Errorf("validate refreshed state: %w", err)
 	}
