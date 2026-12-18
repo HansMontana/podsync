@@ -8,6 +8,7 @@ import (
 	"path"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/HansMontana/podsync/internal/domain/catalog"
 )
@@ -22,22 +23,16 @@ type PathResolver interface {
 }
 
 type ResolverWithManagedPaths struct {
-	Fallback Resolver
-	Paths    map[string]string
+	Fallback    Resolver
+	Paths       map[string]string
+	SourcePaths map[string]string
 }
+
+const maxMediaFilenameBytes = 255
 
 // RelativePathFor returns the logical-feed path for an episode.
 func (r Resolver) RelativePathFor(e catalog.Episode) string {
-	logicalID := r[e.FeedID]
-
-	hash := IdentityHash(e)
-	title := sanitizeTitle(e.Title)
-	date := "unknown-date"
-	if !e.PublishedAt.IsZero() {
-		date = e.PublishedAt.UTC().Format("2006-01-02")
-	}
-	name := fmt.Sprintf("%s - %s -- %s%s", title, date, hash, extension(e))
-	return path.Join("Podcasts", logicalID, name)
+	return r.relativePathForExtension(e, extension(e))
 }
 
 func (r Resolver) SourcePathFor(e catalog.Episode) string {
@@ -48,9 +43,42 @@ func (r Resolver) PathForExtension(e catalog.Episode, extension string) (string,
 	if !validExtension(extension) {
 		return "", fmt.Errorf("invalid media extension %q", extension)
 	}
-	base := r.RelativePathFor(e)
-	name := strings.TrimSuffix(path.Base(base), path.Ext(base)) + strings.ToLower(extension)
-	return path.Join(path.Dir(base), name), nil
+	return r.relativePathForExtension(e, strings.ToLower(extension)), nil
+}
+
+func (r Resolver) relativePathForExtension(e catalog.Episode, extension string) string {
+	logicalID := r[e.FeedID]
+	date := "unknown-date"
+	if !e.PublishedAt.IsZero() {
+		date = e.PublishedAt.UTC().Format("2006-01-02")
+	}
+	suffix := fmt.Sprintf(" - %s -- %s%s", date, IdentityHash(e), extension)
+	title := truncateUTF8Prefix(sanitizeTitle(e.Title), maxMediaFilenameBytes-len(suffix))
+	return path.Join("Podcasts", logicalID, title+suffix)
+}
+
+// legacyRelativePathFor reproduces the source-derived filename before byte
+// bounding. It is used only to preserve the established unsigned reuse rule
+// for an exact committed source path.
+func (r Resolver) legacyRelativePathFor(e catalog.Episode) string {
+	date := "unknown-date"
+	if !e.PublishedAt.IsZero() {
+		date = e.PublishedAt.UTC().Format("2006-01-02")
+	}
+	name := fmt.Sprintf("%s - %s -- %s%s", sanitizeTitle(e.Title), date, IdentityHash(e), extension(e))
+	return path.Join("Podcasts", r[e.FeedID], name)
+}
+
+func truncateUTF8Prefix(value string, maxBytes int) string {
+	if len(value) <= maxBytes {
+		return value
+	}
+	for index, character := range value {
+		if index+utf8.RuneLen(character) > maxBytes {
+			return value[:index]
+		}
+	}
+	return value
 }
 
 // WithManagedPaths reuses committed device paths for episodes with the same
@@ -58,7 +86,9 @@ func (r Resolver) PathForExtension(e catalog.Episode, extension string) (string,
 // preserved paths from the previous sync.
 func (r Resolver) WithManagedPaths(episodes []catalog.Episode, managed []string) ResolverWithManagedPaths {
 	candidates := make(map[string]string, len(managed))
+	managedSet := make(map[string]struct{}, len(managed))
 	for _, relative := range managed {
+		managedSet[relative] = struct{}{}
 		if !strings.HasPrefix(relative, "Podcasts/") {
 			continue
 		}
@@ -71,14 +101,19 @@ func (r Resolver) WithManagedPaths(episodes []catalog.Episode, managed []string)
 	}
 
 	overrides := make(map[string]string)
+	sourcePaths := make(map[string]string)
 	for _, episode := range episodes {
 		fallbackPath := r.RelativePathFor(episode)
 		key := path.Join(path.Dir(fallbackPath), IdentityHash(episode))
 		if relative, exists := candidates[key]; exists {
 			overrides[episode.IdentityKey()] = relative
 		}
+		legacySourcePath := r.legacyRelativePathFor(episode)
+		if _, exists := managedSet[legacySourcePath]; exists {
+			sourcePaths[episode.IdentityKey()] = legacySourcePath
+		}
 	}
-	return ResolverWithManagedPaths{Fallback: r, Paths: overrides}
+	return ResolverWithManagedPaths{Fallback: r, Paths: overrides, SourcePaths: sourcePaths}
 }
 
 func (r ResolverWithManagedPaths) RelativePathFor(e catalog.Episode) string {
@@ -89,6 +124,9 @@ func (r ResolverWithManagedPaths) RelativePathFor(e catalog.Episode) string {
 }
 
 func (r ResolverWithManagedPaths) SourcePathFor(e catalog.Episode) string {
+	if relative := r.SourcePaths[e.IdentityKey()]; relative != "" {
+		return relative
+	}
 	return r.Fallback.RelativePathFor(e)
 }
 

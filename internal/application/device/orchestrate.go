@@ -62,6 +62,10 @@ func EpisodesWithResolverAndProgressAndWarningsWithOptionsResult(ctx context.Con
 	if err := ctx.Err(); err != nil {
 		return result, err
 	}
+	destinationOwners, err := plannedMediaDestinations(episodes, resolver, options.EpisodePaths)
+	if err != nil {
+		return result, fmt.Errorf("validate episode media destinations: %w", err)
+	}
 	ownership := loadMediaOwnership(managed)
 	signatures, err := options.Files.LoadMediaSignatures(deviceRoot)
 	if err != nil {
@@ -83,7 +87,7 @@ func EpisodesWithResolverAndProgressAndWarningsWithOptionsResult(ctx context.Con
 		if len(plan.chunks) > 1 {
 			batchNumber = index + 1
 		}
-		changed, err := syncEpisodeBatch(ctx, client, stagingDir, deviceRoot, chunk, nil, nil, feedNames, resolver, options, &result, skipped, preparationProgress, fileProgress, warning, false, batchNumber)
+		changed, err := syncEpisodeBatch(ctx, client, stagingDir, deviceRoot, chunk, nil, nil, feedNames, resolver, destinationOwners, options, &result, skipped, preparationProgress, fileProgress, warning, false, batchNumber)
 		if err != nil {
 			result.MediaChanged = mediaChanged || changed
 			return result, fmt.Errorf("apply episode chunk: %w", err)
@@ -111,14 +115,14 @@ func EpisodesWithResolverAndProgressAndWarningsWithOptionsResult(ctx context.Con
 		if len(plan.chunks)+len(lateChunks) > 1 {
 			batchNumber = len(plan.chunks) + index + 1
 		}
-		changed, err := syncEpisodeBatch(ctx, client, stagingDir, deviceRoot, chunk, nil, nil, feedNames, resolver, options, &result, skipped, preparationProgress, fileProgress, warning, false, batchNumber)
+		changed, err := syncEpisodeBatch(ctx, client, stagingDir, deviceRoot, chunk, nil, nil, feedNames, resolver, destinationOwners, options, &result, skipped, preparationProgress, fileProgress, warning, false, batchNumber)
 		if err != nil {
 			result.MediaChanged = mediaChanged || changed
 			return result, fmt.Errorf("apply revalidated episode chunk: %w", err)
 		}
 		mediaChanged = mediaChanged || changed
 	}
-	changed, err := syncEpisodeBatch(ctx, client, stagingDir, deviceRoot, plan.episodes, playlists, managed, feedNames, resolver, options, &result, skipped, preparationProgress, fileProgress, warning, true, 0)
+	changed, err := syncEpisodeBatch(ctx, client, stagingDir, deviceRoot, plan.episodes, playlists, managed, feedNames, resolver, destinationOwners, options, &result, skipped, preparationProgress, fileProgress, warning, true, 0)
 	if err != nil {
 		result.MediaChanged = mediaChanged || changed
 		return result, err
@@ -136,7 +140,7 @@ func EpisodesWithResolverAndProgressAndWarningsWithOptionsResult(ctx context.Con
 	return result, nil
 }
 
-func syncEpisodeBatch(ctx context.Context, client *http.Client, stagingDir, deviceRoot string, items []*episodePreparation, playlists []PlaylistFile, managed []string, feedNames map[int64]string, resolver PathResolver, options EpisodeSyncOptions, result *EpisodeSyncResult, skipped map[string]struct{}, progress *preparationProgress, fileProgress FileProgressFunc, warning WarningFunc, final bool, batchNumber int) (bool, error) {
+func syncEpisodeBatch(ctx context.Context, client *http.Client, stagingDir, deviceRoot string, items []*episodePreparation, playlists []PlaylistFile, managed []string, feedNames map[int64]string, resolver PathResolver, destinationOwners map[string]catalog.Episode, options EpisodeSyncOptions, result *EpisodeSyncResult, skipped map[string]struct{}, progress *preparationProgress, fileProgress FileProgressFunc, warning WarningFunc, final bool, batchNumber int) (bool, error) {
 	var copies []FileCopy
 	var keep []string
 	var staged []string
@@ -244,6 +248,9 @@ func syncEpisodeBatch(ctx context.Context, client *http.Client, stagingDir, devi
 			return nil
 		}
 		target := acquired.target
+		if err := claimMediaDestination(destinationOwners, target, current); err != nil {
+			return err
+		}
 		if _, err := inspectMediaDestination(deviceRoot, target, options.ownership.paths, options.Files); err != nil {
 			return fmt.Errorf("validate media destination for %q: %w", current.Title, err)
 		}

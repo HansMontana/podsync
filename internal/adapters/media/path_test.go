@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/HansMontana/podsync/internal/adapters/devicefs"
 	"github.com/HansMontana/podsync/internal/domain/catalog"
@@ -72,6 +73,91 @@ func TestRelativePathForUsesLogicalIDTitleDateAndHash(t *testing.T) {
 	got := (Resolver{7: "welcome-to-night-vale"}).RelativePathFor(episodeValue)
 	if !strings.HasPrefix(got, "Podcasts/welcome-to-night-vale/A B New Episode! - 2026-09-20 -- ") || !strings.HasSuffix(got, ".mp3") {
 		t.Fatalf("got path %q", got)
+	}
+}
+
+func TestGeneratedMediaFilenameIsBoundedByBytesAndKeepsSuffix(t *testing.T) {
+	episodeValue := catalog.Episode{
+		FeedID:      7,
+		GUID:        "long-title",
+		Title:       strings.Repeat("界", 120),
+		PublishedAt: time.Date(2026, 9, 20, 23, 0, 0, 0, time.UTC),
+		Enclosure:   catalog.Enclosure{Type: "audio/mpeg"},
+	}
+	resolver := Resolver{7: "podcast"}
+	for _, extension := range []string{".mp3", ".audio", ".1234567"} {
+		t.Run(extension, func(t *testing.T) {
+			relative := resolver.RelativePathFor(episodeValue)
+			if extension != ".mp3" {
+				var err error
+				relative, err = resolver.PathForExtension(episodeValue, extension)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			name := relative[strings.LastIndex(relative, "/")+1:]
+			if len(name) > 255 || !utf8.ValidString(name) {
+				t.Fatalf("media filename has %d bytes or invalid UTF-8: %q", len(name), name)
+			}
+			suffix := " - 2026-09-20 -- " + IdentityHash(episodeValue) + extension
+			if !strings.HasSuffix(name, suffix) {
+				t.Fatalf("filename %q lost date, identity hash, or actual extension suffix %q", name, suffix)
+			}
+			title := strings.TrimSuffix(name, suffix)
+			if title == "" || !strings.HasPrefix(sanitizeTitle(episodeValue.Title), title) {
+				t.Fatalf("truncated title %q is not a non-empty prefix of the sanitized title", title)
+			}
+			remaining := 255 - len(suffix)
+			var expectedTitle strings.Builder
+			for _, character := range sanitizeTitle(episodeValue.Title) {
+				if expectedTitle.Len()+utf8.RuneLen(character) > remaining {
+					break
+				}
+				expectedTitle.WriteRune(character)
+			}
+			if title != expectedTitle.String() {
+				t.Fatalf("truncated title = %q, want longest UTF-8-safe prefix %q", title, expectedTitle.String())
+			}
+		})
+	}
+}
+
+func TestShortMediaFilenameRemainsByteForByteStable(t *testing.T) {
+	episodeValue := catalog.Episode{FeedID: 1, GUID: "ordinary", Title: "Ordinary episode", Enclosure: catalog.Enclosure{Type: "audio/ogg"}}
+	want := "Podcasts/feed-1/Ordinary episode - unknown-date -- " + IdentityHash(episodeValue) + ".ogg"
+	if got := (Resolver{1: "feed-1"}).RelativePathFor(episodeValue); got != want {
+		t.Fatalf("RelativePathFor() = %q, want unchanged ordinary path %q", got, want)
+	}
+}
+
+func TestManagedLegacyLongSourcePathRemainsExactUnsignedReuseCandidate(t *testing.T) {
+	episodeValue := catalog.Episode{
+		FeedID:    1,
+		GUID:      "legacy-long-title",
+		Title:     strings.Repeat("界", 120),
+		Enclosure: catalog.Enclosure{Type: "audio/mpeg"},
+	}
+	base := Resolver{1: "feed-1"}
+	legacyPath := "Podcasts/feed-1/" + sanitizeTitle(episodeValue.Title) + " - unknown-date -- " + IdentityHash(episodeValue) + ".mp3"
+	if len(legacyPath[strings.LastIndex(legacyPath, "/")+1:]) <= 255 {
+		t.Fatal("fixture does not represent a legacy overlong component")
+	}
+	resolver := base.WithManagedPaths([]catalog.Episode{episodeValue}, []string{legacyPath})
+	if got := resolver.RelativePathFor(episodeValue); got != legacyPath {
+		t.Fatalf("managed path = %q, want exact committed legacy path %q", got, legacyPath)
+	}
+	if got := resolver.SourcePathFor(episodeValue); got != legacyPath {
+		t.Fatalf("source path = %q, want exact committed legacy source path %q", got, legacyPath)
+	}
+
+	changed := episodeValue
+	changed.Title = "Corrected metadata"
+	changedResolver := base.WithManagedPaths([]catalog.Episode{changed}, []string{legacyPath})
+	if got := changedResolver.RelativePathFor(changed); got != legacyPath {
+		t.Fatalf("managed path after metadata correction = %q, want committed path %q", got, legacyPath)
+	}
+	if got := changedResolver.SourcePathFor(changed); got == legacyPath {
+		t.Fatalf("changed metadata broadened unsigned reuse of %q", legacyPath)
 	}
 }
 
