@@ -12,10 +12,11 @@ import (
 
 	"github.com/HansMontana/podsync/internal/adapters/devicefs"
 	"github.com/HansMontana/podsync/internal/adapters/media"
+	"github.com/HansMontana/podsync/internal/application/deviceport"
 	"github.com/HansMontana/podsync/internal/domain/catalog"
 )
 
-func TestEpisodesRetryAfterManifestCommitButSignatureSaveFailure(t *testing.T) {
+func TestSignatureCheckpointFailureStopsBeforeOwnershipAndFinalization(t *testing.T) {
 	requests := 0
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		requests++
@@ -53,37 +54,46 @@ func TestEpisodesRetryAfterManifestCommitButSignatureSaveFailure(t *testing.T) {
 	}
 
 	layout := devicefs.Layout{Root: root}
-	managed, err := layout.LoadManagedPaths()
+	managed, err := layout.LoadCommittedManagedPaths()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(managed) != 2 || !containsPath(managed, relative) || !containsPath(managed, playlistPath) {
-		t.Fatalf("manifest after signature failure = %v, want committed media and playlist", managed)
+	if containsPath(managed, relative) || containsPath(managed, playlistPath) {
+		t.Fatalf("ownership committed after signature checkpoint failure: %v", managed)
 	}
 	if pending, err := layout.LoadPendingManagedPaths(); err != nil || len(pending) != 0 {
-		t.Fatalf("pending ownership after manifest commit = %v, error %v", pending, err)
+		t.Fatalf("signature checkpoint failure created pending ownership: %v, error %v", pending, err)
 	}
 	installed := filepath.Join(root, filepath.FromSlash(relative))
 	if _, err := os.Stat(installed); err != nil {
 		t.Fatalf("installed media missing after signature failure: %v", err)
 	}
-
-	if err := Episodes(
-		context.Background(), server.Client(), t.TempDir(), root,
-		[]catalog.Episode{episode}, playlists, managed, resolver,
-		EpisodeSyncOptions{MediaOps: realMediaOperations(), Files: realDeviceFiles()},
-	); err != nil {
-		t.Fatalf("retry failed: %v", err)
-	}
-	if requests != 1 {
-		t.Fatalf("retry downloaded media again; requests=%d, want 1", requests)
+	if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(playlistPath))); !os.IsNotExist(err) {
+		t.Fatalf("playlist finalized after signature checkpoint failure, stat error %v", err)
 	}
 	signatures, err := layout.LoadMediaSignatures()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if signatures[relative] != mediaSignature(episode) {
-		t.Fatalf("retry did not restore media signature: %v", signatures)
+	if _, exists := signatures[relative]; exists {
+		t.Fatalf("failed signature checkpoint was reported as durable: %v", signatures)
+	}
+	managed, err = layout.LoadManagedPaths()
+	if err != nil {
+		t.Fatal(err)
+	}
+	retryErr := Episodes(context.Background(), server.Client(), t.TempDir(), root,
+		[]catalog.Episode{episode}, playlists, managed, resolver,
+		EpisodeSyncOptions{MediaOps: realMediaOperations(), Files: realDeviceFiles()})
+	var collision *deviceport.UnmanagedMediaDestinationError
+	if !errors.As(retryErr, &collision) || collision.Relative != relative {
+		t.Fatalf("retry after signature-write error = %v, want refusal of uncommitted published media", retryErr)
+	}
+	if files.calls != 1 {
+		t.Fatalf("signature save calls after checkpoint failure = %d, want no final save attempt", files.calls)
+	}
+	if requests != 1 {
+		t.Fatalf("download requests=%d after uncommitted signature checkpoint; want 1", requests)
 	}
 }
 
@@ -217,7 +227,8 @@ var errInjectedSignatureSave = errors.New("injected media signature save failure
 
 type failOnceMediaSignatureSave struct {
 	DeviceFiles
-	fail bool
+	fail  bool
+	calls int
 }
 
 type failMediaSignatureSaveFrom struct {
@@ -236,6 +247,7 @@ func (files *failMediaSignatureSaveFrom) SaveMediaSignatures(root string, signat
 }
 
 func (files *failOnceMediaSignatureSave) SaveMediaSignatures(root string, signatures map[string]string) error {
+	files.calls++
 	if files.fail {
 		files.fail = false
 		return errInjectedSignatureSave

@@ -33,25 +33,32 @@ existing behavior and do not claim failed paths.
   cannot prove who created them. Podsync refuses an existing path absent from
   committed ownership and asks the user to inspect and move the ambiguous file
   before retrying.
-- If a manifest or signature write reports an error, its durable outcome may
-  be uncertain. The next invocation reloads device state. A visible,
-  uncommitted destination remains unmanaged and is refused.
-- If a group signature checkpoint fails after the manifest checkpoint, Podsync
-  continues to finalization and makes a final signature-save attempt. If that
-  final save succeeds, the invocation still reports the earlier checkpoint
-  error even though final state was recorded; an unattended retry then runs
-  normally without reacquiring those signed files.
+- For each group, Podsync persists delivery signatures before adding new paths
+  to the committed manifest. A signature by itself never grants ownership.
+- If a signature checkpoint reports an error, Podsync stops before the manifest
+  checkpoint, later groups, playlists, deletions, or pending-state cleanup. If
+  the signature write actually reached storage despite its error, the signature
+  remains an orphan; an existing destination absent from the committed
+  manifest is still refused on retry.
+- If signature persistence succeeds but the manifest checkpoint reports an
+  error, the durable outcome is uncertain. On restart Podsync reloads the
+  committed manifest and signatures. If the manifest includes the path, its
+  signature was already persisted and the media can be reused. If it does not,
+  the existing destination remains unmanaged and requires inspection before
+  retry.
+- If media copying and checkpoint persistence both fail, the returned error
+  preserves both causes. Confirmed publications are checkpointed after copying
+  fails where possible; processing stops if that checkpoint fails.
 - Before replacing committed media, Podsync stores the reserved nonmatching
   signature `!pending-replacement`. If interrupted after that marker, the next
   invocation treats the media as needing acquisition. Successful completion
   replaces the marker with the normal delivery signature. This may cause a
   redundant reacquisition if the interruption happened before the replacement,
   but it avoids trusting a stale delivery signature.
-- Newly published paths are checkpointed before final signature persistence.
-  If termination occurs in that interval, the complete committed file may be
-  reused under existing unsigned-media rules; its signature is written on a
-  successful subsequent sync. The signature is delivery metadata, not proof of
-  file provenance.
+- A signature checkpoint can succeed before a later manifest write or process
+  interruption. Such an orphan signature is inert: only the committed manifest
+  authorizes reuse, replacement, retention, or deletion. A signature is delivery
+  metadata, not proof of file provenance.
 
 The device lock serializes cooperating Podsync operations that use the same
 mounted device and locking semantics. The manifest is path-based authority: it

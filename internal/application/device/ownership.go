@@ -12,22 +12,9 @@ const (
 )
 
 type mediaOwnership struct {
-	managedPaths       []string
-	paths              map[string]struct{}
-	signatures         map[string]string
-	signatureSaveError error
-}
-
-type signatureCheckpointError struct {
-	err error
-}
-
-func (err *signatureCheckpointError) Error() string {
-	return fmt.Sprintf("checkpoint delivery signatures: %v", err.err)
-}
-
-func (err *signatureCheckpointError) Unwrap() error {
-	return err.err
+	managedPaths []string
+	paths        map[string]struct{}
+	signatures   map[string]string
 }
 
 func loadMediaOwnership(managed []string) *mediaOwnership {
@@ -85,6 +72,15 @@ func checkpointPublishedMedia(root string, copies []FileCopy, signatures map[str
 			return fmt.Errorf("missing delivery signature for published media %q", copy.Relative)
 		}
 	}
+	updated := cloneMediaSignatures(ownership.signatures)
+	for _, copy := range copies {
+		updated[copy.Relative] = signatures[copy.Relative]
+	}
+	if err := files.SaveMediaSignatures(root, updated); err != nil {
+		return fmt.Errorf("checkpoint delivery signatures: %w", err)
+	}
+	ownership.signatures = updated
+
 	newPaths := make([]string, 0, len(copies))
 	for _, copy := range copies {
 		if _, exists := ownership.paths[copy.Relative]; !exists {
@@ -94,20 +90,12 @@ func checkpointPublishedMedia(root string, copies []FileCopy, signatures map[str
 	if len(newPaths) > 0 {
 		committed := appendUniquePaths(ownership.managedPaths, newPaths)
 		if err := files.SaveCommittedManagedPaths(root, committed); err != nil {
-			return fmt.Errorf("checkpoint committed media ownership: %w", err)
+			return fmt.Errorf("checkpoint committed media ownership after delivery signatures: %w", err)
 		}
 		ownership.managedPaths = committed
 		for _, relative := range newPaths {
 			ownership.paths[relative] = struct{}{}
 		}
-	}
-	updated := cloneMediaSignatures(ownership.signatures)
-	for _, copy := range copies {
-		updated[copy.Relative] = signatures[copy.Relative]
-	}
-	ownership.signatures = updated
-	if err := files.SaveMediaSignatures(root, updated); err != nil {
-		return &signatureCheckpointError{err: err}
 	}
 	return nil
 }
@@ -152,16 +140,12 @@ func applyMediaCopies(ctx context.Context, root string, plan FilePlan, copies []
 		applyErr := files.ApplyFilePlan(ctx, root, groupPlan, report)
 		checkpointErr := checkpointPublishedMedia(root, published, signatures, ownership, files)
 		transferred += len(published)
-		var signatureErr *signatureCheckpointError
-		if errors.As(checkpointErr, &signatureErr) {
-			if ownership.signatureSaveError == nil {
-				ownership.signatureSaveError = signatureErr.err
-			}
-			checkpointErr = nil
-		}
 		if checkpointErr != nil {
 			if applyErr != nil {
-				return transferred, fmt.Errorf("copy group failed: %w (checkpoint confirmed publications: %v)", applyErr, checkpointErr)
+				return transferred, fmt.Errorf("copy group failed: %w", errors.Join(
+					fmt.Errorf("copy: %w", applyErr),
+					fmt.Errorf("checkpoint confirmed publications: %w", checkpointErr),
+				))
 			}
 			return transferred, checkpointErr
 		}

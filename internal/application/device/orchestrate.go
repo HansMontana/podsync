@@ -132,10 +132,6 @@ func EpisodesWithResolverAndProgressAndWarningsWithOptionsResult(ctx context.Con
 		result.MediaChanged = mediaChanged
 		return result, err
 	}
-	if ownership.signatureSaveError != nil {
-		result.MediaChanged = mediaChanged
-		return result, fmt.Errorf("a media-signature checkpoint failed before final persistence: %w", ownership.signatureSaveError)
-	}
 	result.MediaChanged = mediaChanged
 	return result, nil
 }

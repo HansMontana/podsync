@@ -71,6 +71,35 @@ func TestMountedFATPublication(t *testing.T) {
 		t.Fatalf("failed no-replace publication consumed its temporary source: %v", err)
 	}
 
+	caseVariant := "Podcasts/feed-1/" + strings.ToUpper(filepath.Base(relative))
+	caseTemporary := writeMountedTempFile(t, mediaDirectory, "case-variant replacement")
+	err = installNewFile(caseTemporary, filepath.Join(deviceRoot, filepath.FromSlash(caseVariant)), caseVariant)
+	if !errors.As(err, &collision) || collision.Relative != caseVariant {
+		t.Fatalf("case-insensitive atomic publication collision = %v, want refusal at %q", err, caseVariant)
+	}
+	if content, err := os.ReadFile(destination); err != nil || string(content) != "complete media" {
+		t.Fatalf("case-insensitive collision changed original content to %q, read error %v", content, err)
+	}
+	if _, err := os.Stat(caseTemporary); err != nil {
+		t.Fatalf("case-insensitive collision consumed staged source: %v", err)
+	}
+
+	applicationTemporary := writeMountedTempFile(t, mediaDirectory, "application case-variant replacement")
+	casePlan, err := BuildFilePlan(nil, []FileCopy{{Source: applicationTemporary, Relative: caseVariant}}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = ApplyFilePlan(context.Background(), deviceRoot, casePlan)
+	if !errors.As(err, &collision) || collision.Relative != caseVariant {
+		t.Fatalf("ApplyFilePlan case-insensitive collision = %v, want refusal at %q", err, caseVariant)
+	}
+	if content, err := os.ReadFile(destination); err != nil || string(content) != "complete media" {
+		t.Fatalf("application case-insensitive collision changed original content to %q, read error %v", content, err)
+	}
+	if _, err := os.Stat(applicationTemporary); err != nil {
+		t.Fatalf("application collision consumed staged source: %v", err)
+	}
+
 	reservationPath := filepath.Join(mediaDirectory, "exclusive-create.txt")
 	reservation, err := os.OpenFile(reservationPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {

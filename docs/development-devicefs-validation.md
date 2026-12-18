@@ -19,6 +19,8 @@ removes the test directory when it exits. It verifies:
 - exclusive file creation and collision preservation;
 - complete-file publication with the platform no-replace operation;
 - no-replace collision preservation, including that the staged source remains;
+- case-insensitive name collision refusal through both atomic publication and
+  the ordinary file-plan path;
 - directory synchronization behavior;
 - legacy pending-only media refusing reuse after a simulated interruption;
 - committed manifest and signature writes on the mounted filesystem.
@@ -73,7 +75,7 @@ substitute a block device or a player mount for the image path.
 ```bash
 tmp="$(mktemp -d)"
 truncate -s 512M "$tmp/fat32.img"
-mkfs.vfat -F 32 -n PODSYNC_TEST "$tmp/fat32.img"
+mkfs.vfat -F 32 -n PODSYNC32 "$tmp/fat32.img"
 mkdir "$tmp/fat32-mnt"
 
 # Privileged mount: only after authorization; target is the disposable image.
@@ -110,7 +112,7 @@ continuing.
 ```bash
 tmp="$(mktemp -d)"
 mkdir "$tmp/fat32-mnt"
-hdiutil create -size 1g -fs FAT32 -volname PODSYNC_TEST_FAT32 \
+hdiutil create -size 1g -fs FAT32 -volname PODSYNC32 \
   -layout MBR -format UDRW -o "$tmp/podsync-fat32.dmg"
 hdiutil attach -nobrowse -mountpoint "$tmp/fat32-mnt" "$tmp/podsync-fat32.dmg"
 
