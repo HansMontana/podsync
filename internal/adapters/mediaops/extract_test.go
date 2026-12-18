@@ -8,8 +8,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -196,21 +198,67 @@ func TestExtractVideoAudioRejectsVideosWithoutAudio(t *testing.T) {
 
 func TestExtractVideoAudioHonorsCancellationDuringProbe(t *testing.T) {
 	directory := t.TempDir()
-	writeFakeTool(t, filepath.Join(directory, "ffprobe"), "exec /bin/sleep 10\n")
+	readyPath := filepath.Join(directory, "ffprobe-ready")
+	pidPath := filepath.Join(directory, "ffprobe-pid")
+	writeFakeTool(t, filepath.Join(directory, "ffprobe"), "printf '%s\\n' \"$$\" > \"$PODSYNC_TEST_FFPROBE_PID\"\n: > \"$PODSYNC_TEST_FFPROBE_READY\"\nexec /bin/sleep 10\n")
 	writeFakeTool(t, filepath.Join(directory, "ffmpeg"), "exit 1\n")
+	t.Setenv("PODSYNC_TEST_FFPROBE_READY", readyPath)
+	t.Setenv("PODSYNC_TEST_FFPROBE_PID", pidPath)
 	t.Setenv("PATH", directory)
 	input := filepath.Join(t.TempDir(), "video.mp4")
 	if err := os.WriteFile(input, []byte("video"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
+	result := make(chan error, 1)
+	done := make(chan struct{})
 	go func() {
-		time.Sleep(20 * time.Millisecond)
-		cancel()
+		defer close(done)
+		_, _, err := extractVideoAudio(ctx, input, t.TempDir())
+		result <- err
 	}()
-	defer cancel()
-	if _, _, err := extractVideoAudio(ctx, input, t.TempDir()); !errors.Is(err, context.Canceled) {
-		t.Fatalf("extractVideoAudio() error = %v, want cancellation", err)
+	defer func() {
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Error("extractVideoAudio() did not clean up after cancellation")
+		}
+	}()
+
+	deadline := time.NewTimer(5 * time.Second)
+	ticker := time.NewTicker(5 * time.Millisecond)
+	defer deadline.Stop()
+	defer ticker.Stop()
+	for {
+		if _, err := os.Stat(readyPath); err == nil {
+			break
+		}
+		select {
+		case <-deadline.C:
+			t.Fatal("ffprobe did not signal readiness")
+		case <-ticker.C:
+		}
+	}
+	pidBytes, err := os.ReadFile(pidPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(pidBytes)))
+	if err != nil {
+		t.Fatalf("parse ffprobe PID: %v", err)
+	}
+	cancel()
+	select {
+	case err := <-result:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("extractVideoAudio() error = %v, want cancellation", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("extractVideoAudio() did not return after cancellation")
+	}
+	if err := syscall.Kill(pid, 0); !errors.Is(err, syscall.ESRCH) {
+		t.Fatalf("ffprobe process %d remains after cancellation (kill error: %v)", pid, err)
 	}
 }
 
