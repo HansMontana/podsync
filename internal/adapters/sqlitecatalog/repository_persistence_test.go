@@ -71,6 +71,7 @@ func TestSQLiteRepositoryRoundTrip(t *testing.T) {
 				},
 				PublishedAt: time.Date(2026, 8, 15, 12, 0, 0, 0, time.UTC),
 				Duration:    45 * time.Minute,
+				Author:      "Episode Author",
 			},
 		},
 	}

@@ -44,8 +44,9 @@ func BenchmarkRefreshFeedsUnchangedWith23398Episodes(b *testing.B) {
 }
 
 type fixedRefreshReader struct {
-	response applicationcatalog.FetchResult
-	episodes []catalog.Episode
+	response   applicationcatalog.FetchResult
+	parsedFeed *catalog.Feed
+	episodes   []catalog.Episode
 }
 
 func (reader fixedRefreshReader) Fetch(context.Context, catalog.Feed) (applicationcatalog.FetchResult, error) {
@@ -53,5 +54,8 @@ func (reader fixedRefreshReader) Fetch(context.Context, catalog.Feed) (applicati
 }
 
 func (reader fixedRefreshReader) Parse(_ applicationcatalog.FetchResult, feed catalog.Feed) (catalog.Feed, []catalog.Episode, error) {
+	if reader.parsedFeed != nil {
+		feed = *reader.parsedFeed
+	}
 	return feed, reader.episodes, nil
 }
