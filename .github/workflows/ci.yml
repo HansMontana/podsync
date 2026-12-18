@@ -75,6 +75,58 @@ jobs:
       - name: Run go vet
         run: go vet ./...
 
+      - name: Validate atomic publication on disposable FAT32
+        if: matrix.target == 'darwin-arm64' && github.event_name == 'pull_request'
+        env:
+          LINUX_TESTED_SOURCE_REVISION: 8e846ae669bdd450c8a6f8727c0f59ef8f4def08
+          VALIDATION_HEAD_REVISION: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          printf 'Linux-tested source revision: %s\n' "$LINUX_TESTED_SOURCE_REVISION"
+          printf 'Validation PR head revision: %s\n' "$VALIDATION_HEAD_REVISION"
+          printf 'Validation job revision: %s\n' "$GITHUB_SHA"
+          sw_vers
+          uname -a
+          printf 'Architecture: %s\n' "$(uname -m)"
+
+          work="$(mktemp -d "${TMPDIR:-/tmp}/podsync-g009-fat32.XXXXXX")"
+          image="$work/podsync-fat32.dmg"
+          mountpoint="$work/mount"
+          mkdir "$mountpoint"
+          attached=0
+          cleanup() {
+            status=$?
+            trap - EXIT
+            if [[ "$attached" == 1 ]]; then
+              if hdiutil detach "$mountpoint"; then
+                attached=0
+                printf 'Cleanup: disposable FAT32 image detached.\n'
+              else
+                printf 'Cleanup failed to detach image; preserving work directory %s\n' "$work" >&2
+                exit 1
+              fi
+            fi
+            rm -rf "$work"
+            printf 'Cleanup: temporary image and mount directory removed.\n'
+            exit "$status"
+          }
+          trap cleanup EXIT
+
+          hdiutil create -size 1g -fs FAT32 -volname PODSYNC32 -layout MBRSPUD \
+            -o "$image"
+          hdiutil attach -nobrowse -mountpoint "$mountpoint" "$image"
+          attached=1
+
+          disk_info="$(diskutil info "$mountpoint")"
+          printf '%s\n' "$disk_info"
+          if ! printf '%s\n' "$disk_info" | /usr/bin/grep -Eq 'File System Personality:.*(MS-DOS FAT32|FAT32)'; then
+            printf 'Mounted image is not reported as FAT32; refusing to run tests.\n' >&2
+            exit 1
+          fi
+          printf 'Verified disposable filesystem: FAT32, volume label PODSYNC32.\n'
+          PODSYNC_FAT_TEST_ROOT="$mountpoint" PODSYNC_FAT_TEST_LABEL=FAT32 \
+            go test -count=1 -v -run '^TestMountedFATPublication$' ./internal/adapters/devicefs
+
   race:
     name: Race detector / linux-amd64
     runs-on: ubuntu-24.04
