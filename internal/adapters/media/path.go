@@ -53,9 +53,9 @@ func (r Resolver) PathForExtension(e catalog.Episode, extension string) (string,
 	return path.Join(path.Dir(base), name), nil
 }
 
-// WithManagedPaths reuses device-managed extensions for episodes with the same
-// stable identity. Later paths win so pending paths from an interrupted sync
-// take precedence over the committed manifest.
+// WithManagedPaths reuses committed device paths for episodes with the same
+// stable identity. Later paths win so a current extension takes precedence over
+// preserved paths from the previous sync.
 func (r Resolver) WithManagedPaths(episodes []catalog.Episode, managed []string) ResolverWithManagedPaths {
 	candidates := make(map[string]string, len(managed))
 	for _, relative := range managed {
