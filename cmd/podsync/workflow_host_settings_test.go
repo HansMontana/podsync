@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	devicefs "github.com/HansMontana/podsync/internal/adapters/devicefs"
 	"github.com/HansMontana/podsync/internal/adapters/hostconfig"
 	"github.com/HansMontana/podsync/internal/domain/curation"
 )
@@ -73,6 +74,80 @@ func TestUpdateUsesHostDownloadLimitAndCLIOverride(t *testing.T) {
 	if entries, err := os.ReadDir(cliTempDirectory); err != nil || len(entries) != 0 {
 		t.Fatalf("CLI temporary directory after successful update has entries %v, error %v", entries, err)
 	}
+}
+
+func TestSyncDefaultTempDirectoryStaysOffDevice(t *testing.T) {
+	root := t.TempDir()
+	layout := devicefs.Layout{Root: root}
+	writeDeviceConfigFixture(t, layout.ConfigPath(), curation.Config{})
+	settings := hostconfig.Default()
+	settings.Device.Root = root
+	settings.Temp.Directory = ""
+
+	t.Run("device default rejected before creation", func(t *testing.T) {
+		t.Setenv("TMPDIR", root)
+		err := runWithSettings([]string{"sync"}, nil, settings)
+		if err == nil || !strings.Contains(err.Error(), "temporary directory must be outside the device root") {
+			t.Fatalf("sync error = %v, want device-local temporary directory rejection", err)
+		}
+		entries, readErr := os.ReadDir(root)
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		for _, entry := range entries {
+			if strings.HasPrefix(entry.Name(), "podsync-temp-") {
+				t.Fatalf("staging directory created despite rejection: %s", entry.Name())
+			}
+		}
+	})
+
+	t.Run("symlink default rejected", func(t *testing.T) {
+		linkParent := t.TempDir()
+		link := filepath.Join(linkParent, "device-temp")
+		if err := os.Symlink(root, link); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("TMPDIR", link)
+		err := runWithSettings([]string{"sync"}, nil, settings)
+		if err == nil || !strings.Contains(err.Error(), "temporary directory must be outside the device root") {
+			t.Fatalf("sync error = %v, want symlink-resolved device-local rejection", err)
+		}
+		entries, readErr := os.ReadDir(root)
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		for _, entry := range entries {
+			if strings.HasPrefix(entry.Name(), "podsync-temp-") {
+				t.Fatalf("staging directory created despite rejection: %s", entry.Name())
+			}
+		}
+	})
+
+	t.Run("host default succeeds and cleans owned staging", func(t *testing.T) {
+		hostTemp := t.TempDir()
+		stale := filepath.Join(hostTemp, "unowned-stale-file")
+		if err := os.WriteFile(stale, []byte("keep"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("TMPDIR", hostTemp)
+		if err := runWithSettings([]string{"sync"}, nil, settings); err != nil {
+			t.Fatalf("sync with host TMPDIR failed: %v", err)
+		}
+		entries, err := os.ReadDir(hostTemp)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(entries) != 1 || entries[0].Name() != filepath.Base(stale) {
+			t.Fatalf("host temp entries after sync = %v, want only preserved sentinel", entries)
+		}
+	})
+
+	t.Run("dry run does not validate or create default staging", func(t *testing.T) {
+		t.Setenv("TMPDIR", root)
+		if err := runWithSettings([]string{"sync", "--dry-run"}, nil, settings); err != nil {
+			t.Fatalf("dry run with device-local TMPDIR failed: %v", err)
+		}
+	})
 }
 
 func TestMediaDownloadHTTPClientUsesLongBoundedTimeout(t *testing.T) {
