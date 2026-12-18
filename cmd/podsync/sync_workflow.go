@@ -236,7 +236,11 @@ func syncDeviceContext(ctx context.Context, options syncOptions) error {
 		}
 		defer os.RemoveAll(tempDir)
 	} else if !dryRun {
-		tempDir, err = os.MkdirTemp("", "podsync-temp-")
+		tempParent := os.TempDir()
+		if err := validateTempDirectory(layout.Root, tempParent); err != nil {
+			return err
+		}
+		tempDir, err = os.MkdirTemp(tempParent, "podsync-temp-")
 		if err != nil {
 			return fmt.Errorf("create temporary directory: %w", err)
 		}
