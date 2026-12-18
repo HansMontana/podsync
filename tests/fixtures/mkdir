@@ -1,0 +1,11 @@
+#!/bin/sh
+if [ "${FAKE_TRACK_LOCK:-0}" = 1 ]; then
+	for argument do
+		case "$argument" in
+			*/.podsync-updater.lock)
+				printf '%s\n' "$argument" >> "$FAKE_LOCK_ATTEMPTS"
+				;;
+		esac
+	done
+fi
+exec "$REAL_MKDIR" "$@"

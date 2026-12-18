@@ -1,0 +1,7 @@
+#!/bin/sh
+if [ "${1:-}" = -u ]; then
+	printf '%s\n' "${FAKE_ID_UID:-1000}" >> "$FAKE_ID_LOG"
+	printf '%s\n' "${FAKE_ID_UID:-1000}"
+	exit 0
+fi
+exec /usr/bin/id "$@"

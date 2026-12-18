@@ -9,6 +9,7 @@ FIXTURES="$ROOT/tests/fixtures"
 ORIGINAL_PATH="$PATH"
 REAL_CP="$(command -v cp)"
 REAL_MV="$(command -v mv)"
+REAL_MKDIR="$(command -v mkdir)"
 REAL_SLEEP="$(command -v sleep)"
 TEST_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/podsync-updater-tests.XXXXXX")"
 CASE_NUMBER=0
@@ -70,6 +71,8 @@ new_case() {
 	FAKE_RELEASE_DIR="$CASE_DIR/release"
 	FAKE_CURL_LOG="$CASE_DIR/curl.log"
 	FAKE_CURL_OPTIONS_LOG="$CASE_DIR/curl-options.log"
+	FAKE_ID_LOG="$CASE_DIR/id.log"
+	FAKE_LOCK_ATTEMPTS="$CASE_DIR/lock-attempts.log"
 	FAKE_BLOCK_MARKER="$CASE_DIR/download-blocked"
 	FAKE_CONTINUE_FILE="$CASE_DIR/continue-download"
 	FAKE_MV_BLOCK_MARKER="$CASE_DIR/mv-blocked"
@@ -87,6 +90,8 @@ new_case() {
 	FAKE_MV_FAIL=''
 	FAKE_MV_BLOCK=0
 	FAKE_CP_FAIL=''
+	FAKE_ID_UID=1000
+	FAKE_TRACK_LOCK=0
 	UPDATE_OUTPUT=''
 	UPDATE_STATUS=0
 
@@ -97,11 +102,15 @@ new_case() {
 	BIN_DIR="$HOME/.local/bin"
 	BIN="$BIN_DIR/podsync"
 	cp "$FIXTURES/curl" "$FAKE_BIN_DIR/curl"
+	cp "$FIXTURES/id" "$FAKE_BIN_DIR/id"
+	cp "$FIXTURES/mkdir" "$FAKE_BIN_DIR/mkdir"
 	cp "$FIXTURES/uname" "$FAKE_BIN_DIR/uname"
 	cp "$FIXTURES/sysctl" "$FAKE_BIN_DIR/sysctl"
-	chmod 755 "$FAKE_BIN_DIR/curl" "$FAKE_BIN_DIR/uname" "$FAKE_BIN_DIR/sysctl"
+	chmod 755 "$FAKE_BIN_DIR/curl" "$FAKE_BIN_DIR/id" "$FAKE_BIN_DIR/mkdir" "$FAKE_BIN_DIR/uname" "$FAKE_BIN_DIR/sysctl"
 	export HOME FAKE_REAL_HOME BIN_DIR BIN FAKE_BIN_DIR FAKE_RELEASE_DIR FAKE_CURL_LOG
 	export FAKE_CURL_OPTIONS_LOG FAKE_BLOCK_MARKER FAKE_CONTINUE_FILE
+	export FAKE_ID_LOG FAKE_ID_UID
+	export FAKE_LOCK_ATTEMPTS FAKE_TRACK_LOCK REAL_MKDIR
 	export FAKE_MV_BLOCK_MARKER FAKE_MV_CONTINUE_FILE
 	export FAKE_LATEST_URL FAKE_OS FAKE_MACHINE FAKE_ARM64 FAKE_REDIRECT_HOST
 	export FAKE_CURL_FAIL_URL FAKE_BLOCK_ARCHIVE FAKE_HANG_ENABLE FAKE_HANG_MARKER
@@ -111,6 +120,7 @@ new_case() {
 	export PATH="$FAKE_BIN_DIR:$BIN_DIR:$ORIGINAL_PATH"
 	: > "$FAKE_CURL_LOG"
 	: > "$FAKE_CURL_OPTIONS_LOG"
+	: > "$FAKE_LOCK_ATTEMPTS"
 	printf 'user configuration sentinel\n' > "$HOME/.config/podsync/config.toml"
 	printf 'cached media sentinel\n' > "$HOME/.cache/podsync/media.bin"
 	printf 'persistent log sentinel\n' > "$HOME/.local/state/podsync/logs/existing.log"
@@ -358,6 +368,51 @@ test_unsupported_platforms_fail_before_network() {
 	[ ! -s "$FAKE_CURL_LOG" ] || fail 'unsupported architecture accessed the network'
 	assert_original v0.3.1
 	pass 'unsupported OS and architecture are rejected before downloads'
+}
+
+test_root_refusal_precedes_network_lock_and_destination_changes() {
+	new_case
+	FAKE_ID_UID=0
+	FAKE_TRACK_LOCK=1
+	export FAKE_ID_UID
+	export FAKE_TRACK_LOCK
+	build_release v0.4.0 v0.4.0
+	write_binary "$BIN" v0.3.1 ok
+	cp -p "$BIN" "$CASE_DIR/original-podsync"
+	"$REAL_MKDIR" "$CASE_DIR/probe"
+	"$FAKE_BIN_DIR/mkdir" "$CASE_DIR/probe/.podsync-updater.lock"
+	[ "$(cat "$FAKE_LOCK_ATTEMPTS")" = "$CASE_DIR/probe/.podsync-updater.lock" ] || fail 'mkdir instrumentation missed a lock creation attempt'
+	rm -rf "$CASE_DIR/probe/.podsync-updater.lock"
+	: > "$FAKE_LOCK_ATTEMPTS"
+	run_updater
+	[ "$UPDATE_STATUS" -ne 0 ] || fail 'root execution was accepted'
+	assert_contains "$UPDATE_OUTPUT" 'do not run this installer as root' 'root refusal'
+	[ "$(cat "$FAKE_ID_LOG")" = 0 ] || fail 'installer did not use controlled root identity result'
+	[ ! -s "$FAKE_CURL_LOG" ] || fail 'root refusal accessed the network'
+	[ ! -s "$FAKE_LOCK_ATTEMPTS" ] || fail 'root refusal attempted updater lock creation'
+	assert_no_lock
+	cmp -s "$CASE_DIR/original-podsync" "$BIN" || fail 'root refusal changed the installation destination'
+	[ ! -e "$BIN.previous" ] || fail 'root refusal changed the rollback destination'
+	assert_sentinels
+
+	new_case
+	FAKE_ID_UID=0
+	FAKE_TRACK_LOCK=1
+	export FAKE_ID_UID FAKE_TRACK_LOCK
+	rm -rf "$HOME/.local"
+	build_release v0.4.0 v0.4.0
+	run_updater
+	[ "$UPDATE_STATUS" -ne 0 ] || fail 'fresh install accepted root execution'
+	assert_contains "$UPDATE_OUTPUT" 'do not run this installer as root' 'fresh install root refusal'
+	[ "$(cat "$FAKE_ID_LOG")" = 0 ] || fail 'fresh installer did not use controlled root identity result'
+	[ ! -s "$FAKE_CURL_LOG" ] || fail 'fresh install root refusal accessed the network'
+	[ ! -s "$FAKE_LOCK_ATTEMPTS" ] || fail 'fresh install root refusal attempted updater lock creation'
+	assert_no_lock
+	[ ! -e "$HOME/.local" ] || fail 'root refusal created the installation directory'
+	[ "$(cat "$HOME/.config/podsync/config.toml")" = 'user configuration sentinel' ] || fail 'fresh root refusal changed host configuration'
+	[ "$(cat "$HOME/.cache/podsync/media.bin")" = 'cached media sentinel' ] || fail 'fresh root refusal changed host cache'
+	[ "$(cat "$CASE_DIR/device/Podsync/podsync.db")" = 'device database sentinel' ] || fail 'fresh root refusal changed device database'
+	pass 'root execution is refused before network, lock, or installation-destination changes'
 }
 
 test_installation_preflight() {
@@ -1077,7 +1132,7 @@ test_environment_requirements_are_bounded() {
 	pass 'curl operations have connection, transfer, retry-count, and retry-window bounds'
 }
 
-if [ "$(id -u)" = 0 ]; then
+if [ "$(/usr/bin/id -u)" = 0 ]; then
 	printf 'Tests require an unprivileged user because the updater deliberately rejects root.\n' >&2
 	exit 77
 fi
@@ -1088,6 +1143,7 @@ test_numeric_version_comparison_and_downgrade_refusal
 test_unknown_and_development_versions_are_refused
 test_platform_target_selection
 test_unsupported_platforms_fail_before_network
+test_root_refusal_precedes_network_lock_and_destination_changes
 test_installation_preflight
 test_initial_installation_and_upgrade_lifecycle
 test_initial_install_creates_local_directory
