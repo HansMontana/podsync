@@ -113,7 +113,7 @@ continuing.
 tmp="$(mktemp -d)"
 mkdir "$tmp/fat32-mnt"
 hdiutil create -size 1g -fs FAT32 -volname PODSYNC32 \
-  -layout MBR -type UDRW -o "$tmp/podsync-fat32.dmg"
+  -layout MBR -o "$tmp/podsync-fat32.dmg"
 hdiutil attach -nobrowse -mountpoint "$tmp/fat32-mnt" "$tmp/podsync-fat32.dmg"
 
 # Confirm diskutil reports FAT32/MS-DOS FAT32, and note the macOS version.

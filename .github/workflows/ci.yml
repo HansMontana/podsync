@@ -113,7 +113,7 @@ jobs:
           trap cleanup EXIT
 
           hdiutil create -size 1g -fs FAT32 -volname PODSYNC32 -layout MBR \
-            -type UDRW -o "$image"
+            -o "$image"
           hdiutil attach -nobrowse -mountpoint "$mountpoint" "$image"
           attached=1
 
