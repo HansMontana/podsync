@@ -30,15 +30,29 @@ func TestStatePlayedUsesLogEvidenceBeforeTagCacheCount(t *testing.T) {
 	}
 }
 
-func TestStateConsumedIncludesSkippedEpisodes(t *testing.T) {
-	state := State{Known: true, Skipped: true}
-	if state.Played() {
-		t.Fatal("skipped state was incorrectly marked as played")
+func TestStatePlayedAndConsumedRemainDistinct(t *testing.T) {
+	tests := []struct {
+		name     string
+		state    State
+		played   bool
+		consumed bool
+	}{
+		{name: "unknown skipped evidence", state: State{Skipped: true}},
+		{name: "known untouched", state: State{Known: true}},
+		{name: "tagcache count", state: State{Known: true, PlayCount: 1}, played: true, consumed: true},
+		{name: "partial log", state: State{Known: true, LogKnown: true, Skipped: true}, consumed: true},
+		{name: "partial log overrides tagcache played", state: State{Known: true, PlayCount: 3, LogKnown: true, Skipped: true}, consumed: true},
+		{name: "completed log with no count or skip", state: State{Known: true, LogKnown: true, LogCompleted: true}, played: true},
+		{name: "completed log and count", state: State{Known: true, PlayCount: 1, LogKnown: true, LogCompleted: true}, played: true, consumed: true},
 	}
-	if !state.Consumed() {
-		t.Fatal("skipped state was not marked as consumed")
-	}
-	if (State{Skipped: true}).Consumed() {
-		t.Fatal("unknown skipped state was marked as consumed")
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := test.state.Played(); got != test.played {
+				t.Errorf("Played() = %t, want %t", got, test.played)
+			}
+			if got := test.state.Consumed(); got != test.consumed {
+				t.Errorf("Consumed() = %t, want %t", got, test.consumed)
+			}
+		})
 	}
 }

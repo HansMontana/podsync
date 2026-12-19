@@ -304,7 +304,9 @@ is shared across all feeds.
 Trash uses audio already on the device; it does not download extra episodes. An
 episode still selected by any feed or briefing stays in its regular playlist.
 Episodes that leave the active selection go to Trash, with the most recently
-removed episodes first.
+removed episodes first. Eligibility is based on the union of episodes selected
+by all active feeds and briefings, regardless of playback state; ownership and
+Trash retention limits still apply.
 
 Only the configured number of episodes stays in Trash; older entries beyond
 the limit become eligible for deletion. Enabling Trash can therefore remove
