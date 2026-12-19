@@ -70,16 +70,36 @@ func TestRefreshFeedsRejectedCandidateDoesNotContaminateNextResult(t *testing.T)
 	}
 	repository := &recordingRepository{state: initial}
 	reader := rejectedCandidateReader{}
+	var events []applicationcatalog.RefreshProgress
 
-	report, err := applicationcatalog.RefreshFeeds(
+	report, err := applicationcatalog.RefreshFeedsWithProgress(
 		context.Background(), repository, reader,
 		[]applicationcatalog.RefreshRequest{{FeedID: 1}, {FeedID: 2}},
+		func(event applicationcatalog.RefreshProgress) { events = append(events, event) },
 	)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if report.Refreshed != 1 || len(report.Failures) != 1 || report.Failures[0].FeedID != 1 {
 		t.Fatalf("refresh report = %+v, want successful feed 2 and isolated failure for feed 1", report)
+	}
+	var fetchCompletions, applyFailures int
+	for _, event := range events {
+		switch event.Stage {
+		case applicationcatalog.RefreshFeedCompleted:
+			fetchCompletions++
+			if event.FeedID == 1 && event.Err != nil {
+				t.Fatalf("rejected application was incorrectly reported as fetch failure: %+v", event)
+			}
+		case applicationcatalog.RefreshFeedApplyFailed:
+			applyFailures++
+			if event.FeedID != 1 || event.Err == nil {
+				t.Fatalf("apply failure event = %+v, want feed 1 and error", event)
+			}
+		}
+	}
+	if fetchCompletions != 2 || applyFailures != 1 {
+		t.Fatalf("fetch completions/apply failures = %d/%d, want 2/1: %+v", fetchCompletions, applyFailures, events)
 	}
 	if repository.saves != 1 {
 		t.Fatalf("catalog saves = %d, want one save for successful result", repository.saves)

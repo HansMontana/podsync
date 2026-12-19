@@ -83,7 +83,16 @@ func TestFeedRefreshProgressReportsSkippedCatalogSave(t *testing.T) {
 	var output bytes.Buffer
 	progress := newFeedRefreshProgress(logging.New(&output).WithComponent("feed"), 1, nil, nil)
 	progress.Handle(applicationcatalog.RefreshProgress{Stage: applicationcatalog.RefreshSaveSkipped})
-	if !strings.Contains(output.String(), "Catalog unchanged; save skipped") {
+	if !strings.Contains(output.String(), "No catalog changes needed saving") {
 		t.Fatalf("unchanged refresh save was not reported:\n%s", output.String())
+	}
+}
+
+func TestFeedRefreshProgressLogsApplicationFailures(t *testing.T) {
+	var output bytes.Buffer
+	progress := newFeedRefreshProgress(logging.New(&output).WithComponent("feed"), 1, map[int64]string{1: "news"}, nil)
+	progress.Handle(applicationcatalog.RefreshProgress{Stage: applicationcatalog.RefreshFeedApplyFailed, FeedID: 1, Err: errors.New("candidate rejected")})
+	if !strings.Contains(output.String(), "apply refreshed source news: candidate rejected") {
+		t.Fatalf("application failure was not logged:\n%s", output.String())
 	}
 }

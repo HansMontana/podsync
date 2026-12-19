@@ -182,7 +182,7 @@ func TestUpdateProgressReusesStableFeedAndAcquisitionSlots(t *testing.T) {
 			break
 		}
 	}
-	if completedFeedRow == nil || completedFeedRow.state != updateRowComplete || completedFeedRow.count != "done" {
+	if completedFeedRow == nil || completedFeedRow.state != updateRowComplete || completedFeedRow.count != "fetch/parse complete" {
 		t.Fatalf("completed feed row = %+v, want a visible completed result", completedFeedRow)
 	}
 	progress.HandleRefresh(applicationcatalog.RefreshProgress{Stage: applicationcatalog.RefreshFeedStarted, FeedID: 5, FeedName: "5"}, nil)

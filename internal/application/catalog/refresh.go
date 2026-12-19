@@ -79,15 +79,19 @@ func RefreshFeedWithArchive(ctx context.Context, repository Repository, reader F
 	return nil
 }
 
-// RefreshFeeds fetches and persists multiple feeds with one state load and save.
-// Feed-level failures are returned in the report after successful results are
-// persisted. Fatal application errors are returned separately.
+// RefreshFeeds fetches and applies multiple feeds with one state load and at
+// most one save.
+// Feed-level failures are returned in the report; fatal application errors are
+// returned separately.
 func RefreshFeeds(ctx context.Context, repository Repository, reader FeedReader, requests []RefreshRequest) (RefreshReport, error) {
 	return RefreshFeedsWithProgress(ctx, repository, reader, requests, nil)
 }
 
-// RefreshFeedsWithProgress reports loading, feed, apply, and save phases.
-// Progress callbacks are serialized and may run before refreshed state is saved.
+// RefreshFeedsWithProgress reports lifecycle events for fetch, apply, and save.
+// Application occurs only for parsed results, saving is conditional on catalog
+// changes, and empty request sets have no fetch/apply/save events. Fatal errors
+// can leave the event sequence incomplete. Callbacks are serialized and may
+// run before refreshed state is persisted.
 func RefreshFeedsWithProgress(ctx context.Context, repository Repository, reader FeedReader, requests []RefreshRequest, progress RefreshProgressFunc) (RefreshReport, error) {
 	if progress != nil {
 		progress(RefreshProgress{Stage: RefreshStateLoadStarted})
@@ -124,6 +128,9 @@ func RefreshFeedsWithProgress(ctx context.Context, repository Repository, reader
 			candidate, applyErr := domaincatalog.ApplyRefresh(snapshotCatalog(current), result)
 			if applyErr != nil {
 				failuresByFeed[result.Feed.ID] = applyErr
+				if progress != nil {
+					progress(RefreshProgress{Stage: RefreshFeedApplyFailed, FeedID: result.Feed.ID, Err: applyErr})
+				}
 				continue
 			}
 			current = candidate
@@ -307,10 +314,30 @@ func fetchRefreshResults(ctx context.Context, reader FeedReader, current domainc
 }
 
 type RefreshReport struct {
+	// Refreshed is the number of requested feeds without a feed-level failure;
+	// not-modified responses count, and this does not count catalog writes.
 	Refreshed int
-	Failures  []RefreshFailure
+	// Failures contains lookup, fetch, parse, and application failures in request order.
+	Failures []RefreshFailure
 }
 
+// RefreshProgress.Stage is always set. Other fields depend on Stage; fields not
+// listed are zero:
+//   - RefreshFetchStarted: Total.
+//   - RefreshFeedStarted: FeedID, FeedName, Total.
+//   - RefreshFeedCompleted: FeedID, Completed, Total, Err.
+//   - RefreshFeedApplyFailed: FeedID, Err.
+//   - RefreshStateLoadCompleted, RefreshApplyCompleted, and
+//     RefreshSaveCompleted: Elapsed.
+//
+// Completed is cumulative and counts reported request completions, including
+// failures and not-modified responses; cancellation can leave it below Total.
+// Total is the number of requests. A successful feed completion means
+// fetch/parse succeeded, not that application or saving succeeded. FeedName is
+// the current catalog name and is populated only on a feed-start event, after
+// lookup succeeds. A lookup failure can produce a feed-completion event without
+// a feed-start event. FeedID on RefreshFeedApplyFailed identifies the candidate
+// feed whose application failed.
 type RefreshProgress struct {
 	Stage     RefreshProgressStage
 	Completed int
@@ -331,6 +358,7 @@ const (
 	RefreshFetchStarted
 	RefreshFeedStarted
 	RefreshFeedCompleted
+	RefreshFeedApplyFailed
 	RefreshApplyStarted
 	RefreshApplyCompleted
 	RefreshSaveStarted
