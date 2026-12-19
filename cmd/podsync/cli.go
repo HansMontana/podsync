@@ -85,7 +85,8 @@ Options:
   -V, --version    Show the podsync version.
   -q, --quiet      Suppress podsync diagnostics and progress on stderr.
 
-Use "podsync help <command>" or "podsync <command> --help" for details.`
+Use "podsync help <command>" for details. Commands with options also accept
+"podsync <command> --help".`
 }
 
 func printUsage(w io.Writer) {
@@ -165,17 +166,17 @@ func newCommandFlagSet(command string, settings hostconfig.Config) (commandFlagS
 	switch command {
 	case "validate-device-config":
 		result.flags = newFlagSet(command, "Usage: podsync validate-device-config [options]")
-		result.configPath = result.flags.StringOption("config", "c", "", "`PATH` path to device TOML configuration")
+		result.configPath = result.flags.StringOption("config", "c", "", "`PATH` required path to device TOML configuration")
 	case "validate-host-config":
 		result.flags = newFlagSet(command, "Usage: podsync validate-host-config [options]")
-		result.configPath = result.flags.StringOption("config", "c", "", "`PATH` path to host TOML configuration")
+		result.configPath = result.flags.StringOption("config", "c", "", "`PATH` required path to host TOML configuration")
 	case "install-device-config":
 		result.flags = newFlagSet(command, "Usage: podsync install-device-config [options]")
 		result.deviceRoot = result.flags.StringOption("device-root", "d", settings.Device.Root, "`PATH` mounted iPod root (auto-detected if omitted)")
-		result.configPath = result.flags.StringOption("config", "c", "", "`PATH` path to device TOML configuration to install")
+		result.configPath = result.flags.StringOption("config", "c", "", "`PATH` required path to device TOML configuration to install")
 	case "install-host-config":
 		result.flags = newFlagSet(command, "Usage: podsync install-host-config [options]")
-		result.configPath = result.flags.StringOption("config", "c", "", "`PATH` path to host TOML configuration to install")
+		result.configPath = result.flags.StringOption("config", "c", "", "`PATH` required path to host TOML configuration to install")
 	case "refresh":
 		result.flags = newFlagSet(command, "Usage: podsync refresh [options]")
 		result.deviceRoot = result.flags.StringOption("device-root", "d", settings.Device.Root, "`PATH` mounted iPod root (auto-detected if omitted)")
@@ -283,7 +284,9 @@ func (flags *commandFlags) printHelp(output io.Writer) {
 		fmt.Fprintln(output)
 	}
 	fmt.Fprintln(output, "Global options:")
-	fmt.Fprintf(output, "  %-48s %s\n", "-h, --help", "show this help")
+	if flags.Name() != "version" {
+		fmt.Fprintf(output, "  %-48s %s\n", "-h, --help", "show this help")
+	}
 	fmt.Fprintf(output, "  %-48s %s\n", "-q, --quiet", "suppress podsync diagnostics and progress on stderr")
 }
 

@@ -170,6 +170,7 @@ func TestRunCLIHelpSkipsPersistentLogging(t *testing.T) {
 		{name: "short option", args: []string{"-h"}, want: "Usage: podsync <command>"},
 		{name: "long option", args: []string{"--help"}, want: "Usage: podsync <command>"},
 		{name: "help topic", args: []string{"help", "sync"}, want: "Usage: podsync sync"},
+		{name: "version help topic", args: []string{"help", "version"}, want: "Usage: podsync version or podsync -V, --version"},
 		{name: "command option", args: []string{"sync", "--help"}, want: "Usage: podsync sync"},
 		{name: "valid option before command help", args: []string{"sync", "--device-root", "/unused", "--help"}, want: "Usage: podsync sync"},
 		{name: "update plain option", args: []string{"update", "--plain", "--help"}, want: "-p, --plain"},
@@ -207,6 +208,7 @@ func TestRunCLIArgumentErrorsKeepDiagnosticsAndPersistentLogs(t *testing.T) {
 		wantStderr string
 	}{
 		{name: "unknown help topic", args: []string{"help", "not-a-command"}, wantStderr: "unknown help topic"},
+		{name: "version command help is unsupported", args: []string{"version", "--help"}, wantStderr: "unexpected argument"},
 		{name: "missing required config", args: []string{"validate-device-config"}, wantStderr: "--config is required"},
 		{name: "missing option value", args: []string{"sync", "--device-root", "--"}, wantStderr: "flag needs an argument: --device-root"},
 		{name: "invalid command option", args: []string{"sync", "--not-a-real-option"}, wantStderr: "flag provided but not defined"},

@@ -387,7 +387,9 @@ initialize or replace configuration, follow
 Check feed and playback counts with `podsync status`. Manage the configured
 source list by editing the device TOML file.
 
-Run `podsync --help` or `podsync COMMAND --help` for options.
+Run `podsync --help` for the command list. Use `podsync help COMMAND` for
+command-specific details, for example `podsync help version`. Commands with
+options also accept `podsync COMMAND --help`.
 
 ## Playback
 

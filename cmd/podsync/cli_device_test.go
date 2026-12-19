@@ -162,9 +162,15 @@ func TestCommandHelpUsesConciseUsageAndSeparateOptionSections(t *testing.T) {
 				t.Fatalf("help does not start with concise usage and command description:\n%s", help)
 			}
 			if !strings.Contains(help, "\n\nGlobal options:\n") ||
-				!strings.Contains(help, "-h, --help") ||
 				!strings.Contains(help, "-q, --quiet") {
 				t.Fatalf("help omits the separate global options section:\n%s", help)
+			}
+			if test.command == "version" {
+				if strings.Contains(help, "-h, --help") || strings.Contains(help, "version --help") {
+					t.Fatalf("version help advertises an unsupported help option:\n%s", help)
+				}
+			} else if !strings.Contains(help, "-h, --help") {
+				t.Fatalf("help omits the command help option:\n%s", help)
 			}
 			if strings.Contains(help, "\t") {
 				t.Fatalf("help contains tab indentation:\n%s", help)
@@ -191,17 +197,11 @@ func TestCommandHelpDocumentsImportantOptionBehavior(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	configHelp, err := commandHelpText("validate-device-config")
-	if err != nil {
-		t.Fatal(err)
-	}
-
 	for _, test := range []struct {
 		help        string
 		option      string
 		description string
 	}{
-		{configHelp, "-c, --config PATH", "path to device TOML configuration"},
 		{syncHelp, "-d, --device-root PATH", "mounted iPod root"},
 		{syncHelp, "-T, --temp-dir PATH", "host parent directory for temporary staging files"},
 		{syncHelp, "-m, --max-download-mib MiB", "maximum media download size per episode"},
@@ -229,6 +229,46 @@ func TestCommandHelpDocumentsImportantOptionBehavior(t *testing.T) {
 		if !found {
 			t.Errorf("help omits option %q:\n%s", test.option, test.help)
 		}
+	}
+}
+
+func TestConfigurationCommandHelpMarksConfigRequired(t *testing.T) {
+	for _, command := range []string{
+		"validate-device-config",
+		"validate-host-config",
+		"install-device-config",
+		"install-host-config",
+	} {
+		t.Run(command, func(t *testing.T) {
+			help, err := commandHelpText(command)
+			if err != nil {
+				t.Fatal(err)
+			}
+			found := false
+			for _, line := range strings.Split(help, "\n") {
+				if strings.Contains(line, "-c, --config PATH") {
+					found = true
+					if !strings.Contains(line, "required") {
+						t.Errorf("config option is not marked required: %s", line)
+					}
+					break
+				}
+			}
+			if !found {
+				t.Fatalf("help omits required -c, --config PATH:\n%s", help)
+			}
+		})
+	}
+}
+
+func TestHelpGuidanceUsesSupportedRoutes(t *testing.T) {
+	usage := usageText()
+	if !strings.Contains(usage, `"podsync help <command>"`) ||
+		!strings.Contains(usage, `"podsync <command> --help"`) {
+		t.Fatalf("usage omits supported command help routes:\n%s", usage)
+	}
+	if strings.Contains(usage, "version --help") {
+		t.Fatalf("usage advertises unsupported version --help:\n%s", usage)
 	}
 }
 
