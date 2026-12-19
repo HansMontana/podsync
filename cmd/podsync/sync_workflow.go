@@ -335,18 +335,15 @@ func syncDeviceContext(ctx context.Context, options syncOptions) error {
 		},
 	}
 	fallbackPreserved := 0
-	episodeOptions.PartialPlan = func(unavailable map[string]catalog.Episode, planned []applicationdevice.PlaylistFile, keep []string) ([]applicationdevice.PlaylistFile, []string, error) {
-		updated, fallbackPaths, err := addPreviouslyListedFallbacks(layout.Root, files, resolver, episodeOptions.EpisodePaths, fallbackPlans, unavailable, planned)
+	episodeOptions.PartialPlan = func(unavailable map[string]catalog.Episode, episodePaths map[string]string, planned []applicationdevice.PlaylistFile) (applicationdevice.PartialPlanResult, error) {
+		updated, fallbackPaths, err := addPreviouslyListedFallbacks(layout.Root, files, resolver, episodePaths, fallbackPlans, unavailable, planned)
 		if err != nil {
-			return nil, nil, err
+			return applicationdevice.PartialPlanResult{}, err
 		}
 		if len(fallbackPaths) == 0 {
-			return updated, keep, nil
+			return applicationdevice.PartialPlanResult{Playlists: updated}, nil
 		}
 		fallbackPreserved += len(fallbackPaths)
-		for _, relative := range fallbackPaths {
-			episodeOptions.RetainedPaths[relative] = struct{}{}
-		}
 		for index := range updated {
 			if updated[index].Relative == layout.ManifestRelativePath() {
 				updated[index].Content = appendManagedFallbackPaths(updated[index].Content, fallbackPaths)
@@ -354,12 +351,9 @@ func syncDeviceContext(ctx context.Context, options syncOptions) error {
 		}
 		removeFallbacksFromTrash(&trash, fallbackPaths, updated)
 		if err := savePendingTrashAfterFallback(layout, trash, episodeOptions.VerifyDevice); err != nil {
-			return nil, nil, err
+			return applicationdevice.PartialPlanResult{}, err
 		}
-		for _, relative := range fallbackPaths {
-			keep = appendUnique(keep, relative)
-		}
-		return updated, keep, nil
+		return applicationdevice.PartialPlanResult{Playlists: updated, FallbackPaths: fallbackPaths}, nil
 	}
 	if trash.enabled {
 		filePlanPrepared := false
