@@ -23,16 +23,6 @@ func appendUnique(paths []string, value string) []string {
 	return append(paths, value)
 }
 
-func removePath(paths []string, value string) []string {
-	result := paths[:0]
-	for _, path := range paths {
-		if path != value {
-			result = append(result, path)
-		}
-	}
-	return result
-}
-
 func manifestContent(paths []string) []byte {
 	var content bytes.Buffer
 	for _, current := range paths {

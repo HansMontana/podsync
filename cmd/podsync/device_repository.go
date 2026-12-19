@@ -99,10 +99,6 @@ func openDeviceWithLock(root, configPath string, configContents []byte, readOnly
 	return layout, repository, cfg, nil
 }
 
-func openMutatingDevice(root, configPath string, persistConfig bool, lock *devicefs.Lock) (devicefs.Layout, applicationcatalog.Repository, curation.Config, deviceVerifier, error) {
-	return openMutatingDeviceWithContents(root, configPath, nil, persistConfig, lock)
-}
-
 func openMutatingDeviceWithContents(root, configPath string, configContents []byte, persistConfig bool, lock *devicefs.Lock) (devicefs.Layout, applicationcatalog.Repository, curation.Config, deviceVerifier, error) {
 	resolvedRoot, identity, err := devicefs.ResolveRootIdentity(root)
 	if err != nil {
