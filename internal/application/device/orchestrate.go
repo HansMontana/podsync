@@ -39,7 +39,9 @@ const (
 	chunkEpisodeLimit = 100
 )
 
-func EpisodesWithResolverAndProgressAndWarningsWithOptionsResult(ctx context.Context, client *http.Client, stagingDir, deviceRoot string, episodes []catalog.Episode, playlists []PlaylistFile, managed []string, feedNames map[int64]string, resolver PathResolver, options EpisodeSyncOptions, progress ProgressFunc, fileProgress FileProgressFunc, warning WarningFunc) (EpisodeSyncResult, error) {
+// SyncEpisodes returns episode-local failures separately so callers can finish
+// committing device state before deciding how to report partial completion.
+func SyncEpisodes(ctx context.Context, client *http.Client, stagingDir, deviceRoot string, episodes []catalog.Episode, playlists []PlaylistFile, managed []string, feedNames map[int64]string, resolver PathResolver, options EpisodeSyncOptions, progress ProgressFunc, fileProgress FileProgressFunc, warning WarningFunc) (EpisodeSyncResult, error) {
 	result := EpisodeSyncResult{Selected: len(episodes)}
 	if options.MediaOps == nil {
 		return result, fmt.Errorf("media operations are required")

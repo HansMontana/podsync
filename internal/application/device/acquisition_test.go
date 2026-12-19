@@ -260,7 +260,7 @@ func TestEpisodeResultAggregationKeepsInputOrderAfterOutOfOrderAcquisition(t *te
 	ready := make(chan string, len(episodes))
 	finished := make(chan error, 1)
 	go func() {
-		_, err := EpisodesWithResolverAndProgressAndWarningsWithOptionsResult(
+		_, err := SyncEpisodes(
 			context.Background(), &http.Client{}, staging, deviceRoot, episodes, nil, nil, nil, resolver,
 			EpisodeSyncOptions{MediaOps: operations, Files: files, ReportPreparation: func(event PreparationEvent) {
 				if event.Stage == PreparationAcquired {

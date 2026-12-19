@@ -385,7 +385,7 @@ func syncDeviceContext(ctx context.Context, options syncOptions) error {
 	if progressState != nil {
 		progressState.SetStage("Applying media to the iPod")
 	}
-	result, err := applicationdevice.EpisodesWithResolverAndProgressAndWarningsWithOptionsResult(ctx, mediaDownloadHTTPClient(httpClientFromContext(ctx)), tempDir, layout.Root, episodes, playlistFiles, managed, feedNames, resolver, episodeOptions, nil, func(event applicationdevice.FileProgress) {
+	result, err := applicationdevice.SyncEpisodes(ctx, mediaDownloadHTTPClient(httpClientFromContext(ctx)), tempDir, layout.Root, episodes, playlistFiles, managed, feedNames, resolver, episodeOptions, nil, func(event applicationdevice.FileProgress) {
 		if event.Phase == "playlist" && !event.Started && event.Err == nil && event.Completed > 0 {
 			playlistWrites++
 		}

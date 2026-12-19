@@ -46,7 +46,7 @@ func TestSelectedEpisodeComparisonCompletesBeforeMediaAcquisition(t *testing.T) 
 		}
 	}
 
-	err := EpisodesWithResolverAndProgressAndWarningsWithOptions(
+	err := syncEpisodesWithOptionsForTest(
 		context.Background(), &http.Client{}, staging, root, episodes, nil, nil, nil, resolver,
 		EpisodeSyncOptions{
 			MediaOps: operations,
@@ -98,7 +98,7 @@ func TestComparisonSummaryPrecedesAcquisitionAndTracksActualSources(t *testing.T
 	operations := &classifiedMediaOperations{cacheGUID: "cached"}
 	var events []PreparationEvent
 
-	err := EpisodesWithResolverAndProgressAndWarningsWithOptions(
+	err := syncEpisodesWithOptionsForTest(
 		context.Background(), &http.Client{}, staging, root,
 		[]catalog.Episode{deviceEpisode, cacheEpisode, downloadEpisode}, nil, []string{resolver.RelativePathFor(deviceEpisode)}, nil, resolver,
 		EpisodeSyncOptions{
@@ -180,7 +180,7 @@ func TestRevalidatesPreviouslyReusableEpisodesAfterChunkedAcquisition(t *testing
 		episodes = append(episodes, preparationEpisode(fmt.Sprintf("missing-%d", i)))
 	}
 
-	err := EpisodesWithResolverAndProgressAndWarningsWithOptions(
+	err := syncEpisodesWithOptionsForTest(
 		context.Background(), &http.Client{}, staging, root, episodes, nil, []string{resolver.RelativePathFor(deviceEpisode)}, nil, resolver,
 		EpisodeSyncOptions{
 			MediaOps: operations,
@@ -223,7 +223,7 @@ func TestRevalidatesDeviceReuseWhenNoPreparationChunksExist(t *testing.T) {
 	}
 	operations := &classifiedMediaOperations{}
 
-	err := EpisodesWithResolverAndProgressAndWarningsWithOptions(
+	err := syncEpisodesWithOptionsForTest(
 		context.Background(), &http.Client{}, staging, root, []catalog.Episode{episode}, nil, []string{resolver.RelativePathFor(episode)}, nil, resolver,
 		EpisodeSyncOptions{
 			MediaOps: operations,
@@ -256,7 +256,7 @@ func TestNewMediaMetadataFailureSkipsOnlyAffectedEpisode(t *testing.T) {
 	failed.Enclosure.Type = "audio/mpeg"
 	successful := preparationEpisode("good-media")
 	operations := &classifiedMediaOperations{normalizeErrGUID: failed.GUID, normalizeErr: errors.New("malformed ID3 tag")}
-	result, err := EpisodesWithResolverAndProgressAndWarningsWithOptionsResult(
+	result, err := SyncEpisodes(
 		context.Background(), &http.Client{}, staging, root, []catalog.Episode{failed, successful}, nil, nil, nil, resolver,
 		EpisodeSyncOptions{MediaOps: operations, Files: realDeviceFiles()}, nil, nil, nil,
 	)
@@ -284,7 +284,7 @@ func TestMediaConversionFailureSkipsOnlyAffectedEpisode(t *testing.T) {
 	failed := preparationEpisode("conversion-failure")
 	successful := preparationEpisode("conversion-success")
 	operations := &classifiedMediaOperations{failGUID: failed.GUID, failErr: errors.New("ffmpeg conversion failed")}
-	result, err := EpisodesWithResolverAndProgressAndWarningsWithOptionsResult(
+	result, err := SyncEpisodes(
 		context.Background(), &http.Client{}, staging, root, []catalog.Episode{failed, successful}, nil, nil, nil, resolver,
 		EpisodeSyncOptions{MediaOps: operations, Files: realDeviceFiles()}, nil, nil, nil,
 	)
@@ -324,7 +324,7 @@ func TestExistingMediaRemainsWhenMetadataRepairFails(t *testing.T) {
 		normalizeErrGUID:   existing.GUID,
 		normalizeErr:       errors.New("repair failed"),
 	}
-	result, err := EpisodesWithResolverAndProgressAndWarningsWithOptionsResult(
+	result, err := SyncEpisodes(
 		context.Background(), &http.Client{}, staging, root, []catalog.Episode{existing, successful},
 		[]PlaylistFile{playlist, manifest}, []string{existingPath, playlist.Relative}, nil, resolver,
 		EpisodeSyncOptions{VerifyMedia: true, MediaOps: operations, Files: realDeviceFiles()}, nil, nil, nil,

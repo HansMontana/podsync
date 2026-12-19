@@ -40,7 +40,7 @@ func TestChunkedSyncContinuesAcrossEpisodeFailureAtChunkBoundary(t *testing.T) {
 		{Relative: "Podsync/managed-files.txt", Content: []byte(manifest.String())},
 	}
 
-	result, err := EpisodesWithResolverAndProgressAndWarningsWithOptionsResult(
+	result, err := SyncEpisodes(
 		context.Background(), &http.Client{}, staging, root, episodes, playlists, nil, nil, resolver,
 		EpisodeSyncOptions{MediaOps: operations, Files: realDeviceFiles()}, nil, nil, nil,
 	)
@@ -76,7 +76,7 @@ func TestHostStorageFailureRemainsFatal(t *testing.T) {
 	resolver := media.Resolver{1: "podcast"}
 	episode := preparationEpisode("disk-full")
 	operations := &classifiedMediaOperations{failGUID: episode.GUID, failErr: syscall.ENOSPC}
-	result, err := EpisodesWithResolverAndProgressAndWarningsWithOptionsResult(
+	result, err := SyncEpisodes(
 		context.Background(), &http.Client{}, staging, root, []catalog.Episode{episode}, nil, nil, nil, resolver,
 		EpisodeSyncOptions{MediaOps: operations, Files: realDeviceFiles()}, nil, nil, nil,
 	)
@@ -255,7 +255,7 @@ func TestChunkedSyncResumesBeforeFinalization(t *testing.T) {
 	playlists := []PlaylistFile{{Relative: "Podsync/managed-files.txt", Content: []byte(manifest.String())}}
 
 	ctx, cancel := context.WithCancel(context.Background())
-	err := EpisodesWithResolverAndProgressAndWarningsWithOptions(ctx, server.Client(), staging, root, episodes, playlists, nil, nil, resolver, EpisodeSyncOptions{MediaOps: realMediaOperations(), Files: realDeviceFiles()}, nil, func(progress FileProgress) {
+	err := syncEpisodesWithOptionsForTest(ctx, server.Client(), staging, root, episodes, playlists, nil, nil, resolver, EpisodeSyncOptions{MediaOps: realMediaOperations(), Files: realDeviceFiles()}, nil, func(progress FileProgress) {
 		if progress.Phase == "copy" && progress.Started {
 			cancel()
 		}
@@ -274,7 +274,7 @@ func TestChunkedSyncResumesBeforeFinalization(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := EpisodesWithResolverAndProgressAndWarningsWithOptions(context.Background(), server.Client(), staging, root, resumedEpisodes, resumedPlaylists, managed, nil, resolver, EpisodeSyncOptions{MediaOps: realMediaOperations(), Files: realDeviceFiles()}, nil, nil, nil); err != nil {
+	if err := syncEpisodesWithOptionsForTest(context.Background(), server.Client(), staging, root, resumedEpisodes, resumedPlaylists, managed, nil, resolver, EpisodeSyncOptions{MediaOps: realMediaOperations(), Files: realDeviceFiles()}, nil, nil, nil); err != nil {
 		t.Fatalf("resume failed: %v", err)
 	}
 	data, err := os.ReadFile(filepath.Join(root, "Podsync/managed-files.txt"))
@@ -302,7 +302,7 @@ func TestSingleBatchInterruptionPreservesPendingOwnership(t *testing.T) {
 	relative := resolver.RelativePathFor(episodeValue)
 	playlists := []PlaylistFile{{Relative: "Podsync/managed-files.txt", Content: []byte(relative + "\n")}}
 	ctx, cancel := context.WithCancel(context.Background())
-	err := EpisodesWithResolverAndProgressAndWarningsWithOptions(ctx, server.Client(), staging, root, []catalog.Episode{episodeValue}, playlists, nil, nil, resolver, EpisodeSyncOptions{MediaOps: realMediaOperations(), Files: realDeviceFiles()}, nil, func(progress FileProgress) {
+	err := syncEpisodesWithOptionsForTest(ctx, server.Client(), staging, root, []catalog.Episode{episodeValue}, playlists, nil, nil, resolver, EpisodeSyncOptions{MediaOps: realMediaOperations(), Files: realDeviceFiles()}, nil, func(progress FileProgress) {
 		if progress.Phase == "copy" {
 			cancel()
 		}
@@ -326,7 +326,7 @@ func TestSingleBatchInterruptionPreservesPendingOwnership(t *testing.T) {
 	secondRelative := resolver.RelativePathFor(secondEpisode)
 	secondPlaylists := []PlaylistFile{{Relative: "Podsync/managed-files.txt", Content: []byte(secondRelative + "\n")}}
 	secondContext, secondCancel := context.WithCancel(context.Background())
-	secondErr := EpisodesWithResolverAndProgressAndWarningsWithOptions(secondContext, server.Client(), staging, root, []catalog.Episode{secondEpisode}, secondPlaylists, nil, nil, resolver, EpisodeSyncOptions{MediaOps: realMediaOperations(), Files: realDeviceFiles()}, nil, func(progress FileProgress) {
+	secondErr := syncEpisodesWithOptionsForTest(secondContext, server.Client(), staging, root, []catalog.Episode{secondEpisode}, secondPlaylists, nil, nil, resolver, EpisodeSyncOptions{MediaOps: realMediaOperations(), Files: realDeviceFiles()}, nil, func(progress FileProgress) {
 		if progress.Phase == "copy" {
 			secondCancel()
 		}
@@ -341,7 +341,7 @@ func TestSingleBatchInterruptionPreservesPendingOwnership(t *testing.T) {
 	if len(pending) != 0 {
 		t.Fatalf("second pre-publication interruption left pending ownership %v", pending)
 	}
-	if err := EpisodesWithResolverAndProgressAndWarningsWithOptions(context.Background(), server.Client(), staging, root, []catalog.Episode{episodeValue}, playlists, nil, nil, resolver, EpisodeSyncOptions{MediaOps: realMediaOperations(), Files: realDeviceFiles()}, nil, nil, nil); err != nil {
+	if err := syncEpisodesWithOptionsForTest(context.Background(), server.Client(), staging, root, []catalog.Episode{episodeValue}, playlists, nil, nil, resolver, EpisodeSyncOptions{MediaOps: realMediaOperations(), Files: realDeviceFiles()}, nil, nil, nil); err != nil {
 		t.Fatalf("resume failed: %v", err)
 	}
 	pending, err = (devicefs.Layout{Root: root}).LoadPendingManagedPaths()
@@ -433,7 +433,7 @@ func TestChunkedSyncRecoversAfterFinalizationInterruption(t *testing.T) {
 					return nil
 				},
 			}
-			err := EpisodesWithResolverAndProgressAndWarningsWithOptions(ctx, server.Client(), staging, root, episodes, playlists, initialManaged, nil, resolver, options, nil, func(progress FileProgress) {
+			err := syncEpisodesWithOptionsForTest(ctx, server.Client(), staging, root, episodes, playlists, initialManaged, nil, resolver, options, nil, func(progress FileProgress) {
 				if progress.Phase == "copy" {
 					copyBatches[progress.Batch] = struct{}{}
 				}
@@ -477,7 +477,7 @@ func TestChunkedSyncRecoversAfterFinalizationInterruption(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := EpisodesWithResolverAndProgressAndWarningsWithOptions(context.Background(), server.Client(), staging, root, episodes, playlists, managed, nil, resolver, EpisodeSyncOptions{MediaOps: realMediaOperations(), Files: realDeviceFiles()}, nil, nil, nil); err != nil {
+			if err := syncEpisodesWithOptionsForTest(context.Background(), server.Client(), staging, root, episodes, playlists, managed, nil, resolver, EpisodeSyncOptions{MediaOps: realMediaOperations(), Files: realDeviceFiles()}, nil, nil, nil); err != nil {
 				t.Fatalf("resume failed: %v", err)
 			}
 			pending, err = (devicefs.Layout{Root: root}).LoadPendingManagedPaths()
