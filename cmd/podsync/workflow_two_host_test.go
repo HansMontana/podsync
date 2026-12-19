@@ -201,8 +201,46 @@ func TestSequentialSyncsUseDeviceStateAcrossIsolatedHosts(t *testing.T) {
 	if err != nil || !pendingExists || pendingTrash.Playlist != "Playlists/Recovered Trash.m3u8" {
 		t.Fatalf("host A interrupted sync pending Trash = %+v, exists %t, error %v", pendingTrash, pendingExists, err)
 	}
-	if !twoHostTrashContains(pendingTrash.Entries, episodePaths[playedGUID]) {
+	committedBeforeHandoff, _, err := layout.LoadCommittedTrashState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range committedBeforeHandoff.Entries {
+		if entry.Relative == episodePaths[playedGUID] {
+			t.Fatalf("pending-only played entry already exists in committed Trash state: %+v", entry)
+		}
+	}
+	// This fixed past timestamp cannot come from the normal time.Now-based rebuild.
+	const pendingAdmission = "2000-01-02T03:04:05Z"
+	wantAdmission, err := time.Parse(time.RFC3339, pendingAdmission)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var foundPlayedEntry bool
+	for index := range pendingTrash.Entries {
+		if pendingTrash.Entries[index].Relative == episodePaths[playedGUID] {
+			pendingTrash.Entries[index].EnteredAt = wantAdmission
+			foundPlayedEntry = true
+		}
+	}
+	if !foundPlayedEntry {
 		t.Fatalf("device playback was not reflected in pending Trash ownership: %+v", pendingTrash.Entries)
+	}
+	if err := layout.SavePendingTrashState(pendingTrash); err != nil {
+		t.Fatalf("persist distinctive pending Trash admission: %v", err)
+	}
+	pendingTrash, pendingExists, err = layout.LoadPendingTrashState()
+	if err != nil || !pendingExists {
+		t.Fatalf("reload distinctive pending Trash state: exists %t, error %v", pendingExists, err)
+	}
+	var persistedPendingAdmission time.Time
+	for _, entry := range pendingTrash.Entries {
+		if entry.Relative == episodePaths[playedGUID] {
+			persistedPendingAdmission = entry.EnteredAt
+		}
+	}
+	if !persistedPendingAdmission.Equal(wantAdmission) {
+		t.Fatalf("device pending admission = %s, want distinctive value %s", persistedPendingAdmission, wantAdmission)
 	}
 	if err := os.Remove(blockedTrashPlaylist); err != nil {
 		t.Fatal(err)
@@ -255,6 +293,19 @@ func TestSequentialSyncsUseDeviceStateAcrossIsolatedHosts(t *testing.T) {
 	if !twoHostTrashContains(committedTrash.Entries, episodePaths[playedGUID]) {
 		t.Fatalf("played episode is absent from recovered device Trash state: %+v", committedTrash.Entries)
 	}
+	var recoveredAdmission time.Time
+	for _, entry := range committedTrash.Entries {
+		if entry.Relative == episodePaths[playedGUID] {
+			recoveredAdmission = entry.EnteredAt
+		}
+	}
+	if !recoveredAdmission.Equal(wantAdmission) {
+		t.Fatalf("host B recovered Trash admission = %s, want pending-only value %s", recoveredAdmission, wantAdmission)
+	}
+	recoveredTrashPlaylist := readTwoHostPlaylist(t, deviceRoot, "Recovered Trash.m3u8")
+	if got, want := twoHostPlaylistPaths(recoveredTrashPlaylist), []string{episodePaths[playedGUID]}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("host B recovered Trash playlist membership = %v, want exactly the played episode %v", got, want)
+	}
 
 	newsPaths := twoHostPlaylistPaths(readTwoHostPlaylist(t, deviceRoot, "News.m3u8"))
 	if want := []string{episodePaths[latestGUID], episodePaths[unknownGUID], episodePaths[unicodeGUID]}; !reflect.DeepEqual(newsPaths, want) {
@@ -301,6 +352,7 @@ func TestSequentialSyncsUseDeviceStateAcrossIsolatedHosts(t *testing.T) {
 	}
 	finalNews := readTwoHostPlaylist(t, deviceRoot, "News.m3u8")
 	finalBriefing := readTwoHostPlaylist(t, deviceRoot, "Daily.m3u8")
+	finalTrashPlaylist := readTwoHostPlaylist(t, deviceRoot, "Recovered Trash.m3u8")
 	finalTrash := committedTrash
 	if err := runWithSettings([]string{"sync"}, client, hostBSettings); err != nil {
 		t.Fatalf("host B repeated sync failed: %v", err)
@@ -316,6 +368,18 @@ func TestSequentialSyncsUseDeviceStateAcrossIsolatedHosts(t *testing.T) {
 	}
 	if got, exists, err := layout.LoadCommittedTrashState(); err != nil || !exists || !reflect.DeepEqual(got, finalTrash) {
 		t.Fatalf("host B repeated sync changed committed Trash state: got=%+v exists=%t error=%v want=%+v", got, exists, err, finalTrash)
+	}
+	var repeatedAdmission time.Time
+	for _, entry := range finalTrash.Entries {
+		if entry.Relative == episodePaths[playedGUID] {
+			repeatedAdmission = entry.EnteredAt
+		}
+	}
+	if !repeatedAdmission.Equal(wantAdmission) {
+		t.Fatalf("host B repeated sync changed recovered admission to %s, want %s", repeatedAdmission, wantAdmission)
+	}
+	if got := readTwoHostPlaylist(t, deviceRoot, "Recovered Trash.m3u8"); !reflect.DeepEqual(got, finalTrashPlaylist) {
+		t.Fatalf("host B repeated sync changed recovered Trash playlist: got %q, want %q", got, finalTrashPlaylist)
 	}
 	assertTwoHostFile(t, unmanagedFile, "user-owned sentinel")
 
