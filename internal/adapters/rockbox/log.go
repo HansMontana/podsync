@@ -25,6 +25,9 @@ func ParseLog(reader io.Reader) ([]Record, error) {
 	overlong := false
 	for {
 		fragment, err := buffered.ReadSlice('\n')
+		if err == io.EOF && counting.bytesRead > maxLogSize {
+			return nil, fmt.Errorf("Rockbox playback log exceeds %d bytes", maxLogSize)
+		}
 		if overlong {
 			if err == nil {
 				overlong = false
@@ -60,9 +63,6 @@ func ParseLog(reader io.Reader) ([]Record, error) {
 			}
 			if len(byPath) > maxLogRecords {
 				return nil, fmt.Errorf("Rockbox playback log exceeds %d records", maxLogRecords)
-			}
-			if counting.bytesRead > maxLogSize {
-				return nil, fmt.Errorf("Rockbox playback log exceeds %d bytes", maxLogSize)
 			}
 			break
 		}
