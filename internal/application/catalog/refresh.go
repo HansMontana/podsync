@@ -79,47 +79,19 @@ func RefreshFeedWithArchive(ctx context.Context, repository Repository, reader F
 	return nil
 }
 
-// RefreshFeeds fetches and persists multiple feeds with one state load and save.
-// Refreshed counts requests without a feed-level failure, including not-modified
-// feeds; it does not count catalog changes or writes. Feed-level failures are
-// returned in the report after successful results are persisted. Fatal
-// application errors are returned separately and may prevent a report.
+// RefreshFeeds fetches and applies multiple feeds with one state load and at
+// most one save.
+// Feed-level failures are returned in the report; fatal application errors are
+// returned separately.
 func RefreshFeeds(ctx context.Context, repository Repository, reader FeedReader, requests []RefreshRequest) (RefreshReport, error) {
 	return RefreshFeedsWithProgress(ctx, repository, reader, requests, nil)
 }
 
-// RefreshFeedsWithProgress reports state, request, apply, and save events.
-// Only fields listed for an event stage below are populated; all other fields
-// have their zero values:
-//
-//   - RefreshStateLoadStarted and RefreshApplyStarted carry only Stage.
-//   - RefreshStateLoadCompleted, RefreshApplyCompleted, and
-//     RefreshSaveCompleted carry Stage and Elapsed.
-//   - RefreshFetchStarted carries Stage and Total, the number of requests.
-//   - RefreshFeedStarted carries Stage, FeedID, FeedName, and Total. FeedName
-//     is the current catalog name and is available only after the requested
-//     feed was found.
-//   - RefreshFeedCompleted carries Stage, FeedID, Completed, Total, and Err.
-//     FeedName is not carried. Completed is the cumulative count of reported
-//     request completions, including not-modified responses and lookup, fetch,
-//     or parse failures; an unknown feed can complete with Err before a started
-//     event. Cancellation may leave it below Total. A nil Err reports only
-//     that request-phase outcome, not application or persistence success.
-//   - RefreshFeedApplyFailed carries Stage, FeedID, and Err; it does not
-//     increment Completed and has no FeedName or Total.
-//   - RefreshSaveStarted and RefreshSaveSkipped carry only Stage.
-//
-// FetchStarted is emitted only after state loads successfully and when there
-// are requests. Feed events occur for requests actually dispatched while the
-// context remains active. ApplyStarted/Completed occur only when at least one
-// non-not-modified result was parsed; individual application failures are
-// reported between them. SaveStarted/Completed occur only when a changed
-// catalog is saved; SaveSkipped occurs when there were requests but no save
-// was needed, including no applicable results. Empty request sets have no
-// fetch/apply/save events. Fatal load, cancellation, apply-loop, or save errors
-// may terminate the sequence without later completion/report events.
-// Callbacks are serialized. Concurrent feed events can arrive in completion
-// order, and callbacks can run before refreshed state is saved.
+// RefreshFeedsWithProgress reports lifecycle events for fetch, apply, and save.
+// Application occurs only for parsed results, saving is conditional on catalog
+// changes, and empty request sets have no fetch/apply/save events. Fatal errors
+// can leave the event sequence incomplete. Callbacks are serialized and may
+// run before refreshed state is persisted.
 func RefreshFeedsWithProgress(ctx context.Context, repository Repository, reader FeedReader, requests []RefreshRequest, progress RefreshProgressFunc) (RefreshReport, error) {
 	if progress != nil {
 		progress(RefreshProgress{Stage: RefreshStateLoadStarted})
@@ -343,30 +315,37 @@ func fetchRefreshResults(ctx context.Context, reader FeedReader, current domainc
 
 type RefreshReport struct {
 	// Refreshed is the number of requested feeds without a feed-level failure;
-	// not-modified responses count as refreshed even when no catalog save occurs.
+	// not-modified responses count, and this does not count catalog writes.
 	Refreshed int
-	// Failures contains fetch, parse, and application failures in request order.
+	// Failures contains lookup, fetch, parse, and application failures in request order.
 	Failures []RefreshFailure
 }
 
+// RefreshProgress.Stage is always set. Other fields depend on Stage; fields not
+// listed are zero:
+//   - RefreshFetchStarted: Total.
+//   - RefreshFeedStarted: FeedID, FeedName, Total.
+//   - RefreshFeedCompleted: FeedID, Completed, Total, Err.
+//   - RefreshFeedApplyFailed: FeedID, Err.
+//   - RefreshStateLoadCompleted, RefreshApplyCompleted, and
+//     RefreshSaveCompleted: Elapsed.
+//
+// Completed is cumulative and counts reported request completions, including
+// failures and not-modified responses; cancellation can leave it below Total.
+// Total is the number of requests. A successful feed completion means
+// fetch/parse succeeded, not that application or saving succeeded. FeedName is
+// the current catalog name and is populated only on a feed-start event, after
+// lookup succeeds. A lookup failure can produce a feed-completion event without
+// a feed-start event. FeedID on RefreshFeedApplyFailed identifies the candidate
+// feed whose application failed.
 type RefreshProgress struct {
-	// Stage identifies the event and determines which other fields are meaningful.
-	Stage RefreshProgressStage
-	// Completed is the cumulative number of RefreshFeedCompleted events reported;
-	// it is zero on all other stages and can be less than Total after cancellation.
+	Stage     RefreshProgressStage
 	Completed int
-	// Total is the request count on RefreshFetchStarted and per-feed events.
-	Total int
-	// FeedID identifies the requested feed on feed-start/completion events and
-	// the candidate feed on apply-failure events. FeedName is populated only on
-	// RefreshFeedStarted, after the feed was found in the catalog.
-	FeedID   int64
-	FeedName string
-	// Err is populated on RefreshFeedCompleted for lookup, fetch, or parse
-	// failures, and on RefreshFeedApplyFailed for catalog-application failures.
-	Err error
-	// Elapsed is populated only on completed state-load, apply, and save events.
-	Elapsed time.Duration
+	Total     int
+	FeedID    int64
+	FeedName  string
+	Err       error
+	Elapsed   time.Duration
 }
 
 type RefreshProgressFunc func(RefreshProgress)
