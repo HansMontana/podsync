@@ -147,7 +147,7 @@ func updateProgressRows(snapshot updateProgressSnapshot) []updateProgressRow {
 				}
 			}
 		}
-		if snapshot.FeedsCompleted >= snapshot.FeedTotal && !snapshot.FeedApplyComplete {
+		if snapshot.FeedApplyStarted && !snapshot.FeedApplyComplete {
 			add(updateProgressRow{state: updateRowActive, phase: "Apply feeds", label: "fetched results", priority: 2})
 		}
 		if snapshot.CatalogSaveState == "saving" {

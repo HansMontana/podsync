@@ -46,9 +46,9 @@ func (progress *updateProgress) HandleRefresh(event applicationcatalog.RefreshPr
 	case applicationcatalog.RefreshFeedCompleted:
 		if task, exists := progress.activeFeeds[event.FeedID]; exists {
 			task.CompletedAt = time.Now()
-			task.Result = "done"
+			task.Result = "fetch/parse complete"
 			if event.Err != nil {
-				task.Result = "failed"
+				task.Result = "fetch/parse failed"
 				task.Warning = true
 			}
 			progress.completedFeeds[task.Slot] = task
@@ -64,9 +64,14 @@ func (progress *updateProgress) HandleRefresh(event applicationcatalog.RefreshPr
 			progress.snapshot.FeedFailures++
 			progress.addWarningLocked(fmt.Sprintf("Feed refresh failed: %s: %v", progress.sourceLabelLocked(event.FeedID), event.Err))
 		}
+	case applicationcatalog.RefreshFeedApplyFailed:
+		progress.snapshot.FeedFailures++
+		progress.addWarningLocked(fmt.Sprintf("Feed application failed: %s: %v", progress.sourceLabelLocked(event.FeedID), event.Err))
 	case applicationcatalog.RefreshApplyStarted:
+		progress.snapshot.FeedApplyStarted = true
 		progress.setStageLocked("Applying feed results")
 	case applicationcatalog.RefreshApplyCompleted:
+		progress.snapshot.FeedApplyStarted = true
 		progress.snapshot.FeedApplyComplete = true
 	case applicationcatalog.RefreshSaveStarted:
 		progress.setStageLocked("Saving feed state")

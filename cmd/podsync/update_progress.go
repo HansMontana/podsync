@@ -83,6 +83,7 @@ type updateProgressSnapshot struct {
 	ActiveFeeds                []progressTask
 	CompletedFeeds             []progressTask
 	FeedApplyComplete          bool
+	FeedApplyStarted           bool
 	RefreshReportReady         bool
 	CatalogSaveState           string
 	Selected                   int

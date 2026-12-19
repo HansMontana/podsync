@@ -184,6 +184,19 @@ func TestRenderUpdateProgressShowsAllFourActiveFeeds(t *testing.T) {
 	}
 }
 
+func TestRenderUpdateProgressDoesNotInferApplicationBeforeStart(t *testing.T) {
+	snapshot := updateProgressSnapshot{FeedTotal: 2, FeedsCompleted: 2, FeedFetchStartedAt: time.Now().Add(-time.Second)}
+	view := renderUpdateProgress(snapshot, 100, 24, "*", progress.New(), false, true)
+	if strings.Contains(view, "Apply     fetched results") {
+		t.Fatalf("rendered application phase without an apply-start event:\n%s", view)
+	}
+	snapshot.FeedApplyStarted = true
+	view = renderUpdateProgress(snapshot, 100, 24, "*", progress.New(), false, true)
+	if !strings.Contains(view, "Apply     fetched results") {
+		t.Fatalf("omitted application phase after apply-start event:\n%s", view)
+	}
+}
+
 func TestRenderUpdateProgressKeepsAcquisitionSlotsWhenWorkersAreReplaced(t *testing.T) {
 	makeTask := func(id, label string, slot int) progressTask {
 		return progressTask{ID: id, Label: label, Slot: slot, StartedAt: time.Now(), Bytes: 5, TotalBytes: 15}

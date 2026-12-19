@@ -60,6 +60,12 @@ func (progress *feedRefreshProgress) Handle(event applicationcatalog.RefreshProg
 			progress.logger.Info(fmt.Sprintf("Feed requests complete: %d", event.Total))
 			progress.logger.Info(fmt.Sprintf("Fetch/parse time: %s", time.Since(progress.started).Round(time.Millisecond)))
 		}
+	case applicationcatalog.RefreshFeedApplyFailed:
+		sourceID, exists := progress.sourceIDs[event.FeedID]
+		if !exists {
+			sourceID = fmt.Sprintf("feed %d", event.FeedID)
+		}
+		progress.logger.Warn(fmt.Sprintf("apply refreshed source %s: %v", sourceID, event.Err))
 	case applicationcatalog.RefreshApplyStarted:
 		progress.logger.Info("Applying feed results")
 	case applicationcatalog.RefreshApplyCompleted:
@@ -69,6 +75,6 @@ func (progress *feedRefreshProgress) Handle(event applicationcatalog.RefreshProg
 	case applicationcatalog.RefreshSaveCompleted:
 		progress.logger.Info(fmt.Sprintf("Catalog save: %s", event.Elapsed.Round(time.Millisecond)))
 	case applicationcatalog.RefreshSaveSkipped:
-		progress.logger.Info("Catalog unchanged; save skipped")
+		progress.logger.Info("No catalog changes needed saving")
 	}
 }
