@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"flag"
@@ -101,33 +102,50 @@ func printCommandHelp(command string) error {
 }
 
 func commandHelpText(command string) (string, error) {
-	var text string
-	switch command {
-	case "validate-device-config":
-		text = "Usage: podsync validate-device-config -c, --config PATH\n\nValidate device configuration without changing a device or fetching feeds."
-	case "validate-host-config":
-		text = "Usage: podsync validate-host-config -c, --config PATH\n\nValidate host configuration without installing it."
-	case "install-device-config":
-		text = "Usage: podsync install-device-config -c, --config PATH [-d, --device-root PATH]\n\nInstall device configuration and reconcile its source feeds."
-	case "install-host-config":
-		text = "Usage: podsync install-host-config -c, --config PATH\n\nInstall host configuration in the OS user configuration directory."
-	case "refresh":
-		text = "Usage: podsync refresh [-d, --device-root PATH]\n\nReconcile and refresh all source feeds in the installed device configuration."
-	case "update":
-		text = "Usage: podsync update [-d, --device-root PATH] [-T, --temp-dir PATH] [-m, --max-download-mib N] [-r, --repair-metadata] [-e, --extract-video-audio] [-p, --plain]\n\nRefresh feeds, sync selected media, and verify the device."
-	case "status":
-		text = "Usage: podsync status [-d, --device-root PATH]\n\nShow feed, episode, and playback counts."
-	case "verify":
-		text = "Usage: podsync verify [-d, --device-root PATH]\n\nVerify manifest-managed device files without changing them."
-	case "sync":
-		text = "Usage: podsync sync [-d, --device-root PATH] [-T, --temp-dir PATH] [-m, --max-download-mib N] [-n, --dry-run, --no-action] [-r, --repair-metadata] [-e, --extract-video-audio]\n\nApply the installed device configuration's selected audio, playlists, and managed-file cleanup."
-	case "version":
-		text = "Usage: podsync version or podsync -V, --version\n\nShow the podsync version."
-	default:
+	description, knownCommand := commandDescription(command)
+	if !knownCommand {
 		return "", fmt.Errorf("unknown help topic")
 	}
-	text += "\n\nGlobal options:\n  -q, --quiet  Suppress podsync diagnostics and progress on stderr."
-	return text, nil
+
+	flags, hasCommandOptions := newCommandFlagSet(command, hostconfig.Default())
+	if !hasCommandOptions {
+		usage := "Usage: podsync " + command
+		if command == "version" {
+			usage = "Usage: podsync version or podsync -V, --version"
+		}
+		flags.flags = newFlagSet(command, usage)
+	}
+	flags.flags.description = description
+	var output bytes.Buffer
+	flags.flags.printHelp(&output)
+	return strings.TrimSuffix(output.String(), "\n"), nil
+}
+
+func commandDescription(command string) (string, bool) {
+	switch command {
+	case "validate-device-config":
+		return "Validate device configuration without changing a device or fetching feeds.", true
+	case "validate-host-config":
+		return "Validate host configuration without installing it.", true
+	case "install-device-config":
+		return "Install device configuration and reconcile its source feeds.", true
+	case "install-host-config":
+		return "Install host configuration in the OS user configuration directory.", true
+	case "refresh":
+		return "Reconcile and refresh all source feeds in the installed device configuration.", true
+	case "update":
+		return "Refresh feeds, sync selected media, and verify the device.", true
+	case "status":
+		return "Show feed, episode, and playback counts.", true
+	case "verify":
+		return "Verify manifest-managed device files without changing them.", true
+	case "sync":
+		return "Apply the installed device configuration's selected audio, playlists, and managed-file cleanup.", true
+	case "version":
+		return "Show the podsync version.", true
+	default:
+		return "", false
+	}
 }
 
 type commandFlagSet struct {
@@ -146,47 +164,48 @@ func newCommandFlagSet(command string, settings hostconfig.Config) (commandFlagS
 	var result commandFlagSet
 	switch command {
 	case "validate-device-config":
-		result.flags = newFlagSet(command, "Usage: podsync validate-device-config -c, --config PATH")
-		result.configPath = result.flags.StringOption("config", "c", "", "path to device TOML configuration")
+		result.flags = newFlagSet(command, "Usage: podsync validate-device-config [options]")
+		result.configPath = result.flags.StringOption("config", "c", "", "`PATH` path to device TOML configuration")
 	case "validate-host-config":
-		result.flags = newFlagSet(command, "Usage: podsync validate-host-config -c, --config PATH")
-		result.configPath = result.flags.StringOption("config", "c", "", "path to host TOML configuration")
+		result.flags = newFlagSet(command, "Usage: podsync validate-host-config [options]")
+		result.configPath = result.flags.StringOption("config", "c", "", "`PATH` path to host TOML configuration")
 	case "install-device-config":
-		result.flags = newFlagSet(command, "Usage: podsync install-device-config -c, --config PATH [-d, --device-root PATH]")
-		result.deviceRoot = result.flags.StringOption("device-root", "d", settings.Device.Root, "mounted iPod root (auto-detected if omitted)")
-		result.configPath = result.flags.StringOption("config", "c", "", "path to device TOML configuration to install")
+		result.flags = newFlagSet(command, "Usage: podsync install-device-config [options]")
+		result.deviceRoot = result.flags.StringOption("device-root", "d", settings.Device.Root, "`PATH` mounted iPod root (auto-detected if omitted)")
+		result.configPath = result.flags.StringOption("config", "c", "", "`PATH` path to device TOML configuration to install")
 	case "install-host-config":
-		result.flags = newFlagSet(command, "Usage: podsync install-host-config -c, --config PATH")
-		result.configPath = result.flags.StringOption("config", "c", "", "path to host TOML configuration to install")
+		result.flags = newFlagSet(command, "Usage: podsync install-host-config [options]")
+		result.configPath = result.flags.StringOption("config", "c", "", "`PATH` path to host TOML configuration to install")
 	case "refresh":
-		result.flags = newFlagSet(command, "Usage: podsync refresh [-d, --device-root PATH]")
-		result.deviceRoot = result.flags.StringOption("device-root", "d", settings.Device.Root, "mounted iPod root (auto-detected if omitted)")
+		result.flags = newFlagSet(command, "Usage: podsync refresh [options]")
+		result.deviceRoot = result.flags.StringOption("device-root", "d", settings.Device.Root, "`PATH` mounted iPod root (auto-detected if omitted)")
 	case "update":
-		result.flags = newFlagSet(command, "Usage: podsync update [-d, --device-root PATH] [-T, --temp-dir PATH] [-m, --max-download-mib N] [-r, --repair-metadata] [-e, --extract-video-audio] [-p, --plain]")
-		result.deviceRoot = result.flags.StringOption("device-root", "d", settings.Device.Root, "mounted iPod root (auto-detected if omitted)")
-		result.tempDir = result.flags.StringOption("temp-dir", "T", settings.Temp.Directory, "host-side temporary directory parent")
-		result.maxDownloadMiB = result.flags.Int64Option("max-download-mib", "m", settings.Downloads.MaxSizeMiB, "maximum download size in MiB")
-		result.repairMetadata = result.flags.BoolOption("repair-metadata", "r", false, "inspect existing MP3 tags and repair missing fields")
+		result.flags = newFlagSet(command, "Usage: podsync update [options]")
+		result.deviceRoot = result.flags.StringOption("device-root", "d", settings.Device.Root, "`PATH` mounted iPod root (auto-detected if omitted)")
+		result.tempDir = result.flags.StringOption("temp-dir", "T", settings.Temp.Directory, "`PATH` host parent directory for temporary staging files")
+		result.maxDownloadMiB = result.flags.Int64Option("max-download-mib", "m", settings.Downloads.MaxSizeMiB, "`MiB` maximum media download size per episode")
+		result.repairMetadata = result.flags.BoolOption("repair-metadata", "r", false, "check selected existing MP3 tags and fill missing podcast metadata fields")
 		result.extractVideoAudio = result.flags.BoolOption("extract-video-audio", "e", false, "extract audio from video responses for audio-declared feeds")
-		result.plain = result.flags.BoolOption("plain", "p", false, "use append-only diagnostic output without animation or styling")
+		result.plain = result.flags.BoolOption("plain", "p", false, "use append-only diagnostics without inline progress or terminal styling")
 	case "status":
-		result.flags = newFlagSet(command, "Usage: podsync status [-d, --device-root PATH]")
-		result.deviceRoot = result.flags.StringOption("device-root", "d", settings.Device.Root, "mounted iPod root (auto-detected if omitted)")
+		result.flags = newFlagSet(command, "Usage: podsync status [options]")
+		result.deviceRoot = result.flags.StringOption("device-root", "d", settings.Device.Root, "`PATH` mounted iPod root (auto-detected if omitted)")
 	case "verify":
-		result.flags = newFlagSet(command, "Usage: podsync verify [-d, --device-root PATH]")
-		result.deviceRoot = result.flags.StringOption("device-root", "d", settings.Device.Root, "mounted iPod root (auto-detected if omitted)")
+		result.flags = newFlagSet(command, "Usage: podsync verify [options]")
+		result.deviceRoot = result.flags.StringOption("device-root", "d", settings.Device.Root, "`PATH` mounted iPod root (auto-detected if omitted)")
 	case "sync":
-		result.flags = newFlagSet(command, "Usage: podsync sync [-d, --device-root PATH] [-T, --temp-dir PATH] [-m, --max-download-mib N] [-n, --dry-run, --no-action] [-r, --repair-metadata] [-e, --extract-video-audio]")
-		result.deviceRoot = result.flags.StringOption("device-root", "d", settings.Device.Root, "mounted iPod root (auto-detected if omitted)")
-		result.tempDir = result.flags.StringOption("temp-dir", "T", settings.Temp.Directory, "host-side temporary directory parent")
-		result.maxDownloadMiB = result.flags.Int64Option("max-download-mib", "m", settings.Downloads.MaxSizeMiB, "maximum download size in MiB")
-		result.dryRun = result.flags.BoolOption("dry-run", "n", false, "show the sync plan without downloading or changing the device")
+		result.flags = newFlagSet(command, "Usage: podsync sync [options]")
+		result.deviceRoot = result.flags.StringOption("device-root", "d", settings.Device.Root, "`PATH` mounted iPod root (auto-detected if omitted)")
+		result.tempDir = result.flags.StringOption("temp-dir", "T", settings.Temp.Directory, "`PATH` host parent directory for temporary staging files")
+		result.maxDownloadMiB = result.flags.Int64Option("max-download-mib", "m", settings.Downloads.MaxSizeMiB, "`MiB` maximum media download size per episode")
+		result.dryRun = result.flags.BoolOption("dry-run", "n", false, "preview the planned sync without downloading media or applying device changes")
 		result.flags.AddAlias("no-action", "dry-run")
-		result.repairMetadata = result.flags.BoolOption("repair-metadata", "r", false, "inspect existing MP3 tags and repair missing fields")
+		result.repairMetadata = result.flags.BoolOption("repair-metadata", "r", false, "check selected existing MP3 tags and fill missing podcast metadata fields")
 		result.extractVideoAudio = result.flags.BoolOption("extract-video-audio", "e", false, "extract audio from video responses for audio-declared feeds")
 	default:
 		return commandFlagSet{}, false
 	}
+	result.flags.description, _ = commandDescription(command)
 	return result, true
 }
 
@@ -204,8 +223,10 @@ func versionText() string {
 
 type commandFlags struct {
 	*flag.FlagSet
-	aliases   map[string]string
-	shortName map[string]string
+	aliases     map[string]string
+	shortName   map[string]string
+	usage       string
+	description string
 }
 
 type partialCompletionError struct {
@@ -244,15 +265,26 @@ func newFlagSet(name, usage string) *commandFlags {
 		FlagSet:   flag.NewFlagSet(name, flag.ContinueOnError),
 		aliases:   make(map[string]string),
 		shortName: make(map[string]string),
+		usage:     usage,
 	}
 	flags.SetOutput(commandDiagnosticOutput())
 	flags.Usage = func() {
-		fmt.Fprintf(flags.Output(), "%s\n\nOptions:\n", usage)
-		flags.printDefaults()
-		fmt.Fprintf(flags.Output(), "  %-48s %s\n", "-h, --help", "show this help")
-		fmt.Fprintf(flags.Output(), "  %-48s %s\n", "-q, --quiet", "suppress podsync diagnostics and progress on stderr")
+		flags.printHelp(flags.Output())
 	}
 	return flags
+}
+
+func (flags *commandFlags) printHelp(output io.Writer) {
+	fmt.Fprintln(output, flags.usage)
+	fmt.Fprintln(output)
+	fmt.Fprintln(output, flags.description)
+	fmt.Fprintln(output)
+	if flags.printDefaults(output) {
+		fmt.Fprintln(output)
+	}
+	fmt.Fprintln(output, "Global options:")
+	fmt.Fprintf(output, "  %-48s %s\n", "-h, --help", "show this help")
+	fmt.Fprintf(output, "  %-48s %s\n", "-q, --quiet", "suppress podsync diagnostics and progress on stderr")
 }
 
 func (flags *commandFlags) StringOption(name, shorthand, value, usage string) *string {
@@ -289,7 +321,7 @@ func (flags *commandFlags) addAlias(target, alias string) {
 	}
 }
 
-func (flags *commandFlags) printDefaults() {
+func (flags *commandFlags) printDefaults(output io.Writer) bool {
 	var primary []*flag.Flag
 	flags.VisitAll(func(item *flag.Flag) {
 		if _, alias := flags.aliases[item.Name]; !alias {
@@ -297,6 +329,10 @@ func (flags *commandFlags) printDefaults() {
 		}
 	})
 	sort.Slice(primary, func(i, j int) bool { return primary[i].Name < primary[j].Name })
+	if len(primary) == 0 {
+		return false
+	}
+	fmt.Fprintln(output, "Options:")
 	for _, item := range primary {
 		var names []string
 		if shorthand := flags.shortName[item.Name]; shorthand != "" {
@@ -315,12 +351,16 @@ func (flags *commandFlags) printDefaults() {
 		option := strings.Join(names, ", ")
 		if name != "" {
 			option += " " + name
+			if strings.HasPrefix(usage, name+" ") {
+				usage = strings.TrimSpace(strings.TrimPrefix(usage, name))
+			}
 		}
 		if item.DefValue != "" && item.DefValue != "false" && item.DefValue != "0" && item.DefValue != "0s" {
 			usage += " (default " + item.DefValue + ")"
 		}
-		fmt.Fprintf(flags.Output(), "  %-48s %s\n", option, usage)
+		fmt.Fprintf(output, "  %-48s %s\n", option, usage)
 	}
+	return true
 }
 
 func parseFlags(flags *commandFlags, args []string) (bool, error) {

@@ -129,12 +129,106 @@ func TestCLIRejectsUnexpectedArguments(t *testing.T) {
 	}
 }
 
-func TestUpdateHelpIncludesTerminalOutputOptions(t *testing.T) {
-	help := captureStdout(t, func() error {
-		return run([]string{"help", "update"})
-	})
-	if !strings.Contains(help, "-p, --plain") || !strings.Contains(help, "-q, --quiet") {
-		t.Fatalf("update help omits terminal output options: %s", help)
+func TestCommandHelpUsesConciseUsageAndSeparateOptionSections(t *testing.T) {
+	tests := []struct {
+		command     string
+		description string
+		hasOptions  bool
+	}{
+		{"validate-device-config", "Validate device configuration without changing a device or fetching feeds.", true},
+		{"validate-host-config", "Validate host configuration without installing it.", true},
+		{"install-device-config", "Install device configuration and reconcile its source feeds.", true},
+		{"install-host-config", "Install host configuration in the OS user configuration directory.", true},
+		{"refresh", "Reconcile and refresh all source feeds in the installed device configuration.", true},
+		{"update", "Refresh feeds, sync selected media, and verify the device.", true},
+		{"status", "Show feed, episode, and playback counts.", true},
+		{"verify", "Verify manifest-managed device files without changing them.", true},
+		{"sync", "Apply the installed device configuration's selected audio, playlists, and managed-file cleanup.", true},
+		{"version", "Show the podsync version.", false},
+	}
+	for _, test := range tests {
+		t.Run(test.command, func(t *testing.T) {
+			help, err := commandHelpText(test.command)
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantUsage := "Usage: podsync " + test.command
+			if test.hasOptions {
+				wantUsage += " [options]"
+			} else if test.command == "version" {
+				wantUsage += " or podsync -V, --version"
+			}
+			if !strings.HasPrefix(help, wantUsage+"\n\n"+test.description) {
+				t.Fatalf("help does not start with concise usage and command description:\n%s", help)
+			}
+			if !strings.Contains(help, "\n\nGlobal options:\n") ||
+				!strings.Contains(help, "-h, --help") ||
+				!strings.Contains(help, "-q, --quiet") {
+				t.Fatalf("help omits the separate global options section:\n%s", help)
+			}
+			if strings.Contains(help, "\t") {
+				t.Fatalf("help contains tab indentation:\n%s", help)
+			}
+			if test.hasOptions {
+				options := strings.Index(help, "\n\nOptions:\n")
+				global := strings.Index(help, "\n\nGlobal options:\n")
+				if options < 0 || global < options {
+					t.Fatalf("command options are missing or not separated from global options:\n%s", help)
+				}
+			} else if strings.Contains(help, "Options:") {
+				t.Fatalf("help contains an empty Options section:\n%s", help)
+			}
+		})
+	}
+}
+
+func TestCommandHelpDocumentsImportantOptionBehavior(t *testing.T) {
+	syncHelp, err := commandHelpText("sync")
+	if err != nil {
+		t.Fatal(err)
+	}
+	updateHelp, err := commandHelpText("update")
+	if err != nil {
+		t.Fatal(err)
+	}
+	configHelp, err := commandHelpText("validate-device-config")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, test := range []struct {
+		help        string
+		option      string
+		description string
+	}{
+		{configHelp, "-c, --config PATH", "path to device TOML configuration"},
+		{syncHelp, "-d, --device-root PATH", "mounted iPod root"},
+		{syncHelp, "-T, --temp-dir PATH", "host parent directory for temporary staging files"},
+		{syncHelp, "-m, --max-download-mib MiB", "maximum media download size per episode"},
+		{syncHelp, "-n, --dry-run, --no-action", "without downloading media or applying device changes"},
+		{syncHelp, "-r, --repair-metadata", "fill missing podcast metadata fields"},
+		{syncHelp, "-e, --extract-video-audio", "video responses for audio-declared feeds"},
+		{updateHelp, "-p, --plain", "append-only diagnostics without inline progress or terminal styling"},
+	} {
+		found := false
+		for _, line := range strings.Split(test.help, "\n") {
+			if strings.Contains(line, test.option) {
+				found = true
+				if !strings.Contains(line, test.description) {
+					t.Errorf("help line for %q omits description %q: %s", test.option, test.description, line)
+				}
+				if strings.HasSuffix(test.option, " PATH") && strings.Count(line, "PATH") != 1 {
+					t.Errorf("help line for %q repeats its value placeholder: %s", test.option, line)
+				}
+				if strings.HasSuffix(test.option, " MiB") && strings.Count(line, "MiB") != 1 {
+					t.Errorf("help line for %q repeats its value placeholder: %s", test.option, line)
+				}
+				break
+			}
+		}
+		if !found {
+			t.Errorf("help omits option %q:\n%s", test.option, test.help)
+		}
 	}
 }
 
