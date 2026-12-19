@@ -99,6 +99,66 @@ func TestForEpisodesDoesNotMatchChangedLogicalFeedPathByIdentityHash(t *testing.
 	}
 }
 
+func TestForEpisodesMatchesUppercaseAndMixedCaseIdentityHashFallback(t *testing.T) {
+	current := catalog.Episode{FeedID: 2, GUID: "case-sensitive-hash", Title: "Current title", Enclosure: catalog.Enclosure{URL: "https://example.com/one.mp3", Type: "audio/mpeg"}}
+	previous := current
+	previous.Title = "Previous title"
+	resolver := media.Resolver{2: "podcast"}
+	path := resolver.RelativePathFor(previous)
+	marker := strings.LastIndex(path, " -- ")
+	hashAndExtension := path[marker+4:]
+	hash := strings.TrimSuffix(hashAndExtension, ".mp3")
+	if strings.ToUpper(hash) == hash {
+		t.Fatal("fixture identity hash contains no hexadecimal letters")
+	}
+	for _, suffix := range []string{strings.ToUpper(hash), strings.ToUpper(hash[:3]) + strings.ToLower(hash[3:])} {
+		t.Run(suffix, func(t *testing.T) {
+			recordPath := path[:marker+4] + suffix + ".mp3"
+			state := ForEpisodesWithResolver([]catalog.Episode{current}, []Record{{Path: recordPath, Known: true, PlayCount: 1}}, resolver)[current.IdentityKey()]
+			if !state.Known || !state.Played() {
+				t.Fatalf("uppercase/mixed-case hash fallback did not match: %+v", state)
+			}
+		})
+	}
+}
+
+func TestForEpisodesKeepsHashFallbackEvidenceDirectoryScopedInEitherOrder(t *testing.T) {
+	current := catalog.Episode{FeedID: 2, GUID: "directory-isolation", Title: "Current title", Enclosure: catalog.Enclosure{URL: "https://example.com/one.mp3", Type: "audio/mpeg"}}
+	previous := current
+	previous.Title = "Previous title"
+	resolver := media.Resolver{2: "podcast"}
+	validPath := resolver.RelativePathFor(previous)
+	otherDirectoryPath := strings.Replace(validPath, "Podcasts/podcast/", "Podcasts/other/", 1)
+	valid := Record{Path: validPath, Known: true, PlayCount: 1, LogKnown: true, Skipped: true}
+	other := Record{Path: otherDirectoryPath, Known: true, PlayCount: 8, LogKnown: true, LogCompleted: true}
+	for _, records := range [][]Record{{valid, other}, {other, valid}} {
+		state := ForEpisodesWithResolver([]catalog.Episode{current}, records, resolver)[current.IdentityKey()]
+		if !state.Known || state.PlayCount != 1 || !state.Consumed() || state.Played() {
+			t.Fatalf("cross-directory evidence affected state: %+v", state)
+		}
+	}
+}
+
+func TestForEpisodesMatchesHashFallbackThroughCommittedManagedPath(t *testing.T) {
+	current := catalog.Episode{FeedID: 2, GUID: "managed-hash-case", Title: "Current title", Enclosure: catalog.Enclosure{URL: "https://example.com/one.mp3", Type: "audio/mpeg"}}
+	committed := current
+	committed.Title = "Committed title"
+	base := media.Resolver{2: "podcast"}
+	managedPath := base.RelativePathFor(committed)
+	marker := strings.LastIndex(managedPath, " -- ")
+	hash := strings.TrimSuffix(managedPath[marker+4:], ".mp3")
+	if strings.ToUpper(hash) == hash {
+		t.Fatal("fixture identity hash contains no hexadecimal letters")
+	}
+	managedPath = managedPath[:marker+4] + strings.ToUpper(hash) + ".mp3"
+	resolver := base.WithManagedPaths([]catalog.Episode{current}, []string{managedPath})
+	previousRecordPath := strings.Replace(managedPath, "Committed title", "Older title", 1)
+	state := ForEpisodesWithResolver([]catalog.Episode{current}, []Record{{Path: previousRecordPath, Known: true, PlayCount: 1}}, resolver)[current.IdentityKey()]
+	if !state.Known || !state.Played() {
+		t.Fatalf("uppercase hash fallback did not resolve committed managed path: %+v", state)
+	}
+}
+
 func TestForEpisodesTreatsMissingRecordsAsUnplayed(t *testing.T) {
 	current := catalog.Episode{FeedID: 2, GUID: "one", Enclosure: catalog.Enclosure{URL: "https://example.com/one.mp3", Type: "audio/mpeg"}}
 	state := ForEpisodesWithResolver([]catalog.Episode{current}, nil, media.Resolver{2: "podcast"})[current.IdentityKey()]
