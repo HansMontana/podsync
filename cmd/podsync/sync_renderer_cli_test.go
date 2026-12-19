@@ -19,7 +19,7 @@ func TestRunCLISyncUsesInteractiveSummaryWithoutUpdateOnlyStages(t *testing.T) {
 	}
 	text := string(output)
 	for _, want := range []string{
-		"Syncing ",
+		"Final sync summary follows",
 		"Select episodes and playlists",
 		"Compare selected episodes",
 		"Acquire and prepare media",
