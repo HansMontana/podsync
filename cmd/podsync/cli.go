@@ -203,6 +203,7 @@ func newCommandFlagSet(command string, settings hostconfig.Config) (commandFlagS
 		result.flags.AddAlias("no-action", "dry-run")
 		result.repairMetadata = result.flags.BoolOption("repair-metadata", "r", false, "check selected existing MP3 tags and fill missing podcast metadata fields")
 		result.extractVideoAudio = result.flags.BoolOption("extract-video-audio", "e", false, "extract audio from video responses for audio-declared feeds")
+		result.plain = result.flags.BoolOption("plain", "p", false, "use append-only diagnostics without inline progress or terminal styling")
 	default:
 		return commandFlagSet{}, false
 	}

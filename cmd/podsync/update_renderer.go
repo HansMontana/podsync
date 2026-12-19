@@ -127,9 +127,13 @@ func newUpdateProgressBar(unicode bool) progress.Model {
 
 func (renderer *updateRenderer) Done() <-chan struct{} { return renderer.done }
 
-func runUpdateWithRenderer(ctx context.Context, options updateOptions, progressState *updateProgress, renderer *updateRenderer, invocation *logging.InvocationLog, fileFailure <-chan struct{}, run func(context.Context, updateOptions) error) error {
+func runWithRenderer(ctx context.Context, progressState *updateProgress, renderer *updateRenderer, invocation *logging.InvocationLog, fileFailure <-chan struct{}, run func(context.Context) error) error {
+	component := "update"
+	if progressState.Snapshot().SyncMode {
+		component = "sync"
+	}
 	runDone := make(chan error, 1)
-	go func() { runDone <- run(withUpdateProgress(ctx, progressState), options) }()
+	go func() { runDone <- run(withUpdateProgress(ctx, progressState)) }()
 
 	for {
 		select {
@@ -152,20 +156,20 @@ func runUpdateWithRenderer(ctx context.Context, options updateOptions, progressS
 				}
 				setCommandPresentationSafe(true)
 				if logFailed {
-					commandLogger("update").Warn("Persistent invocation log failed; continuing with append-only stderr diagnostics")
+					commandLogger(component).Warn("Persistent invocation log failed; continuing with append-only stderr diagnostics")
 				}
 				if renderErr != nil {
-					commandLogger("update").Warn("Terminal progress stopped: " + renderErr.Error())
+					commandLogger(component).Warn("Terminal progress stopped: " + renderErr.Error())
 				}
 			} else {
 				setCommandInteractive(false)
 				setCommandPresentationSafe(false)
 				if renderErr != nil {
-					commandLogger("update").Warn("Terminal progress stopped: " + renderErr.Error())
+					commandLogger(component).Warn("Terminal progress stopped: " + renderErr.Error())
 				}
 			}
 			if presentationSafe {
-				printPlainUpdateSummary(progressState.Snapshot())
+				printProgressSummary(progressState.Snapshot())
 			}
 			return err
 		case <-fileFailure:
@@ -178,7 +182,7 @@ func runUpdateWithRenderer(ctx context.Context, options updateOptions, progressS
 			setCommandPresentationSafe(presentationSafe)
 			fallbackWarning := "Persistent invocation log failed; continuing with append-only stderr diagnostics"
 			if presentationSafe {
-				commandLogger("update").Warn(fallbackWarning)
+				commandLogger(component).Warn(fallbackWarning)
 			}
 			err := <-runDone
 			progressState.Finish(err)
@@ -186,30 +190,30 @@ func runUpdateWithRenderer(ctx context.Context, options updateOptions, progressS
 				setCommandOutputMode(logging.OutputMirror)
 				setCommandPresentationSafe(true)
 				if !presentationSafe {
-					commandLogger("update").Warn(fallbackWarning)
+					commandLogger(component).Warn(fallbackWarning)
 				}
-				printPlainUpdateSummary(progressState.Snapshot())
+				printProgressSummary(progressState.Snapshot())
 			}
 			return err
 		case <-renderer.Done():
 			renderErr := renderer.Err()
 			if renderErr == nil {
-				renderErr = fmt.Errorf("progress renderer exited before update completed")
+				renderErr = fmt.Errorf("progress renderer exited before command completed")
 			}
 			renderer.outputGate.Close()
 			setCommandOutputMode(logging.OutputMirror)
 			setCommandInteractive(false)
 			setCommandPresentationSafe(true)
-			commandLogger("update").Warn("Terminal progress stopped: " + renderErr.Error())
+			commandLogger(component).Warn("Terminal progress stopped: " + renderErr.Error())
 			err := <-runDone
 			progressState.Finish(err)
-			printPlainUpdateSummary(progressState.Snapshot())
+			printProgressSummary(progressState.Snapshot())
 			return err
 		}
 	}
 }
 
-func printPlainUpdateSummary(snapshot updateProgressSnapshot) {
+func printProgressSummary(snapshot updateProgressSnapshot) {
 	if commandQuiet() {
 		return
 	}
@@ -250,7 +254,7 @@ func renderFinalUpdateSummary(snapshot updateProgressSnapshot, unicode bool) str
 		if unicode {
 			status = "✗"
 		}
-	} else if snapshot.Outcome == "Update complete" {
+	} else if snapshot.Outcome == "Update complete" || snapshot.Outcome == "Sync complete" {
 		status = "+"
 		if unicode {
 			status = "✓"
@@ -275,7 +279,7 @@ func renderFinalUpdateSummary(snapshot updateProgressSnapshot, unicode bool) str
 	if snapshot.FeedTotal > 0 {
 		line("Feeds", fmt.Sprintf("%s refreshed%s%s failed", formatCount(snapshot.FeedsSucceeded), separator, formatCount(snapshot.FeedFailures)))
 	}
-	if snapshot.Selected > 0 || snapshot.ComparisonTotal > 0 {
+	if snapshot.SelectionComplete || snapshot.Selected > 0 || snapshot.ComparisonTotal > 0 {
 		line("Episodes", fmt.Sprintf("%s selected%s%s compared", formatCount(snapshot.Selected), separator, formatCount(snapshot.Compared)))
 	}
 	prepared := snapshot.ReadyOnDevice + snapshot.ReadyRepaired + snapshot.ReadyCache + snapshot.ReadyNetwork

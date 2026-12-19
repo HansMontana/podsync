@@ -2,8 +2,9 @@ package main
 
 import "strings"
 
-func updateRendererEnabled(args []string, quiet, plain, logAvailable, stderrTerminal bool, term string) bool {
-	if commandName(args) != "update" || quiet || plain || !logAvailable || !stderrTerminal {
+func commandRendererEnabled(args []string, quiet, plain, logAvailable, stderrTerminal bool, term string) bool {
+	command := commandName(args)
+	if (command != "update" && command != "sync") || quiet || plain || !logAvailable || !stderrTerminal {
 		return false
 	}
 	if term == "" || strings.EqualFold(term, "dumb") {

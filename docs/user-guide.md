@@ -111,7 +111,7 @@ Long options use two dashes. The short forms are:
 | `-e` | `--extract-video-audio` | Extract audio from video responses |
 | `-c` | `--config` | Input file for config validation/installation commands |
 | `-q` | `--quiet` | Suppress podsync diagnostics and progress on stderr; preserve explicit stdout output |
-| `-p` | `--plain` | `update` only: use append-only diagnostic output without animation or styling |
+| `-p` | `--plain` | `update` and normal `sync`: use append-only output without animation or styling |
 
 ## Automation
 
@@ -130,17 +130,20 @@ rather than treating the failure as an empty feed.
 
 ## Diagnostics and Terminal Output
 
-`podsync update` automatically uses an inline progress display when stderr is
-attached to a suitable terminal, `TERM` is not empty or `dumb`, and persistent
-logging is available. The display summarizes the current work, including feed
-updates, episode preparation, and copies to the device. Completed operations
-remain in the terminal's scrollback, followed by a final summary and the
-diagnostic log path.
+`podsync update` and normal `podsync sync` automatically use an inline progress
+display when stderr is attached to a suitable terminal, `TERM` is not empty or
+`dumb`, and persistent logging is available. Update summarizes feed refresh,
+episode preparation, copies, and verification; standalone sync summarizes
+selection, preparation, transfer batches, and device-file changes. Completed
+operations remain in terminal scrollback, followed by a command-specific final
+summary and the diagnostic log path. `sync --dry-run` stays append-only so its
+cleanup and Trash paths remain visible.
 
 When output is redirected or podsync runs non-interactively, such as under
 systemd, diagnostics are printed as plain, append-only lines. Use
-`podsync update --plain` (or `-p`) to select this output on an interactive
-terminal too. Set `NO_COLOR` to disable color while keeping the live display.
+`podsync update --plain` or `podsync sync --plain` (or `-p`) to select this
+output on an interactive terminal too. Set `NO_COLOR` to disable color while
+keeping the live display.
 
 The global `--quiet` (or `-q`) option suppresses diagnostics and progress on
 stderr; explicit command output on stdout and exit statuses are unchanged.
@@ -154,8 +157,8 @@ When available, detailed diagnostic logs are stored on the host:
 - macOS: `~/Library/Logs/podsync/`.
 
 These logs contain timestamped component diagnostics useful for troubleshooting.
-For a failed interactive update, use the `Diagnostic log` path in the final
-summary; otherwise, inspect the latest log in the directory above.
+For a failed interactive update or sync, use the `Diagnostic log` path in the
+final summary; otherwise, inspect the latest log in the directory above.
 
 ## Video-audio fallback
 

@@ -376,16 +376,20 @@ func (progress *updateProgress) Finish(err error) {
 	progress.mu.Lock()
 	progress.snapshot.Finished = true
 	progress.snapshot.Duration = time.Since(progress.snapshot.StartedAt)
+	command := "Update"
+	if progress.snapshot.SyncMode {
+		command = "Sync"
+	}
 	if err == nil {
-		progress.snapshot.Outcome = "Update complete"
+		progress.snapshot.Outcome = command + " complete"
 	} else if commandExitCode(err) == 2 {
-		progress.snapshot.Outcome = "Update completed with warnings"
+		progress.snapshot.Outcome = command + " completed with warnings"
 		progress.snapshot.FinalError = logging.SanitizeDiagnostic(err.Error())
 	} else if errors.Is(err, context.Canceled) {
-		progress.snapshot.Outcome = "Update cancelled"
+		progress.snapshot.Outcome = command + " cancelled"
 		progress.snapshot.FinalError = logging.SanitizeDiagnostic(err.Error())
 	} else {
-		progress.snapshot.Outcome = "Update failed"
+		progress.snapshot.Outcome = command + " failed"
 		progress.snapshot.FinalError = logging.SanitizeDiagnostic(err.Error())
 	}
 	progress.snapshot.ProcessingEpisodesComplete = len(progress.processedEpisodes)

@@ -43,13 +43,21 @@ func renderUpdateProgress(snapshot updateProgressSnapshot, width, height int, ac
 	}
 	separator := progressSeparator(unicode)
 	if snapshot.Finished {
-		return joinProgressLines([]string{"Final update summary follows"}, width, height, unicode)
+		summary := "Final update summary follows"
+		if snapshot.SyncMode {
+			summary = "Final sync summary follows"
+		}
+		return joinProgressLines([]string{summary}, width, height, unicode)
 	}
 	device := snapshot.Device
 	if device == "" {
 		device = "iPod"
 	}
-	header := styled("podsync"+separator+"Updating "+device, "cyan", true, colors)
+	activityName := "Updating"
+	if snapshot.SyncMode {
+		activityName = "Syncing"
+	}
+	header := styled("podsync"+separator+activityName+" "+device, "cyan", true, colors)
 	if !snapshot.StartedAt.IsZero() {
 		header = alignProgressHeader(header, elapsed(time.Since(snapshot.StartedAt)), width, unicode)
 	}

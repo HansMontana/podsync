@@ -62,6 +62,8 @@ type completedProgressPhase struct {
 
 type updateProgressSnapshot struct {
 	StartedAt                  time.Time
+	SyncMode                   bool
+	SelectionComplete          bool
 	TerminalWidth              int
 	TerminalHeight             int
 	LogPath                    string
@@ -224,6 +226,12 @@ func newUpdateProgress(started time.Time, logPath string) *updateProgress {
 	}
 }
 
+func newSyncProgress(started time.Time, logPath string) *updateProgress {
+	progress := newUpdateProgress(started, logPath)
+	progress.snapshot.SyncMode = true
+	return progress
+}
+
 func withUpdateProgress(ctx context.Context, progress *updateProgress) context.Context {
 	return context.WithValue(ctx, updateProgressContextKey{}, progress)
 }
@@ -361,6 +369,10 @@ func (progress *updateProgress) SetPlaybackReady() {
 func (progress *updateProgress) SetSelected(total int) {
 	progress.mu.Lock()
 	progress.snapshot.Selected = total
+	if progress.snapshot.SyncMode {
+		progress.snapshot.SelectionComplete = true
+		progress.completePhaseLocked("Select episodes and playlists", fmt.Sprintf("%s selected", formatCount(total)), 0)
+	}
 	progress.setStageLocked("Comparing selected media")
 	progress.mu.Unlock()
 }
@@ -378,13 +390,28 @@ func (progress *updateProgress) SetRefreshReport(report applicationcatalog.Refre
 
 func (progress *updateProgress) SetTagCacheState(state string) {
 	progress.mu.Lock()
-	progress.snapshot.TagCacheState = state
+	if progress.snapshot.SyncMode && state == "not configured" {
+		progress.snapshot.TagCacheState = ""
+	} else {
+		progress.snapshot.TagCacheState = state
+	}
+	if progress.snapshot.SyncMode {
+		switch state {
+		case "requested":
+			progress.completePhaseLocked("Rockbox TagCache", "Update requested", 0)
+		case "failed":
+			progress.completePhaseLocked("Rockbox TagCache", "Request failed", 1)
+		}
+	}
 	progress.mu.Unlock()
 }
 
 func (progress *updateProgress) SetDeviceStateState(state string) {
 	progress.mu.Lock()
 	progress.snapshot.DeviceStateState = state
+	if progress.snapshot.SyncMode && state == "saved" {
+		progress.completePhaseLocked("Persist device state", "Saved", 0)
+	}
 	progress.mu.Unlock()
 }
 

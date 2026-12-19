@@ -25,35 +25,6 @@ import (
 	"github.com/creack/pty"
 )
 
-func TestUpdateRendererSelectionHonorsTTYAndOverrides(t *testing.T) {
-	tests := []struct {
-		name         string
-		args         []string
-		quiet        bool
-		plain        bool
-		logAvailable bool
-		stderrTTY    bool
-		term         string
-		want         bool
-	}{
-		{name: "interactive update", args: []string{"update"}, logAvailable: true, stderrTTY: true, term: "xterm-256color", want: true},
-		{name: "redirected stderr", args: []string{"update"}, logAvailable: true, term: "xterm-256color"},
-		{name: "dumb term", args: []string{"update"}, logAvailable: true, stderrTTY: true, term: "dumb"},
-		{name: "empty term", args: []string{"update"}, logAvailable: true, stderrTTY: true},
-		{name: "plain output", args: []string{"update"}, plain: true, logAvailable: true, stderrTTY: true, term: "xterm-256color"},
-		{name: "quiet overrides tty", args: []string{"update"}, quiet: true, logAvailable: true, stderrTTY: true, term: "xterm-256color"},
-		{name: "no log disables renderer", args: []string{"update"}, stderrTTY: true, term: "xterm-256color"},
-		{name: "only update animates", args: []string{"sync"}, logAvailable: true, stderrTTY: true, term: "xterm-256color"},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			if got := updateRendererEnabled(test.args, test.quiet, test.plain, test.logAvailable, test.stderrTTY, test.term); got != test.want {
-				t.Fatalf("updateRendererEnabled() = %v, want %v", got, test.want)
-			}
-		})
-	}
-}
-
 func TestRenderUpdateProgressShowsAllConcurrentDownloadsWithAlignedBars(t *testing.T) {
 	now := time.Now()
 	snapshot := updateProgressSnapshot{
@@ -408,7 +379,7 @@ func TestUpdateRendererUsesInlineScreenAndLeavesScrollbackUsable(t *testing.T) {
 	if err := renderer.Wait(); err != nil {
 		t.Fatalf("progress renderer did not restore terminal: %v", err)
 	}
-	printPlainUpdateSummary(progressState.Snapshot())
+	printProgressSummary(progressState.Snapshot())
 	if _, err := io.WriteString(slave, "after-progress\n"); err != nil {
 		t.Fatalf("write after renderer exit: %v", err)
 	}

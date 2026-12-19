@@ -216,11 +216,12 @@ playback, diagnostic logs, terminal output, and limitations. Build and
 development checks are in
 [CONTRIBUTING.md](CONTRIBUTING.md).
 
-Interactive `podsync update` shows inline progress when stderr is a suitable
-terminal. Use `podsync update -p, --plain` to force append-only output, or
-`-q, --quiet` to suppress podsync diagnostics on stderr while preserving
-explicit stdout results. Every invocation writes a host-side diagnostic log
-when the platform log directory is available. See
+Interactive `podsync update` and normal `podsync sync` show inline progress
+when stderr is a suitable terminal. Both accept `-p, --plain` to force
+append-only output; `sync --dry-run` always remains append-only so its detailed
+paths stay visible. Use `-q, --quiet` to suppress podsync diagnostics on stderr
+while preserving explicit stdout results. Every invocation writes a host-side
+diagnostic log when the platform log directory is available. See
 [diagnostics and terminal output](docs/user-guide.md#diagnostics-and-terminal-output)
 for log locations, retention, and troubleshooting.
 
