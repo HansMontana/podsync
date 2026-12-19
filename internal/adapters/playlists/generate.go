@@ -26,22 +26,6 @@ func LogicalFeedWithResolver(cfg curation.Config, current catalog.Catalog, feedI
 	return M3U(tracksWithResolver(episodes, resolver)), nil
 }
 
-func Briefing(cfg curation.Config, current catalog.Catalog, briefingID string, playbackStates map[string]playback.State) ([]byte, error) {
-	logicalIDs, err := cfg.LogicalFeedIDs(current)
-	if err != nil {
-		return nil, err
-	}
-	return BriefingWithResolver(cfg, current, briefingID, playbackStates, media.Resolver(logicalIDs))
-}
-
-func BriefingWithResolver(cfg curation.Config, current catalog.Catalog, briefingID string, playbackStates map[string]playback.State, resolver media.PathResolver) ([]byte, error) {
-	plan, err := curation.Build(cfg, current, briefingID, playbackStates)
-	if err != nil {
-		return nil, fmt.Errorf("build briefing %q: %w", briefingID, err)
-	}
-	return M3U(tracksWithResolver(plan.Episodes, resolver)), nil
-}
-
 func tracks(episodes []catalog.Episode) []Track {
 	return tracksWithResolver(episodes, media.Resolver(nil))
 }

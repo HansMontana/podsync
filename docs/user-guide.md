@@ -110,7 +110,6 @@ Long options use two dashes. The short forms are:
 | `-r` | `--repair-metadata` | Check and repair existing MP3 tags |
 | `-e` | `--extract-video-audio` | Extract audio from video responses |
 | `-c` | `--config` | Input file for config validation/installation commands |
-| `-i` | `--id` | Feed or briefing ID |
 | `-q` | `--quiet` | Suppress podsync diagnostics and progress on stderr; preserve explicit stdout output |
 | `-p` | `--plain` | `update` only: use append-only diagnostic output without animation or styling |
 
@@ -145,48 +144,18 @@ terminal too. Set `NO_COLOR` to disable color while keeping the live display.
 
 The global `--quiet` (or `-q`) option suppresses diagnostics and progress on
 stderr; explicit command output on stdout and exit statuses are unchanged.
-Quiet takes precedence over plain. Diagnostic logs are still written when the
-host log directory is available. These options change output only, not
+Quiet takes precedence over plain. These options change output only, not
 synchronization behavior.
 
-Each command invocation writes a separate host-side diagnostic log, including
-short-lived and unsuccessful commands. Logs are independent of the episode
-cache and are never stored on the device. Locations are:
+When available, detailed diagnostic logs are stored on the host:
 
 - Linux: `$XDG_STATE_HOME/podsync/logs/`, or
   `~/.local/state/podsync/logs/` when `XDG_STATE_HOME` is unset or relative.
 - macOS: `~/Library/Logs/podsync/`.
 
-Podsync retains the ten most recent invocation logs globally across commands.
-Active logs are not deleted; concurrent runs can temporarily leave more than
-ten files. There is no secondary size limit. If a configured log location is
-on the selected device, podsync rejects it and falls back to stderr rather than
-writing diagnostics to the device.
-
-For a failed update, use the `Diagnostic log` path in the interactive final
-summary or the stderr failure output. With `-q, --quiet`, inspect the most recent
-log directly, for example:
-
-```bash
-case "${XDG_STATE_HOME:-}" in
-  /*) state_home="$XDG_STATE_HOME" ;;
-  *) state_home="$HOME/.local/state" ;;
-esac
-ls -lt "$state_home/podsync/logs"
-```
-
-The log preserves detailed timestamped component diagnostics and redacts URL
-credentials, query strings, and fragments. If persistent logging cannot be
-created or written, podsync warns and continues without changing synchronization
-exit-status behavior. Interrupted invocations retain records written before
-termination; a hard kill may leave no final outcome record.
-
-In unattended systemd use, stderr remains append-only and is captured by the
-journal, while the same diagnostics are also written to the invocation log.
-Logs belong to the service user, so configure its `HOME` and, if needed,
-absolute `XDG_STATE_HOME`. `-q, --quiet` suppresses diagnostic stderr output and
-therefore also suppresses those messages in the journal; the persistent log
-continues to be written.
+These logs contain timestamped component diagnostics useful for troubleshooting.
+For a failed interactive update, use the `Diagnostic log` path in the final
+summary; otherwise, inspect the latest log in the directory above.
 
 ## Video-audio fallback
 
@@ -383,12 +352,12 @@ without syncing, and `update` refreshes, syncs, then verifies managed files. To
 initialize or replace configuration, follow
 [Device Configuration](#device-configuration).
 
-Check feed and playback counts with `podsync status`. `podsync feed list` lists
-sources in the device catalog, including historical records no longer present in
-the current TOML. Manage the configured source list by editing the TOML file.
+Check feed and playback counts with `podsync status`. Manage the configured
+source list by editing the device TOML file.
 
-Use `podsync playlist --id FEED` or `podsync briefing --id BRIEFING` to regenerate
-one playlist. Run `podsync --help` or `podsync COMMAND --help` for options.
+Run `podsync --help` for the command list. Use `podsync help COMMAND` for
+command-specific details, for example `podsync help version`. Commands with
+options also accept `podsync COMMAND --help`.
 
 ## Playback
 

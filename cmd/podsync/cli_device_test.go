@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	devicefs "github.com/HansMontana/podsync/internal/adapters/devicefs"
-	"github.com/HansMontana/podsync/internal/adapters/hostconfig"
 )
 
 func TestValidateTempDirectoryRejectsDevicePaths(t *testing.T) {
@@ -95,6 +94,9 @@ func TestStatusTreatsIncompleteTagCacheAsUnknownPlayback(t *testing.T) {
 }
 
 func TestCLIHelpAndUnknownCommandUsage(t *testing.T) {
+	if help := captureStdout(t, func() error { return run(nil) }); !strings.Contains(help, "Usage: podsync <command>") {
+		t.Fatalf("no-argument help = %q, want top-level usage on stdout", help)
+	}
 	if err := run([]string{"--help"}); err != nil {
 		t.Fatalf("top-level help returned error: %v", err)
 	}
@@ -104,15 +106,6 @@ func TestCLIHelpAndUnknownCommandUsage(t *testing.T) {
 	err := run([]string{"not-a-command"})
 	if err == nil || !strings.Contains(err.Error(), "Usage: podsync") {
 		t.Fatalf("unknown command error did not include usage: %v", err)
-	}
-}
-
-func TestDaemonCommandIsRemoved(t *testing.T) {
-	if strings.Contains(usageText(), "daemon") {
-		t.Fatal("top-level help still lists daemon")
-	}
-	if err := run([]string{"daemon"}); err == nil || !strings.Contains(err.Error(), "unknown command") {
-		t.Fatalf("daemon command error = %v, want unknown command", err)
 	}
 }
 
@@ -136,24 +129,146 @@ func TestCLIRejectsUnexpectedArguments(t *testing.T) {
 	}
 }
 
-func TestUpdateHelpIncludesTerminalOutputOptions(t *testing.T) {
-	help := captureStdout(t, func() error {
-		return run([]string{"help", "update"})
-	})
-	if !strings.Contains(help, "-p, --plain") || !strings.Contains(help, "-q, --quiet") || strings.Contains(help, "--dumb-terminal") {
-		t.Fatalf("update help omits terminal output options: %s", help)
+func TestCommandHelpUsesConciseUsageAndSeparateOptionSections(t *testing.T) {
+	tests := []struct {
+		command     string
+		description string
+		hasOptions  bool
+	}{
+		{"validate-device-config", "Validate device configuration without changing a device or fetching feeds.", true},
+		{"validate-host-config", "Validate host configuration without installing it.", true},
+		{"install-device-config", "Install device configuration and reconcile its source feeds.", true},
+		{"install-host-config", "Install host configuration in the OS user configuration directory.", true},
+		{"refresh", "Reconcile and refresh all source feeds in the installed device configuration.", true},
+		{"update", "Refresh feeds, sync selected media, and verify the device.", true},
+		{"status", "Show feed, episode, and playback counts.", true},
+		{"verify", "Verify manifest-managed device files without changing them.", true},
+		{"sync", "Apply the installed device configuration's selected audio, playlists, and managed-file cleanup.", true},
+		{"version", "Show the podsync version.", false},
+	}
+	for _, test := range tests {
+		t.Run(test.command, func(t *testing.T) {
+			help, err := commandHelpText(test.command)
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantUsage := "Usage: podsync " + test.command
+			if test.hasOptions {
+				wantUsage += " [options]"
+			} else if test.command == "version" {
+				wantUsage += " or podsync -V, --version"
+			}
+			if !strings.HasPrefix(help, wantUsage+"\n\n"+test.description) {
+				t.Fatalf("help does not start with concise usage and command description:\n%s", help)
+			}
+			if !strings.Contains(help, "\n\nGlobal options:\n") ||
+				!strings.Contains(help, "-q, --quiet") {
+				t.Fatalf("help omits the separate global options section:\n%s", help)
+			}
+			if test.command == "version" {
+				if strings.Contains(help, "-h, --help") || strings.Contains(help, "version --help") {
+					t.Fatalf("version help advertises an unsupported help option:\n%s", help)
+				}
+			} else if !strings.Contains(help, "-h, --help") {
+				t.Fatalf("help omits the command help option:\n%s", help)
+			}
+			if strings.Contains(help, "\t") {
+				t.Fatalf("help contains tab indentation:\n%s", help)
+			}
+			if test.hasOptions {
+				options := strings.Index(help, "\n\nOptions:\n")
+				global := strings.Index(help, "\n\nGlobal options:\n")
+				if options < 0 || global < options {
+					t.Fatalf("command options are missing or not separated from global options:\n%s", help)
+				}
+			} else if strings.Contains(help, "Options:") {
+				t.Fatalf("help contains an empty Options section:\n%s", help)
+			}
+		})
 	}
 }
 
-func TestCLIRenamedFlagsDoNotAcceptOldNames(t *testing.T) {
-	for _, option := range []string{"-staging", "--staging", "-verify-media", "--verify-media"} {
-		err := runWithSettings([]string{"sync", option, t.TempDir()}, nil, hostconfig.Default())
-		if err == nil || !strings.Contains(err.Error(), "flag provided but not defined") {
-			t.Errorf("sync %s was accepted or returned an unexpected error: %v", option, err)
+func TestCommandHelpDocumentsImportantOptionBehavior(t *testing.T) {
+	syncHelp, err := commandHelpText("sync")
+	if err != nil {
+		t.Fatal(err)
+	}
+	updateHelp, err := commandHelpText("update")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		help        string
+		option      string
+		description string
+	}{
+		{syncHelp, "-d, --device-root PATH", "mounted iPod root"},
+		{syncHelp, "-T, --temp-dir PATH", "host parent directory for temporary staging files"},
+		{syncHelp, "-m, --max-download-mib MiB", "maximum media download size per episode"},
+		{syncHelp, "-n, --dry-run, --no-action", "without downloading media or applying device changes"},
+		{syncHelp, "-r, --repair-metadata", "fill missing podcast metadata fields"},
+		{syncHelp, "-e, --extract-video-audio", "video responses for audio-declared feeds"},
+		{updateHelp, "-p, --plain", "append-only diagnostics without inline progress or terminal styling"},
+	} {
+		found := false
+		for _, line := range strings.Split(test.help, "\n") {
+			if strings.Contains(line, test.option) {
+				found = true
+				if !strings.Contains(line, test.description) {
+					t.Errorf("help line for %q omits description %q: %s", test.option, test.description, line)
+				}
+				if strings.HasSuffix(test.option, " PATH") && strings.Count(line, "PATH") != 1 {
+					t.Errorf("help line for %q repeats its value placeholder: %s", test.option, line)
+				}
+				if strings.HasSuffix(test.option, " MiB") && strings.Count(line, "MiB") != 1 {
+					t.Errorf("help line for %q repeats its value placeholder: %s", test.option, line)
+				}
+				break
+			}
+		}
+		if !found {
+			t.Errorf("help omits option %q:\n%s", test.option, test.help)
 		}
 	}
-	if err := runWithSettings([]string{"update", "--dumb-terminal"}, nil, hostconfig.Default()); err == nil || !strings.Contains(err.Error(), "flag provided but not defined") {
-		t.Errorf("unreleased --dumb-terminal was accepted or returned an unexpected error: %v", err)
+}
+
+func TestConfigurationCommandHelpMarksConfigRequired(t *testing.T) {
+	for _, command := range []string{
+		"validate-device-config",
+		"validate-host-config",
+		"install-device-config",
+		"install-host-config",
+	} {
+		t.Run(command, func(t *testing.T) {
+			help, err := commandHelpText(command)
+			if err != nil {
+				t.Fatal(err)
+			}
+			found := false
+			for _, line := range strings.Split(help, "\n") {
+				if strings.Contains(line, "-c, --config PATH") {
+					found = true
+					if !strings.Contains(line, "required") {
+						t.Errorf("config option is not marked required: %s", line)
+					}
+					break
+				}
+			}
+			if !found {
+				t.Fatalf("help omits required -c, --config PATH:\n%s", help)
+			}
+		})
+	}
+}
+
+func TestHelpGuidanceUsesSupportedRoutes(t *testing.T) {
+	usage := usageText()
+	if !strings.Contains(usage, `"podsync help <command>"`) ||
+		!strings.Contains(usage, `"podsync <command> --help"`) {
+		t.Fatalf("usage omits supported command help routes:\n%s", usage)
+	}
+	if strings.Contains(usage, "version --help") {
+		t.Fatalf("usage advertises unsupported version --help:\n%s", usage)
 	}
 }
 
@@ -164,23 +279,14 @@ func TestUsageTextUsesConsistentSpaceIndentation(t *testing.T) {
 			t.Fatalf("usage line starts with a tab: %q", line)
 		}
 	}
-	for _, command := range []string{"validate-device-config", "validate-host-config", "install-device-config", "install-host-config", "reconcile", "refresh", "update", "status", "verify", "feed", "playlist", "briefing", "sync", "version"} {
+	for _, command := range []string{"validate-device-config", "validate-host-config", "install-device-config", "install-host-config", "refresh", "update", "status", "verify", "sync", "version"} {
 		if !strings.Contains(text, "  "+command) {
 			t.Fatalf("usage text does not contain consistently indented command %q", command)
 		}
 	}
-	if strings.Contains(text, "feed add") || strings.Contains(text, "feed remove") || strings.Contains(text, "validate-config") {
-		t.Fatalf("usage text contains removed configuration commands:\n%s", text)
-	}
 }
 
 func TestDeviceConfigCommandsUseHostSettingsOnlyWhenNeeded(t *testing.T) {
-	if commandUsesHostConfig([]string{"feed"}) {
-		t.Fatal("feed help unexpectedly loads host configuration")
-	}
-	if !commandUsesHostConfig([]string{"feed", "list"}) {
-		t.Fatal("feed list does not load the host device-root setting")
-	}
 	if !commandUsesHostConfig([]string{"install-device-config", "-config", "device.toml"}) {
 		t.Fatal("install-device-config does not load host configuration")
 	}
@@ -189,24 +295,6 @@ func TestDeviceConfigCommandsUseHostSettingsOnlyWhenNeeded(t *testing.T) {
 	}
 	if commandUsesHostConfig([]string{"validate-host-config", "-config", "host.toml"}) || commandUsesHostConfig([]string{"install-host-config", "-config", "host.toml"}) {
 		t.Fatal("host config commands unexpectedly load the existing host configuration")
-	}
-}
-
-func TestFeedEditingCommandsAreRemoved(t *testing.T) {
-	if err := run([]string{"feed", "add", "-i", "news", "-u", "https://example.com/feed.xml"}); err == nil {
-		t.Fatal("feed add command was accepted")
-	}
-	if err := run([]string{"feed", "remove", "-i", "news"}); err == nil {
-		t.Fatal("feed remove command was accepted")
-	}
-	for _, command := range [][]string{{"validate-config", "--config", "device.toml"}, {"config", "install", "--config", "device.toml"}} {
-		if err := run(command); err == nil {
-			t.Errorf("removed configuration command %q was accepted", command[0])
-		}
-	}
-	help := captureStdout(t, func() error { return run([]string{"help", "feed"}) })
-	if strings.Contains(help, "add") || strings.Contains(help, "remove") || !strings.Contains(help, "list") {
-		t.Fatalf("feed help = %q, want list only", help)
 	}
 }
 

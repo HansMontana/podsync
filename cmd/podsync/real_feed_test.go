@@ -31,9 +31,6 @@ func TestRealFeedCLIWorkflow(t *testing.T) {
 	}
 	assertDeviceConfig(t, root, expected)
 
-	if err := run([]string{"feed", "list", "-device-root", root}); err != nil {
-		t.Fatalf("feed list command failed: %v", err)
-	}
 	if err := run([]string{"refresh", "-device-root", root}); err != nil {
 		t.Fatalf("refresh command failed: %v", err)
 	}
@@ -55,24 +52,9 @@ func TestRealFeedCLIWorkflow(t *testing.T) {
 	if err := run([]string{"status", "-device-root", root}); err != nil {
 		t.Fatalf("status command failed: %v", err)
 	}
-	if err := run([]string{"playlist", "-device-root", root, "-id", "dlf-german-newspapers"}); err != nil {
-		t.Fatalf("playlist command failed: %v", err)
-	}
-	if err := run([]string{"briefing", "-device-root", root, "-id", "daily"}); err != nil {
-		t.Fatalf("briefing command failed: %v", err)
-	}
 	if err := run([]string{"sync", "-device-root", root, "-dry-run"}); err != nil {
 		t.Fatalf("sync dry-run command failed: %v", err)
 	}
-	for _, relative := range []string{
-		filepath.Join("Playlists", "German Newspaper Presseschau.m3u8"),
-		filepath.Join("Playlists", "Daily Briefing.m3u8"),
-	} {
-		if _, err := os.Stat(filepath.Join(root, relative)); err != nil {
-			t.Fatalf("expected generated playlist %s: %v", relative, err)
-		}
-	}
-
 }
 
 func assertDeviceConfig(t *testing.T, root string, want curation.Config) {

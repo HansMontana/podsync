@@ -13,9 +13,9 @@ import (
 func TestCommandFlagAliasesShareValuesAndAppearTogetherInHelp(t *testing.T) {
 	newSyncFlags := func(output *bytes.Buffer) (*commandFlags, *string, *string, *int64, *bool) {
 		flags := newFlagSet("sync", "Usage: podsync sync [options]")
-		deviceRoot := flags.StringOption("device-root", "d", "", "mounted device root")
-		tempDir := flags.StringOption("temp-dir", "T", "", "host temporary directory")
-		maxDownload := flags.Int64Option("max-download-mib", "m", 3072, "per-episode limit")
+		deviceRoot := flags.StringOption("device-root", "d", "", "`PATH` mounted device root")
+		tempDir := flags.StringOption("temp-dir", "T", "", "`PATH` host temporary directory")
+		maxDownload := flags.Int64Option("max-download-mib", "m", 3072, "`MiB` per-episode limit")
 		dryRun := flags.BoolOption("dry-run", "n", false, "preview without changes")
 		flags.AddAlias("no-action", "dry-run")
 		flags.SetOutput(output)
@@ -71,16 +71,21 @@ func TestCommandFlagAliasesShareValuesAndAppearTogetherInHelp(t *testing.T) {
 	flags, _, _, _, _ := newSyncFlags(&output)
 	flags.Usage()
 	for _, want := range []string{
-		"-d, --device-root string",
-		"-T, --temp-dir string",
-		"-m, --max-download-mib int",
+		"Options:",
+		"-d, --device-root PATH",
+		"-T, --temp-dir PATH",
+		"-m, --max-download-mib MiB",
 		"-n, --dry-run, --no-action",
+		"Global options:",
 		"-h, --help",
 		"-q, --quiet",
 	} {
 		if !strings.Contains(output.String(), want) {
 			t.Errorf("help output does not contain %q:\n%s", want, output.String())
 		}
+	}
+	if strings.Index(output.String(), "Global options:") < strings.Index(output.String(), "Options:") {
+		t.Fatalf("global options appear before command options:\n%s", output.String())
 	}
 }
 

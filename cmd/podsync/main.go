@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -54,8 +55,11 @@ func runCLI(rawArgs []string) int {
 	started := time.Now()
 	args, outputOptions, optionErr := parseOutputOptions(rawArgs)
 	quiet := outputOptions.Quiet
-	command := commandName(args)
 	settings := hostconfig.Default()
+	if optionErr == nil && printHelpWithoutInvocationLog(args, settings) {
+		return 0
+	}
+	command := commandName(args)
 	var configErr error
 	if commandUsesHostConfig(args) {
 		settings, configErr = hostconfig.LoadDefault()
@@ -165,6 +169,50 @@ func runCLI(rawArgs []string) int {
 	return exitCode
 }
 
+func printHelpWithoutInvocationLog(args []string, settings hostconfig.Config) bool {
+	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" {
+		printUsage(os.Stdout)
+		return true
+	}
+	if args[0] == "help" {
+		switch len(args) {
+		case 1:
+			printUsage(os.Stdout)
+			return true
+		case 2:
+			if text, err := commandHelpText(args[1]); err == nil {
+				fmt.Fprintln(os.Stdout, text)
+				return true
+			}
+		}
+		return false
+	}
+
+	// A help token only triggers a side-effect-free parse preflight. The
+	// parser's successful help result, not the token itself, skips logging.
+	hasHelpOption := false
+	for _, arg := range args[1:] {
+		if arg == "-h" || arg == "--help" {
+			hasHelpOption = true
+			break
+		}
+	}
+	if !hasHelpOption {
+		return false
+	}
+	flags, knownCommand := newCommandFlagSet(args[0], settings)
+	if !knownCommand {
+		return false
+	}
+	var output bytes.Buffer
+	help, err := flags.parse(args[1:], &output)
+	if err != nil || !help {
+		return false
+	}
+	_, _ = io.Copy(os.Stdout, &output)
+	return true
+}
+
 type commandOutputOptions struct {
 	Quiet bool
 	Plain bool
@@ -242,8 +290,7 @@ func consumesOptionValue(arg string) bool {
 	case "--config", "-config", "-c",
 		"--device-root", "-device-root", "-d",
 		"--temp-dir", "-temp-dir", "-T",
-		"--max-download-mib", "-max-download-mib", "-m",
-		"--id", "-id", "-i":
+		"--max-download-mib", "-max-download-mib", "-m":
 		return true
 	default:
 		return false
@@ -261,12 +308,7 @@ func commandName(args []string) string {
 		return "version"
 	case "help":
 		return "help"
-	case "feed":
-		if len(args) > 1 && args[1] == "list" {
-			return "feed-list"
-		}
-		return "feed"
-	case "validate-device-config", "validate-host-config", "install-device-config", "install-host-config", "reconcile", "refresh", "update", "status", "verify", "playlist", "briefing", "sync":
+	case "validate-device-config", "validate-host-config", "install-device-config", "install-host-config", "refresh", "update", "status", "verify", "sync":
 		return args[0]
 	default:
 		return "unknown"
@@ -346,9 +388,6 @@ func commandUsesHostConfig(args []string) bool {
 	if len(args) == 0 {
 		return false
 	}
-	if args[0] == "feed" && len(args) == 1 {
-		return false
-	}
 	for _, arg := range args {
 		if arg == "-h" || arg == "--help" {
 			return false
@@ -357,7 +396,7 @@ func commandUsesHostConfig(args []string) bool {
 	switch args[0] {
 	case "validate-device-config", "validate-host-config", "install-host-config":
 		return false
-	case "install-device-config", "reconcile", "refresh", "update", "status", "verify", "feed", "playlist", "briefing", "sync":
+	case "install-device-config", "refresh", "update", "status", "verify", "sync":
 		return true
 	default:
 		return false

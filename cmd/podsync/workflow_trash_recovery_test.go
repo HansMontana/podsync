@@ -163,6 +163,16 @@ func containsTrashPath(paths []string, wanted string) bool {
 	return false
 }
 
+func removePath(paths []string, value string) []string {
+	result := paths[:0]
+	for _, path := range paths {
+		if path != value {
+			result = append(result, path)
+		}
+	}
+	return result
+}
+
 func assertFileContent(t *testing.T, path, want string) {
 	t.Helper()
 	content, err := os.ReadFile(path)

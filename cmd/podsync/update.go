@@ -24,20 +24,14 @@ func update(ctx context.Context, args []string) error {
 		}()
 	}
 	settings := hostConfigFromContext(ctx)
-	flags := newFlagSet("update", "Usage: podsync update [-d, --device-root PATH] [-T, --temp-dir PATH] [-m, --max-download-mib N] [-r, --repair-metadata] [-e, --extract-video-audio] [-p, --plain]")
-	deviceRoot := flags.StringOption("device-root", "d", settings.Device.Root, "mounted iPod root (auto-detected if omitted)")
-	tempDir := flags.StringOption("temp-dir", "T", settings.Temp.Directory, "host-side temporary directory parent")
-	maxDownloadMiB := flags.Int64Option("max-download-mib", "m", settings.Downloads.MaxSizeMiB, "maximum download size in MiB")
-	repairMetadata := flags.BoolOption("repair-metadata", "r", false, "inspect existing MP3 tags and repair missing fields")
-	extractVideoAudio := flags.BoolOption("extract-video-audio", "e", false, "extract audio from video responses for audio-declared feeds")
-	plainOption := flags.BoolOption("plain", "p", false, "use append-only diagnostic output without animation or styling")
-	if help, err := parseFlags(flags, args); err != nil {
+	flags, _ := newCommandFlagSet("update", settings)
+	if help, err := flags.parse(args, nil); err != nil {
 		return err
 	} else if help {
 		return nil
 	}
-	plainOutput := commandPlain() || *plainOption
-	maxDownloadSize, err := hostconfig.BytesFromMiB(*maxDownloadMiB)
+	plainOutput := commandPlain() || *flags.plain
+	maxDownloadSize, err := hostconfig.BytesFromMiB(*flags.maxDownloadMiB)
 	if err != nil {
 		return err
 	}
@@ -50,13 +44,13 @@ func update(ctx context.Context, args []string) error {
 		return err
 	}
 	options := updateOptions{
-		deviceRoot:        *deviceRoot,
-		tempDir:           *tempDir,
+		deviceRoot:        *flags.deviceRoot,
+		tempDir:           *flags.tempDir,
 		maxDownloadSize:   maxDownloadSize,
 		cacheDirectory:    cacheDirectory,
 		cacheMaxBytes:     cacheMaxBytes,
-		extractVideoAudio: *extractVideoAudio,
-		repairMetadata:    *repairMetadata,
+		extractVideoAudio: *flags.extractVideoAudio,
+		repairMetadata:    *flags.repairMetadata,
 	}
 	if interactiveCandidate && plainOutput {
 		setCommandOutputMode(logging.OutputMirror)

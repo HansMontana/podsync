@@ -631,10 +631,12 @@ episode once across chunked preparation and finalization.
 
 ## CLI diagnostics and progress
 
-- Every CLI invocation writes a streaming, timestamped diagnostic log to the
-  host user's platform state/log directory. Logs are host-only: reject a log
-  directory on the selected iPod before creating it. Never place logs in the
-  iPod state directory, episode cache, or temporary staging area.
+- Every CLI invocation other than successful help writes a streaming, timestamped
+  diagnostic log to the host user's platform state/log directory. Successful
+  help is printed to stdout without initializing persistent logging. Logs are
+  host-only: reject a log directory on the selected iPod before creating it.
+  Never place logs in the iPod state directory, episode cache, or temporary
+  staging area.
 - Retain ten recent invocation logs globally per user, protecting files held by
   active invocations. Logging failure must not block synchronization; fall back
   to stderr unless the user requested `-q, --quiet`.
@@ -857,7 +859,7 @@ The following product direction is intentional, but should still be implemented 
 9. Add configurable selection rules such as unplayed-only and newest-episode limits. (Implemented.)
 10. Detect the iPod and apply sync plans safely: download to transient host storage, copy final files to the iPod, and remove obsolete files conservatively. (Implemented with explicit-root and standard-location detection.)
 11. Transfer generated playlists and preserve the configured briefing and feed order. (Implemented.)
-12. Add a CLI for TOML configuration validation and installation, source listing, refresh, briefing generation, sync, update, verification, and status. (Implemented. Configuration editing is performed externally in TOML; podsync is not an interactive subscription manager.)
+12. Add a CLI for TOML configuration validation and installation, refresh, sync, update, verification, and status. (Implemented. Configuration editing is performed externally in TOML; sync and update generate configured playlists and briefings.)
 13. Add end-to-end tests covering configuration, feed refresh, Rockbox playback state, playlist generation, and interrupted syncs. (Synthetic coverage and read-only real-device verification implemented; broader real-device validation remains.)
 
 The roadmap does not authorize speculative implementation. Each increment must preserve the iPod-as-source-of-truth boundary and establish its behavior with tests before the next layer is added.
