@@ -264,6 +264,15 @@ usable remain reusable, including older long filenames on filesystems that
 support them. Review the dry-run and keep a device backup when changing an ID or
 playlist title used by existing paths.
 
+The first configured logical feed owns the shared source's media directory.
+Changing that feed ID or reordering partitions can move the expected paths:
+managed files are not automatically migrated across directories. Old paths can
+become obsolete and be removed by sync unless another feed or Trash still
+selects them. Rockbox playback records are matched within the current directory,
+so old playback evidence may be treated as unknown (and the episode as
+unplayed). Review the dry-run and playback selection before applying the change;
+the preview does not list every selected episode.
+
 For a regular feed, filters run first, then `unplayed_only`, then `limit`. Podsync
 selects the most recent eligible episodes; `order` controls their playlist order.
 For example, `limit = 3` with `order = "oldest_first"` selects the three most
