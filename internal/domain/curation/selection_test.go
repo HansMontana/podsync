@@ -81,6 +81,28 @@ func TestRegularFeedSelectionPrefersPartialLogOverTagCacheCount(t *testing.T) {
 	}
 }
 
+func TestRegularFeedIncludesPartiallyListenedEpisode(t *testing.T) {
+	cfg := Config{
+		Sources: []SourceFeed{{ID: "news", URL: "https://example.com/news.xml"}},
+		Feeds:   []LogicalFeed{{ID: "news", Source: "news", Order: NewestFirst, UnplayedOnly: true}},
+	}
+	episode := catalog.Episode{FeedID: 1, GUID: "partial", PublishedAt: time.Date(2026, 9, 3, 0, 0, 0, 0, time.UTC)}
+	state := playback.State{Known: true, LogKnown: true, Skipped: true}
+	if state.Played() || !state.Consumed() {
+		t.Fatalf("partial playback Played/Consumed = %t/%t, want false/true", state.Played(), state.Consumed())
+	}
+	got, err := Feed(cfg, catalog.Catalog{
+		Feeds:    []catalog.Feed{{ID: 1, URL: "https://example.com/news.xml"}},
+		Episodes: []catalog.Episode{episode},
+	}, "news", map[string]playback.State{episode.IdentityKey(): state}, false)
+	if err != nil {
+		t.Fatalf("Feed() returned error: %v", err)
+	}
+	if len(got) != 1 || got[0].IdentityKey() != episode.IdentityKey() {
+		t.Fatalf("regular feed excluded partially listened episode: %+v", got)
+	}
+}
+
 func TestFeedSupportsOldestFirst(t *testing.T) {
 	cfg := Config{
 		Sources: []SourceFeed{{ID: "news", URL: "https://example.com/news.xml"}},

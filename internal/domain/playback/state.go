@@ -25,6 +25,10 @@ func (s State) Played() bool {
 	return s.PlayCount > 0
 }
 
+// Consumed reports known episodes with a positive TagCache count or a skipped
+// playback-log session. Unlike Played, it does not apply playback-log
+// completion precedence over TagCache counts: partial listening consumes a
+// briefing slot even when it does not make the episode played.
 func (s State) Consumed() bool {
 	return s.Known && (s.PlayCount > 0 || s.Skipped)
 }

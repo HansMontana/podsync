@@ -182,6 +182,73 @@ func TestSyncTrashDryRunAndInterruptedRenameRecovery(t *testing.T) {
 	}
 }
 
+func TestSyncKeepsPartiallyListenedEpisodeActiveUntilNoSelectionIncludesIt(t *testing.T) {
+	root, layout, config, episodes, resolver := prepareTrashSyncFixture(t)
+	config.Feeds[0].Limit = len(episodes)
+	config.Feeds[0].UnplayedOnly = true
+	config.Briefings[0].Sections[0].Limit = len(episodes)
+	config.Briefings[0].Sections[0].UnplayedOnly = true
+	writeDeviceConfigFixture(t, layout.ConfigPath(), config)
+
+	partial := episodes[len(episodes)-1]
+	logPath := filepath.Join(root, ".rockbox", "playback1.log")
+	logFile, err := os.OpenFile(logPath, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, writeErr := fmt.Fprintf(logFile, "300:20:100:/%s\n", resolver.RelativePathFor(partial))
+	closeErr := logFile.Close()
+	if writeErr != nil {
+		t.Fatal(writeErr)
+	}
+	if closeErr != nil {
+		t.Fatal(closeErr)
+	}
+
+	if err := run([]string{"sync", "--device-root", root}); err != nil {
+		t.Fatalf("sync with partial playback failed: %v", err)
+	}
+	feedPlaylist, err := os.ReadFile(filepath.Join(root, "Playlists", "News.m3u8"))
+	if err != nil || !strings.Contains(string(feedPlaylist), filepath.Base(resolver.RelativePathFor(partial))) {
+		t.Fatalf("regular feed did not retain partially listened episode: %s, error %v", feedPlaylist, err)
+	}
+	briefingPlaylist, err := os.ReadFile(filepath.Join(root, "Playlists", "Morning.m3u8"))
+	if err != nil || strings.Contains(string(briefingPlaylist), filepath.Base(resolver.RelativePathFor(partial))) {
+		t.Fatalf("briefing retained consumed partial episode: %s, error %v", briefingPlaylist, err)
+	}
+	trash, err := layout.LoadTrashState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	trashContainsPartial := func() bool {
+		for _, entry := range trash.Entries {
+			if entry.Relative == resolver.RelativePathFor(partial) {
+				return true
+			}
+		}
+		return false
+	}
+	if trashContainsPartial() {
+		t.Fatalf("active partial episode was admitted to Trash: %+v", trash.Entries)
+	}
+	if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(resolver.RelativePathFor(partial)))); err != nil {
+		t.Fatalf("active partial episode media is missing: %v", err)
+	}
+
+	config.Feeds[0].Filter.TitleContains = "Episode 1"
+	writeDeviceConfigFixture(t, layout.ConfigPath(), config)
+	if err := run([]string{"sync", "--device-root", root}); err != nil {
+		t.Fatalf("sync after partial episode leaves all active selections failed: %v", err)
+	}
+	trash, err = layout.LoadTrashState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !trashContainsPartial() {
+		t.Fatalf("unselected partial episode was not eligible for Trash: %+v", trash.Entries)
+	}
+}
+
 func TestSyncPreservesConfiguredBriefingAndTrashPlaylistNames(t *testing.T) {
 	root, layout, config, _, _ := prepareTrashSyncFixture(t)
 	config.Briefings[0].Title = "# Morning"
