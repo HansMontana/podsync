@@ -144,50 +144,18 @@ terminal too. Set `NO_COLOR` to disable color while keeping the live display.
 
 The global `--quiet` (or `-q`) option suppresses diagnostics and progress on
 stderr; explicit command output on stdout and exit statuses are unchanged.
-Quiet takes precedence over plain. Diagnostic logs are still written when the
-host log directory is available for invocations other than successful help.
-Successful help is printed to stdout without diagnostics or a persistent log.
-These options change output only, not synchronization behavior.
+Quiet takes precedence over plain. These options change output only, not
+synchronization behavior.
 
-Each invocation other than successful help writes a separate host-side
-diagnostic log, including short-lived and unsuccessful commands. Logs are
-independent of the episode cache and are never stored on the device. Locations
-are:
+When available, detailed diagnostic logs are stored on the host:
 
 - Linux: `$XDG_STATE_HOME/podsync/logs/`, or
   `~/.local/state/podsync/logs/` when `XDG_STATE_HOME` is unset or relative.
 - macOS: `~/Library/Logs/podsync/`.
 
-Podsync retains the ten most recent invocation logs globally across commands.
-Active logs are not deleted; concurrent runs can temporarily leave more than
-ten files. There is no secondary size limit. If a configured log location is
-on the selected device, podsync rejects it and falls back to stderr rather than
-writing diagnostics to the device.
-
-For a failed update, use the `Diagnostic log` path in the interactive final
-summary or the stderr failure output. With `-q, --quiet`, inspect the most recent
-log directly, for example:
-
-```bash
-case "${XDG_STATE_HOME:-}" in
-  /*) state_home="$XDG_STATE_HOME" ;;
-  *) state_home="$HOME/.local/state" ;;
-esac
-ls -lt "$state_home/podsync/logs"
-```
-
-The log preserves detailed timestamped component diagnostics and redacts URL
-credentials, query strings, and fragments. If persistent logging cannot be
-created or written, podsync warns and continues without changing synchronization
-exit-status behavior. Interrupted invocations retain records written before
-termination; a hard kill may leave no final outcome record.
-
-In unattended systemd use, stderr remains append-only and is captured by the
-journal, while the same diagnostics are also written to the invocation log.
-Logs belong to the service user, so configure its `HOME` and, if needed,
-absolute `XDG_STATE_HOME`. `-q, --quiet` suppresses diagnostic stderr output and
-therefore also suppresses those messages in the journal; the persistent log
-continues to be written.
+These logs contain timestamped component diagnostics useful for troubleshooting.
+For a failed interactive update, use the `Diagnostic log` path in the final
+summary; otherwise, inspect the latest log in the directory above.
 
 ## Video-audio fallback
 
