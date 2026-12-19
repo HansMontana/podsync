@@ -382,7 +382,7 @@ Do not make database implementation details the domain model.
 
 ### Feed
 
-`feed.Feed` represents a podcast feed.
+`catalog.Feed` represents a podcast feed.
 
 Feed identity already includes URL normalization behavior. Reuse the existing normalization/identity logic rather than creating competing normalization in persistence or sync code.
 
@@ -392,7 +392,7 @@ Inspect the current struct before changing persistence; do not rely on a copied 
 
 ### Episode
 
-`episode.Episode` represents a podcast episode.
+`catalog.Episode` represents a podcast episode.
 
 Episode identity is intentionally hierarchical.
 
@@ -403,7 +403,7 @@ Then:
 ```text
 GUID
   ↓ if unavailable
-AudioURL
+Enclosure.URL
   ↓ if unavailable
 fallback fingerprint
 ```
@@ -412,7 +412,7 @@ More precisely:
 
 1. Different `FeedID` => different identity.
 2. If either episode has a GUID, both must have a non-empty equal GUID.
-3. Otherwise, if either episode has an AudioURL, both must have a non-empty equal AudioURL.
+3. Otherwise, if either episode has an enclosure URL, both must have the same non-empty `Enclosure.URL`.
 4. Otherwise compare the fallback fingerprint.
 
 The fallback fingerprint uses:
@@ -445,7 +445,7 @@ Treat `Catalog.Validate()` as an important domain integrity boundary.
 
 When adding a mutation or persistence path, consider whether invalid state must be rejected before durable data is changed.
 
-Do not put disposable host work state into `State` for convenience.
+Do not put disposable host work state into `Catalog` for convenience.
 
 ## Persistence
 
@@ -527,17 +527,6 @@ This matters because podsync's real requirement is persistence across program ex
 ## Database migrations
 
 Schema belongs in explicit SQL migration files.
-
-Current structure is approximately:
-
-```text
-internal/adapters/sqlitecatalog/
-├── migrations/
-│   └── 001_initial.sql
-├── repository.go
-├── repository_compatibility_test.go
-└── repository_persistence_test.go
-```
 
 Migrations are embedded into the executable with Go `embed`.
 
@@ -633,11 +622,12 @@ Avoid changing device files before enough work has succeeded to know what the de
 
 When destructive deletion behavior is introduced, tests should cover it carefully.
 
-RSS enclosure lengths are advisory for existing MP3 files. A persisted delivery
-signature determines whether a previously signed MP3 changed; an unsigned
-existing MP3 may be reused without rejecting it because its file size differs
-from the publisher's reported length. Preparation progress must count each
-selected episode once across chunked preparation and finalization.
+Delivery signatures hash enclosure URL, type, and declared length. They detect
+changes to that delivery metadata, not arbitrary changes to media bytes or file
+integrity. For an existing MP3, RSS enclosure lengths are advisory: an unsigned
+file may be reused without rejecting it because its size differs from the
+publisher's reported length. Preparation progress must count each selected
+episode once across chunked preparation and finalization.
 
 ## CLI diagnostics and progress
 
