@@ -1,7 +1,6 @@
 package rockbox
 
 import (
-	"encoding/hex"
 	"path"
 	"sort"
 	"strings"
@@ -22,9 +21,9 @@ type Record struct {
 	LogCompleted bool
 }
 
-type hashedState struct {
-	domainplayback.State
+type identityPath struct {
 	Directory string
+	Hash      string
 }
 
 func MergeRecords(records []Record) []Record {
@@ -111,7 +110,7 @@ func PreferRecords(primary, fallback []Record) []Record {
 // therefore unplayed.
 func ForEpisodesWithResolver(episodes []catalog.Episode, records []Record, resolver media.PathResolver) map[string]domainplayback.State {
 	byPath := make(map[string]domainplayback.State, len(records))
-	byIdentityHash := make(map[string]hashedState, len(records))
+	byIdentityHash := make(map[identityPath]domainplayback.State, len(records))
 	for _, record := range records {
 		if !record.Known {
 			continue
@@ -121,8 +120,9 @@ func ForEpisodesWithResolver(episodes []catalog.Episode, records []Record, resol
 			continue
 		}
 		byPath[key] = mergeState(byPath[key], record)
-		if hash := identityHashFromPath(key); hash != "" {
-			byIdentityHash[hash] = hashedState{State: mergeState(byIdentityHash[hash].State, record), Directory: path.Dir(key)}
+		if hash := media.IdentityHashFromRelativePath(key); hash != "" {
+			identity := identityPath{Directory: path.Dir(key), Hash: hash}
+			byIdentityHash[identity] = mergeState(byIdentityHash[identity], record)
 		}
 	}
 
@@ -131,8 +131,9 @@ func ForEpisodesWithResolver(episodes []catalog.Episode, records []Record, resol
 		relative := normalizePath(resolver.RelativePathFor(current))
 		state, exists := byPath[relative]
 		if !exists {
-			if hashed, found := byIdentityHash[media.IdentityHash(current)]; found && hashed.Directory == path.Dir(relative) {
-				state, exists = hashed.State, true
+			identity := identityPath{Directory: path.Dir(relative), Hash: media.IdentityHash(current)}
+			if hashed, found := byIdentityHash[identity]; found {
+				state, exists = hashed, true
 			}
 		}
 		if exists {
@@ -156,22 +157,6 @@ func mergeState(current domainplayback.State, record Record) domainplayback.Stat
 	current.LogKnown = current.LogKnown || record.LogKnown
 	current.LogCompleted = current.LogCompleted || record.LogCompleted
 	return current
-}
-
-func identityHashFromPath(value string) string {
-	name := path.Base(value)
-	marker := strings.LastIndex(name, " -- ")
-	if marker < 0 {
-		return ""
-	}
-	hash := strings.TrimSuffix(name[marker+4:], path.Ext(name))
-	if len(hash) != 12 {
-		return ""
-	}
-	if _, err := hex.DecodeString(hash); err != nil {
-		return ""
-	}
-	return hash
 }
 
 func normalizePath(value string) string {
