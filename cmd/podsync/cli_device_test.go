@@ -164,7 +164,7 @@ func TestUsageTextUsesConsistentSpaceIndentation(t *testing.T) {
 			t.Fatalf("usage line starts with a tab: %q", line)
 		}
 	}
-	for _, command := range []string{"validate-device-config", "validate-host-config", "install-device-config", "install-host-config", "refresh", "update", "status", "verify", "feed", "playlist", "briefing", "sync", "version"} {
+	for _, command := range []string{"validate-device-config", "validate-host-config", "install-device-config", "install-host-config", "refresh", "update", "status", "verify", "playlist", "briefing", "sync", "version"} {
 		if !strings.Contains(text, "  "+command) {
 			t.Fatalf("usage text does not contain consistently indented command %q", command)
 		}
@@ -175,12 +175,6 @@ func TestUsageTextUsesConsistentSpaceIndentation(t *testing.T) {
 }
 
 func TestDeviceConfigCommandsUseHostSettingsOnlyWhenNeeded(t *testing.T) {
-	if commandUsesHostConfig([]string{"feed"}) {
-		t.Fatal("feed help unexpectedly loads host configuration")
-	}
-	if !commandUsesHostConfig([]string{"feed", "list"}) {
-		t.Fatal("feed list does not load the host device-root setting")
-	}
 	if !commandUsesHostConfig([]string{"install-device-config", "-config", "device.toml"}) {
 		t.Fatal("install-device-config does not load host configuration")
 	}
@@ -208,6 +202,25 @@ func TestReconcileCommandIsRemoved(t *testing.T) {
 	}
 }
 
+func TestFeedCommandGroupIsRemoved(t *testing.T) {
+	if strings.Contains(usageText(), "\n  feed ") {
+		t.Fatal("top-level help still lists the feed command group")
+	}
+	for _, args := range [][]string{{"feed"}, {"feed", "list"}, {"help", "feed"}} {
+		if err := runContext(context.Background(), args); err == nil {
+			t.Errorf("runContext(%v) accepted a removed command or help topic", args)
+		} else if !strings.Contains(err.Error(), "unknown") {
+			t.Errorf("runContext(%v) error = %v, want unknown command/topic", args, err)
+		}
+		if args[0] == "feed" && commandName(args) != "unknown" {
+			t.Errorf("commandName(%v) = %q, want unknown", args, commandName(args))
+		}
+	}
+	if commandUsesHostConfig([]string{"feed", "list"}) {
+		t.Fatal("removed feed command group loads host configuration")
+	}
+}
+
 func TestFeedEditingCommandsAreRemoved(t *testing.T) {
 	if err := run([]string{"feed", "add", "-i", "news", "-u", "https://example.com/feed.xml"}); err == nil {
 		t.Fatal("feed add command was accepted")
@@ -220,9 +233,8 @@ func TestFeedEditingCommandsAreRemoved(t *testing.T) {
 			t.Errorf("removed configuration command %q was accepted", command[0])
 		}
 	}
-	help := captureStdout(t, func() error { return run([]string{"help", "feed"}) })
-	if strings.Contains(help, "add") || strings.Contains(help, "remove") || !strings.Contains(help, "list") {
-		t.Fatalf("feed help = %q, want list only", help)
+	if err := run([]string{"help", "feed"}); err == nil {
+		t.Fatal("removed feed help topic was accepted")
 	}
 }
 

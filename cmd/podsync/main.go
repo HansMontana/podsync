@@ -261,11 +261,6 @@ func commandName(args []string) string {
 		return "version"
 	case "help":
 		return "help"
-	case "feed":
-		if len(args) > 1 && args[1] == "list" {
-			return "feed-list"
-		}
-		return "feed"
 	case "validate-device-config", "validate-host-config", "install-device-config", "install-host-config", "refresh", "update", "status", "verify", "playlist", "briefing", "sync":
 		return args[0]
 	default:
@@ -346,9 +341,6 @@ func commandUsesHostConfig(args []string) bool {
 	if len(args) == 0 {
 		return false
 	}
-	if args[0] == "feed" && len(args) == 1 {
-		return false
-	}
 	for _, arg := range args {
 		if arg == "-h" || arg == "--help" {
 			return false
@@ -357,7 +349,7 @@ func commandUsesHostConfig(args []string) bool {
 	switch args[0] {
 	case "validate-device-config", "validate-host-config", "install-host-config":
 		return false
-	case "install-device-config", "refresh", "update", "status", "verify", "feed", "playlist", "briefing", "sync":
+	case "install-device-config", "refresh", "update", "status", "verify", "playlist", "briefing", "sync":
 		return true
 	default:
 		return false

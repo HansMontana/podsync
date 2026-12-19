@@ -56,8 +56,6 @@ func runContext(ctx context.Context, args []string) error {
 		return status(ctx, args[1:])
 	case "verify":
 		return verify(ctx, args[1:])
-	case "feed":
-		return feedCommand(ctx, args[1:])
 	case "playlist":
 		return generatePlaylist(ctx, args[1:], false)
 	case "briefing":
@@ -81,7 +79,6 @@ Commands:
   update                  Refresh feeds, sync selected media, and verify the device.
   status                  Show device state and playback summary.
   verify                  Verify manifest-managed device files without changing them.
-  feed                    List source feeds stored in device state.
   playlist                Generate one logical-feed playlist.
   briefing                Generate one briefing playlist.
   sync                    Download selected audio and apply device files.
@@ -127,10 +124,6 @@ func commandHelpText(command string) (string, error) {
 		text = "Usage: podsync status [-d, --device-root PATH]\n\nShow feed, episode, and playback counts."
 	case "verify":
 		text = "Usage: podsync verify [-d, --device-root PATH]\n\nVerify manifest-managed device files without changing them."
-	case "feed":
-		text = "Usage: podsync feed list [options]\n\n" +
-			"  list    Usage: podsync feed list [-d, --device-root PATH]\n" +
-			"List source feeds stored in the device catalog. This can include sources no longer configured."
 	case "playlist":
 		text = "Usage: podsync playlist [-d, --device-root PATH] -i, --id FEED\n\nGenerate one logical-feed playlist from the installed device configuration."
 	case "briefing":

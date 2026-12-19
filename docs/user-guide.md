@@ -383,9 +383,8 @@ without syncing, and `update` refreshes, syncs, then verifies managed files. To
 initialize or replace configuration, follow
 [Device Configuration](#device-configuration).
 
-Check feed and playback counts with `podsync status`. `podsync feed list` lists
-sources in the device catalog, including historical records no longer present in
-the current TOML. Manage the configured source list by editing the TOML file.
+Check feed and playback counts with `podsync status`. Manage the configured
+source list by editing the device TOML file.
 
 Use `podsync playlist --id FEED` or `podsync briefing --id BRIEFING` to regenerate
 one playlist. Run `podsync --help` or `podsync COMMAND --help` for options.

@@ -31,9 +31,6 @@ func TestRealFeedCLIWorkflow(t *testing.T) {
 	}
 	assertDeviceConfig(t, root, expected)
 
-	if err := run([]string{"feed", "list", "-device-root", root}); err != nil {
-		t.Fatalf("feed list command failed: %v", err)
-	}
 	if err := run([]string{"refresh", "-device-root", root}); err != nil {
 		t.Fatalf("refresh command failed: %v", err)
 	}

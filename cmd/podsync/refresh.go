@@ -11,46 +11,6 @@ import (
 	applicationcatalog "github.com/HansMontana/podsync/internal/application/catalog"
 )
 
-func feedCommand(ctx context.Context, args []string) error {
-	if len(args) == 0 {
-		return printCommandHelp("feed")
-	}
-	if args[0] == "--help" || args[0] == "-h" {
-		return printCommandHelp("feed")
-	}
-	switch args[0] {
-	case "list":
-		return listFeeds(ctx, args[1:])
-	default:
-		return fmt.Errorf("unknown feed command\n\n%s", usageText())
-	}
-}
-
-func listFeeds(ctx context.Context, args []string) error {
-	flags := newFlagSet("feed list", "Usage: podsync feed list [-d, --device-root PATH]")
-	deviceRoot := flags.StringOption("device-root", "d", hostConfigFromContext(ctx).Device.Root, "mounted iPod root (auto-detected if omitted)")
-	if help, err := parseFlags(flags, args); err != nil {
-		return err
-	} else if help {
-		return nil
-	}
-	_, repository, err := openRepositoryMode(*deviceRoot, true)
-	if err != nil {
-		return err
-	}
-	defer repository.Close()
-	current, err := repository.Load()
-	if err != nil {
-		return err
-	}
-	for _, known := range current.Feeds {
-		if _, err := fmt.Fprintf(os.Stdout, "%d\t%s\t%s\n", known.ID, known.Name, known.URL); err != nil {
-			return fmt.Errorf("write feed list: %w", err)
-		}
-	}
-	return nil
-}
-
 func refresh(ctx context.Context, args []string) error {
 	flags := newFlagSet("refresh", "Usage: podsync refresh [-d, --device-root PATH]")
 	deviceRoot := flags.StringOption("device-root", "d", hostConfigFromContext(ctx).Device.Root, "mounted iPod root (auto-detected if omitted)")
