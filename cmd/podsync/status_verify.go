@@ -9,14 +9,13 @@ import (
 )
 
 func status(ctx context.Context, args []string) error {
-	flags := newFlagSet("status", "Usage: podsync status [-d, --device-root PATH]")
-	deviceRoot := flags.StringOption("device-root", "d", hostConfigFromContext(ctx).Device.Root, "mounted iPod root (auto-detected if omitted)")
-	if help, err := parseFlags(flags, args); err != nil {
+	flags, _ := newCommandFlagSet("status", hostConfigFromContext(ctx))
+	if help, err := flags.parse(args, nil); err != nil {
 		return err
 	} else if help {
 		return nil
 	}
-	layout, repository, cfg, err := openDevice(*deviceRoot, "", true, false)
+	layout, repository, cfg, err := openDevice(*flags.deviceRoot, "", true, false)
 	if err != nil {
 		return err
 	}
@@ -67,14 +66,13 @@ func status(ctx context.Context, args []string) error {
 }
 
 func verify(ctx context.Context, args []string) error {
-	flags := newFlagSet("verify", "Usage: podsync verify [-d, --device-root PATH]")
-	deviceRoot := flags.StringOption("device-root", "d", hostConfigFromContext(ctx).Device.Root, "mounted iPod root (auto-detected if omitted)")
-	if help, err := parseFlags(flags, args); err != nil {
+	flags, _ := newCommandFlagSet("verify", hostConfigFromContext(ctx))
+	if help, err := flags.parse(args, nil); err != nil {
 		return err
 	} else if help {
 		return nil
 	}
-	verified, err := verifyDevice(*deviceRoot)
+	verified, err := verifyDevice(*flags.deviceRoot)
 	if err != nil {
 		return err
 	}

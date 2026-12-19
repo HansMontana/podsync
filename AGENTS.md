@@ -631,10 +631,12 @@ episode once across chunked preparation and finalization.
 
 ## CLI diagnostics and progress
 
-- Every CLI invocation writes a streaming, timestamped diagnostic log to the
-  host user's platform state/log directory. Logs are host-only: reject a log
-  directory on the selected iPod before creating it. Never place logs in the
-  iPod state directory, episode cache, or temporary staging area.
+- Every CLI invocation other than successful help writes a streaming, timestamped
+  diagnostic log to the host user's platform state/log directory. Successful
+  help is printed to stdout without initializing persistent logging. Logs are
+  host-only: reject a log directory on the selected iPod before creating it.
+  Never place logs in the iPod state directory, episode cache, or temporary
+  staging area.
 - Retain ten recent invocation logs globally per user, protecting files held by
   active invocations. Logging failure must not block synchronization; fall back
   to stderr unless the user requested `-q, --quiet`.

@@ -145,12 +145,14 @@ terminal too. Set `NO_COLOR` to disable color while keeping the live display.
 The global `--quiet` (or `-q`) option suppresses diagnostics and progress on
 stderr; explicit command output on stdout and exit statuses are unchanged.
 Quiet takes precedence over plain. Diagnostic logs are still written when the
-host log directory is available. These options change output only, not
-synchronization behavior.
+host log directory is available for invocations other than successful help.
+Successful help is printed to stdout without diagnostics or a persistent log.
+These options change output only, not synchronization behavior.
 
-Each command invocation writes a separate host-side diagnostic log, including
-short-lived and unsuccessful commands. Logs are independent of the episode
-cache and are never stored on the device. Locations are:
+Each invocation other than successful help writes a separate host-side
+diagnostic log, including short-lived and unsuccessful commands. Logs are
+independent of the episode cache and are never stored on the device. Locations
+are:
 
 - Linux: `$XDG_STATE_HOME/podsync/logs/`, or
   `~/.local/state/podsync/logs/` when `XDG_STATE_HOME` is unset or relative.
@@ -386,16 +388,6 @@ Check feed and playback counts with `podsync status`. Manage the configured
 source list by editing the device TOML file.
 
 Run `podsync --help` or `podsync COMMAND --help` for options.
-
-## CLI Compatibility
-
-The next pre-1.0 minor release removes `reconcile`, `playlist`, `briefing`, and
-`feed list`. These commands will be rejected, not redirected; update scripts
-that invoke them before upgrading. `refresh` continues to reconcile configured
-sources and fetch their feeds. `sync` and `update` generate all configured feed
-and briefing playlists as part of synchronization. There is no podsync CLI
-replacement for offline-only reconciliation, targeted playlist regeneration,
-or direct catalog feed listing.
 
 ## Playback
 

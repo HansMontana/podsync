@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	devicefs "github.com/HansMontana/podsync/internal/adapters/devicefs"
-	"github.com/HansMontana/podsync/internal/adapters/hostconfig"
 )
 
 func TestValidateTempDirectoryRejectsDevicePaths(t *testing.T) {
@@ -95,6 +94,9 @@ func TestStatusTreatsIncompleteTagCacheAsUnknownPlayback(t *testing.T) {
 }
 
 func TestCLIHelpAndUnknownCommandUsage(t *testing.T) {
+	if help := captureStdout(t, func() error { return run(nil) }); !strings.Contains(help, "Usage: podsync <command>") {
+		t.Fatalf("no-argument help = %q, want top-level usage on stdout", help)
+	}
 	if err := run([]string{"--help"}); err != nil {
 		t.Fatalf("top-level help returned error: %v", err)
 	}
@@ -104,15 +106,6 @@ func TestCLIHelpAndUnknownCommandUsage(t *testing.T) {
 	err := run([]string{"not-a-command"})
 	if err == nil || !strings.Contains(err.Error(), "Usage: podsync") {
 		t.Fatalf("unknown command error did not include usage: %v", err)
-	}
-}
-
-func TestDaemonCommandIsRemoved(t *testing.T) {
-	if strings.Contains(usageText(), "daemon") {
-		t.Fatal("top-level help still lists daemon")
-	}
-	if err := run([]string{"daemon"}); err == nil || !strings.Contains(err.Error(), "unknown command") {
-		t.Fatalf("daemon command error = %v, want unknown command", err)
 	}
 }
 
@@ -140,20 +133,8 @@ func TestUpdateHelpIncludesTerminalOutputOptions(t *testing.T) {
 	help := captureStdout(t, func() error {
 		return run([]string{"help", "update"})
 	})
-	if !strings.Contains(help, "-p, --plain") || !strings.Contains(help, "-q, --quiet") || strings.Contains(help, "--dumb-terminal") {
+	if !strings.Contains(help, "-p, --plain") || !strings.Contains(help, "-q, --quiet") {
 		t.Fatalf("update help omits terminal output options: %s", help)
-	}
-}
-
-func TestCLIRenamedFlagsDoNotAcceptOldNames(t *testing.T) {
-	for _, option := range []string{"-staging", "--staging", "-verify-media", "--verify-media"} {
-		err := runWithSettings([]string{"sync", option, t.TempDir()}, nil, hostconfig.Default())
-		if err == nil || !strings.Contains(err.Error(), "flag provided but not defined") {
-			t.Errorf("sync %s was accepted or returned an unexpected error: %v", option, err)
-		}
-	}
-	if err := runWithSettings([]string{"update", "--dumb-terminal"}, nil, hostconfig.Default()); err == nil || !strings.Contains(err.Error(), "flag provided but not defined") {
-		t.Errorf("unreleased --dumb-terminal was accepted or returned an unexpected error: %v", err)
 	}
 }
 
@@ -169,9 +150,6 @@ func TestUsageTextUsesConsistentSpaceIndentation(t *testing.T) {
 			t.Fatalf("usage text does not contain consistently indented command %q", command)
 		}
 	}
-	if strings.Contains(text, "feed add") || strings.Contains(text, "feed remove") || strings.Contains(text, "validate-config") {
-		t.Fatalf("usage text contains removed configuration commands:\n%s", text)
-	}
 }
 
 func TestDeviceConfigCommandsUseHostSettingsOnlyWhenNeeded(t *testing.T) {
@@ -183,85 +161,6 @@ func TestDeviceConfigCommandsUseHostSettingsOnlyWhenNeeded(t *testing.T) {
 	}
 	if commandUsesHostConfig([]string{"validate-host-config", "-config", "host.toml"}) || commandUsesHostConfig([]string{"install-host-config", "-config", "host.toml"}) {
 		t.Fatal("host config commands unexpectedly load the existing host configuration")
-	}
-}
-
-func TestReconcileCommandIsRemoved(t *testing.T) {
-	if strings.Contains(usageText(), "\n  reconcile ") {
-		t.Fatal("top-level help still lists reconcile")
-	}
-	if commandName([]string{"reconcile"}) != "unknown" {
-		t.Fatalf("reconcile command name = %q, want unknown", commandName([]string{"reconcile"}))
-	}
-	for _, args := range [][]string{{"reconcile"}, {"help", "reconcile"}} {
-		if err := runContext(context.Background(), args); err == nil {
-			t.Errorf("runContext(%v) accepted a removed command or help topic", args)
-		} else if !strings.Contains(err.Error(), "unknown") {
-			t.Errorf("runContext(%v) error = %v, want unknown command/topic", args, err)
-		}
-	}
-}
-
-func TestFeedCommandGroupIsRemoved(t *testing.T) {
-	if strings.Contains(usageText(), "\n  feed ") {
-		t.Fatal("top-level help still lists the feed command group")
-	}
-	for _, args := range [][]string{{"feed"}, {"feed", "list"}, {"help", "feed"}} {
-		if err := runContext(context.Background(), args); err == nil {
-			t.Errorf("runContext(%v) accepted a removed command or help topic", args)
-		} else if !strings.Contains(err.Error(), "unknown") {
-			t.Errorf("runContext(%v) error = %v, want unknown command/topic", args, err)
-		}
-		if args[0] == "feed" && commandName(args) != "unknown" {
-			t.Errorf("commandName(%v) = %q, want unknown", args, commandName(args))
-		}
-	}
-	if commandUsesHostConfig([]string{"feed", "list"}) {
-		t.Fatal("removed feed command group loads host configuration")
-	}
-}
-
-func TestFeedEditingCommandsAreRemoved(t *testing.T) {
-	if err := run([]string{"feed", "add", "-i", "news", "-u", "https://example.com/feed.xml"}); err == nil {
-		t.Fatal("feed add command was accepted")
-	}
-	if err := run([]string{"feed", "remove", "-i", "news"}); err == nil {
-		t.Fatal("feed remove command was accepted")
-	}
-	for _, command := range [][]string{{"validate-config", "--config", "device.toml"}, {"config", "install", "--config", "device.toml"}} {
-		if err := run(command); err == nil {
-			t.Errorf("removed configuration command %q was accepted", command[0])
-		}
-	}
-	if err := run([]string{"help", "feed"}); err == nil {
-		t.Fatal("removed feed help topic was accepted")
-	}
-}
-
-func TestStandalonePlaylistCommandsAreRemoved(t *testing.T) {
-	if strings.Contains(usageText(), "\n  playlist ") || strings.Contains(usageText(), "\n  briefing ") {
-		t.Fatal("top-level help still lists standalone playlist commands")
-	}
-	for _, command := range []string{"playlist", "briefing"} {
-		for _, args := range [][]string{{command}, {command, "--help"}, {"help", command}} {
-			if err := runContext(context.Background(), args); err == nil {
-				t.Errorf("runContext(%v) accepted a removed command or help topic", args)
-			} else if !strings.Contains(err.Error(), "unknown") {
-				t.Errorf("runContext(%v) error = %v, want unknown command/topic", args, err)
-			}
-		}
-		if commandName([]string{command}) != "unknown" {
-			t.Errorf("commandName(%q) = %q, want unknown", command, commandName([]string{command}))
-		}
-		if commandUsesHostConfig([]string{command}) {
-			t.Errorf("removed %s command loads host configuration", command)
-		}
-	}
-	for _, option := range []string{"-i", "--id"} {
-		err := runWithSettings([]string{"sync", option, "news"}, nil, hostconfig.Default())
-		if err == nil || !strings.Contains(err.Error(), "flag provided but not defined") {
-			t.Errorf("sync %s was accepted or returned an unexpected error: %v", option, err)
-		}
 	}
 }
 

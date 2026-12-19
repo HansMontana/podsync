@@ -12,14 +12,13 @@ import (
 )
 
 func refresh(ctx context.Context, args []string) error {
-	flags := newFlagSet("refresh", "Usage: podsync refresh [-d, --device-root PATH]")
-	deviceRoot := flags.StringOption("device-root", "d", hostConfigFromContext(ctx).Device.Root, "mounted iPod root (auto-detected if omitted)")
-	if help, err := parseFlags(flags, args); err != nil {
+	flags, _ := newCommandFlagSet("refresh", hostConfigFromContext(ctx))
+	if help, err := flags.parse(args, nil); err != nil {
 		return err
 	} else if help {
 		return nil
 	}
-	report, err := reconcileDeviceWithLockContext(ctx, *deviceRoot, "", nil, true, nil)
+	report, err := reconcileDeviceWithLockContext(ctx, *flags.deviceRoot, "", nil, true, nil)
 	if err != nil {
 		return err
 	}

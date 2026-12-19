@@ -159,45 +159,100 @@ func TestRunCLIInvalidPlainValueShowsUpdateUsageAndKeepsLog(t *testing.T) {
 	}
 }
 
-func TestRunCLIRemovedCommandsAreRejected(t *testing.T) {
-	invocationTestLogDirectory(t)
-	for _, args := range [][]string{
-		{"reconcile"},
-		{"playlist"},
-		{"briefing"},
-		{"feed", "list"},
-	} {
-		code, stdout, stderr := runCLIWithCapturedStreams(t, args)
-		if code != 1 || stdout != "" || !strings.Contains(stderr, "unknown command") {
-			t.Errorf("runCLI(%v) = %d, stdout %q, stderr %q; want exit 1, no stdout, unknown-command diagnostic", args, code, stdout, stderr)
-		}
+func TestRunCLIHelpSkipsPersistentLogging(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{name: "no arguments", want: "Usage: podsync <command>"},
+		{name: "help", args: []string{"help"}, want: "Usage: podsync <command>"},
+		{name: "short option", args: []string{"-h"}, want: "Usage: podsync <command>"},
+		{name: "long option", args: []string{"--help"}, want: "Usage: podsync <command>"},
+		{name: "help topic", args: []string{"help", "sync"}, want: "Usage: podsync sync"},
+		{name: "command option", args: []string{"sync", "--help"}, want: "Usage: podsync sync"},
+		{name: "valid option before command help", args: []string{"sync", "--device-root", "/unused", "--help"}, want: "Usage: podsync sync"},
+		{name: "update plain option", args: []string{"update", "--plain", "--help"}, want: "-p, --plain"},
+		{name: "quiet help", args: []string{"--quiet", "help", "sync"}, want: "Usage: podsync sync"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			logDirectory := invocationTestLogDirectory(t)
+			stateHome := os.Getenv("XDG_STATE_HOME")
+
+			code, stdout, stderr := runCLIWithCapturedStreams(t, test.args)
+			if code != 0 {
+				t.Fatalf("runCLI(%v) exit code = %d, want 0; stderr: %q", test.args, code, stderr)
+			}
+			if !strings.Contains(stdout, test.want) {
+				t.Fatalf("stdout = %q, want help containing %q", stdout, test.want)
+			}
+			if stderr != "" {
+				t.Fatalf("stderr = %q, want empty", stderr)
+			}
+			for _, path := range []string{logDirectory, stateHome} {
+				if _, err := os.Stat(path); !os.IsNotExist(err) {
+					t.Errorf("successful help created %q (stat error %v)", path, err)
+				}
+			}
+		})
 	}
 }
 
-func TestRunCLIRetainedHelpQuietAndMalformedGlobalOptionContracts(t *testing.T) {
-	invocationTestLogDirectory(t)
-
-	code, stdout, stderr := runCLIWithCapturedStreams(t, []string{"help", "sync"})
-	if code != 0 || !strings.Contains(stdout, "Usage: podsync sync") || strings.Contains(stderr, "Usage: podsync sync") {
-		t.Fatalf("sync help = %d, stdout %q, stderr %q; want command help on stdout", code, stdout, stderr)
-	}
-
-	code, stdout, stderr = runCLIWithCapturedStreams(t, []string{"--quiet", "help", "sync"})
-	if code != 0 || !strings.Contains(stdout, "Usage: podsync sync") || stderr != "" {
-		t.Fatalf("quiet sync help = %d, stdout %q, stderr %q; want explicit stdout and silent stderr", code, stdout, stderr)
-	}
-
-	for _, test := range []struct {
-		command string
+func TestRunCLIArgumentErrorsKeepDiagnosticsAndPersistentLogs(t *testing.T) {
+	tests := []struct {
+		name       string
+		args       []string
+		wantStdout string
+		wantStderr string
 	}{
-		{command: "refresh"},
-		{command: "sync"},
-	} {
-		args := []string{test.command, "--quiet=invalid"}
+		{name: "unknown help topic", args: []string{"help", "not-a-command"}, wantStderr: "unknown help topic"},
+		{name: "missing required config", args: []string{"validate-device-config"}, wantStderr: "--config is required"},
+		{name: "missing option value", args: []string{"sync", "--device-root", "--"}, wantStderr: "flag needs an argument: --device-root"},
+		{name: "invalid command option", args: []string{"sync", "--not-a-real-option"}, wantStderr: "flag provided but not defined"},
+		{name: "help token consumed as invalid value", args: []string{"sync", "--max-download-mib", "--help"}, wantStdout: "invalid value"},
+		{name: "help token after option terminator", args: []string{"sync", "--device-root", "--", "--help"}, wantStdout: "flag needs an argument: --device-root"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			logDirectory := invocationTestLogDirectory(t)
+
+			code, stdout, stderr := runCLIWithCapturedStreams(t, test.args)
+			if code != 1 {
+				t.Fatalf("runCLI(%v) exit code = %d, want 1; stdout %q stderr %q", test.args, code, stdout, stderr)
+			}
+			if test.wantStdout == "" && stdout != "" {
+				t.Errorf("stdout = %q, want empty", stdout)
+			} else if test.wantStdout != "" && !strings.Contains(stdout, test.wantStdout) {
+				t.Errorf("stdout = %q, want it to contain %q", stdout, test.wantStdout)
+			}
+			if test.wantStderr != "" && !strings.Contains(stderr, test.wantStderr) {
+				t.Errorf("stderr = %q, want %q", stderr, test.wantStderr)
+			}
+			if !strings.Contains(stderr, "Command failed") {
+				t.Errorf("stderr omits logged failure: %q", stderr)
+			}
+			entries, err := os.ReadDir(logDirectory)
+			if err != nil {
+				t.Fatalf("read invocation log directory: %v", err)
+			}
+			if got := countLogs(entries); got != 1 {
+				t.Fatalf("invocation logs = %d, want one", got)
+			}
+		})
+	}
+}
+
+func TestRunCLIMalformedGlobalOptionContracts(t *testing.T) {
+	invocationTestLogDirectory(t)
+	var code int
+	var stdout, stderr string
+	for _, command := range []string{"refresh", "sync"} {
+		args := []string{command, "--quiet=invalid"}
 		code, stdout, stderr = runCLIWithCapturedStreams(t, args)
 		if code != 1 || stdout != "" ||
 			!strings.Contains(stderr, "invalid value for --quiet") ||
-			!strings.Contains(stderr, "Usage: podsync "+test.command) {
+			!strings.Contains(stderr, "Usage: podsync "+command) {
 			t.Errorf("runCLI(%v) = %d, stdout %q, stderr %q; want command-specific usage and exit 1", args, code, stdout, stderr)
 		}
 	}

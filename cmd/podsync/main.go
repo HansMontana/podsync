@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -54,8 +55,11 @@ func runCLI(rawArgs []string) int {
 	started := time.Now()
 	args, outputOptions, optionErr := parseOutputOptions(rawArgs)
 	quiet := outputOptions.Quiet
-	command := commandName(args)
 	settings := hostconfig.Default()
+	if optionErr == nil && printHelpWithoutInvocationLog(args, settings) {
+		return 0
+	}
+	command := commandName(args)
 	var configErr error
 	if commandUsesHostConfig(args) {
 		settings, configErr = hostconfig.LoadDefault()
@@ -163,6 +167,50 @@ func runCLI(rawArgs []string) int {
 		logger.WithComponent("cli").Info(fmt.Sprintf("Command duration: %s", time.Since(started).Round(time.Millisecond)))
 	}
 	return exitCode
+}
+
+func printHelpWithoutInvocationLog(args []string, settings hostconfig.Config) bool {
+	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" {
+		printUsage(os.Stdout)
+		return true
+	}
+	if args[0] == "help" {
+		switch len(args) {
+		case 1:
+			printUsage(os.Stdout)
+			return true
+		case 2:
+			if text, err := commandHelpText(args[1]); err == nil {
+				fmt.Fprintln(os.Stdout, text)
+				return true
+			}
+		}
+		return false
+	}
+
+	// A help token only triggers a side-effect-free parse preflight. The
+	// parser's successful help result, not the token itself, skips logging.
+	hasHelpOption := false
+	for _, arg := range args[1:] {
+		if arg == "-h" || arg == "--help" {
+			hasHelpOption = true
+			break
+		}
+	}
+	if !hasHelpOption {
+		return false
+	}
+	flags, knownCommand := newCommandFlagSet(args[0], settings)
+	if !knownCommand {
+		return false
+	}
+	var output bytes.Buffer
+	help, err := flags.parse(args[1:], &output)
+	if err != nil || !help {
+		return false
+	}
+	_, _ = io.Copy(os.Stdout, &output)
+	return true
 }
 
 type commandOutputOptions struct {
