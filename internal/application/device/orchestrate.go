@@ -12,6 +12,12 @@ import (
 type ProgressFunc func(completed, total int, current catalog.Episode, reused bool)
 type WarningFunc func(message string)
 
+// PartialPlanResult carries CLI-reconstructed playlists and retained fallback media paths.
+type PartialPlanResult struct {
+	Playlists     []PlaylistFile
+	FallbackPaths []string
+}
+
 type EpisodeSyncOptions struct {
 	VerifyMedia         bool
 	ReportPreparation   PreparationReporter
@@ -27,7 +33,7 @@ type EpisodeSyncOptions struct {
 	PreservePlaylists   []PlaylistFile
 	BeforeFilePlan      func() error // Runs before each batch applies its device file plan.
 	BeforeFinalFilePlan func() error // Runs once before the complete playlists and deletions are applied.
-	PartialPlan         func(map[string]catalog.Episode, []PlaylistFile, []string) ([]PlaylistFile, []string, error)
+	PartialPlan         func(map[string]catalog.Episode, map[string]string, []PlaylistFile) (PartialPlanResult, error)
 	ownership           *mediaOwnership
 }
 

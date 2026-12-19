@@ -317,9 +317,14 @@ func (run *episodeSyncRun) syncEpisodeBatch(ctx context.Context, batch episodeSy
 			}
 		}
 		if len(unavailable) > 0 {
-			planPlaylists, keep, err = options.PartialPlan(unavailable, planPlaylists, keep)
+			partial, err := options.PartialPlan(unavailable, options.EpisodePaths, planPlaylists)
 			if err != nil {
 				return false, fmt.Errorf("reconcile partial episode plan: %w", err)
+			}
+			planPlaylists = partial.Playlists
+			keep = appendUniquePaths(keep, partial.FallbackPaths)
+			for _, relative := range partial.FallbackPaths {
+				options.RetainedPaths[relative] = struct{}{}
 			}
 			planPlaylists = restorePreservedPlaylists(planPlaylists, options.PreservePlaylists)
 		}
