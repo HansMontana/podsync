@@ -48,10 +48,8 @@ func runContext(ctx context.Context, args []string) error {
 		return installDeviceConfig(ctx, args[1:])
 	case "install-host-config":
 		return installHostConfig(args[1:])
-	case "reconcile":
-		return reconcile(ctx, args[1:], false)
 	case "refresh":
-		return reconcile(ctx, args[1:], true)
+		return refresh(ctx, args[1:])
 	case "update":
 		return update(ctx, args[1:])
 	case "status":
@@ -79,7 +77,6 @@ Commands:
   validate-host-config    Validate host configuration without installing it.
   install-device-config   Install device configuration and reconcile its sources.
   install-host-config     Install host configuration in the OS user config directory.
-  reconcile               Add configured source feeds to device state.
   refresh                 Reconcile and refresh all configured source feeds.
   update                  Refresh feeds, sync selected media, and verify the device.
   status                  Show device state and playback summary.
@@ -122,8 +119,6 @@ func commandHelpText(command string) (string, error) {
 		text = "Usage: podsync install-device-config -c, --config PATH [-d, --device-root PATH]\n\nInstall device configuration and reconcile its source feeds."
 	case "install-host-config":
 		text = "Usage: podsync install-host-config -c, --config PATH\n\nInstall host configuration in the OS user configuration directory."
-	case "reconcile":
-		text = "Usage: podsync reconcile [-d, --device-root PATH]\n\nReconcile the installed device configuration's source feeds into the device database."
 	case "refresh":
 		text = "Usage: podsync refresh [-d, --device-root PATH]\n\nReconcile and refresh all source feeds in the installed device configuration."
 	case "update":

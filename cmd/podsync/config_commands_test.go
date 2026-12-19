@@ -196,7 +196,7 @@ func TestDeviceCommandsRejectExternalConfigOverrides(t *testing.T) {
 	}
 
 	commands := [][]string{
-		{"reconcile"}, {"refresh"}, {"update"}, {"sync"}, {"status"}, {"verify"},
+		{"refresh"}, {"update"}, {"sync"}, {"status"}, {"verify"},
 		{"playlist", "-id", "news"}, {"briefing", "-id", "daily"}, {"feed", "list"},
 	}
 	for _, command := range commands {

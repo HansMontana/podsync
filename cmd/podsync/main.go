@@ -266,7 +266,7 @@ func commandName(args []string) string {
 			return "feed-list"
 		}
 		return "feed"
-	case "validate-device-config", "validate-host-config", "install-device-config", "install-host-config", "reconcile", "refresh", "update", "status", "verify", "playlist", "briefing", "sync":
+	case "validate-device-config", "validate-host-config", "install-device-config", "install-host-config", "refresh", "update", "status", "verify", "playlist", "briefing", "sync":
 		return args[0]
 	default:
 		return "unknown"
@@ -357,7 +357,7 @@ func commandUsesHostConfig(args []string) bool {
 	switch args[0] {
 	case "validate-device-config", "validate-host-config", "install-host-config":
 		return false
-	case "install-device-config", "reconcile", "refresh", "update", "status", "verify", "feed", "playlist", "briefing", "sync":
+	case "install-device-config", "refresh", "update", "status", "verify", "feed", "playlist", "briefing", "sync":
 		return true
 	default:
 		return false

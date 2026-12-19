@@ -51,21 +51,15 @@ func listFeeds(ctx context.Context, args []string) error {
 	return nil
 }
 
-func reconcile(ctx context.Context, args []string, refresh bool) error {
-	command := "reconcile"
-	usage := "Usage: podsync reconcile [-d, --device-root PATH]"
-	if refresh {
-		command = "refresh"
-		usage = "Usage: podsync refresh [-d, --device-root PATH]"
-	}
-	flags := newFlagSet(command, usage)
+func refresh(ctx context.Context, args []string) error {
+	flags := newFlagSet("refresh", "Usage: podsync refresh [-d, --device-root PATH]")
 	deviceRoot := flags.StringOption("device-root", "d", hostConfigFromContext(ctx).Device.Root, "mounted iPod root (auto-detected if omitted)")
 	if help, err := parseFlags(flags, args); err != nil {
 		return err
 	} else if help {
 		return nil
 	}
-	report, err := reconcileDeviceWithLockContext(ctx, *deviceRoot, "", nil, refresh, nil)
+	report, err := reconcileDeviceWithLockContext(ctx, *deviceRoot, "", nil, true, nil)
 	if err != nil {
 		return err
 	}

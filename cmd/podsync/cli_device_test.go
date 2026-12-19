@@ -164,7 +164,7 @@ func TestUsageTextUsesConsistentSpaceIndentation(t *testing.T) {
 			t.Fatalf("usage line starts with a tab: %q", line)
 		}
 	}
-	for _, command := range []string{"validate-device-config", "validate-host-config", "install-device-config", "install-host-config", "reconcile", "refresh", "update", "status", "verify", "feed", "playlist", "briefing", "sync", "version"} {
+	for _, command := range []string{"validate-device-config", "validate-host-config", "install-device-config", "install-host-config", "refresh", "update", "status", "verify", "feed", "playlist", "briefing", "sync", "version"} {
 		if !strings.Contains(text, "  "+command) {
 			t.Fatalf("usage text does not contain consistently indented command %q", command)
 		}
@@ -189,6 +189,22 @@ func TestDeviceConfigCommandsUseHostSettingsOnlyWhenNeeded(t *testing.T) {
 	}
 	if commandUsesHostConfig([]string{"validate-host-config", "-config", "host.toml"}) || commandUsesHostConfig([]string{"install-host-config", "-config", "host.toml"}) {
 		t.Fatal("host config commands unexpectedly load the existing host configuration")
+	}
+}
+
+func TestReconcileCommandIsRemoved(t *testing.T) {
+	if strings.Contains(usageText(), "\n  reconcile ") {
+		t.Fatal("top-level help still lists reconcile")
+	}
+	if commandName([]string{"reconcile"}) != "unknown" {
+		t.Fatalf("reconcile command name = %q, want unknown", commandName([]string{"reconcile"}))
+	}
+	for _, args := range [][]string{{"reconcile"}, {"help", "reconcile"}} {
+		if err := runContext(context.Background(), args); err == nil {
+			t.Errorf("runContext(%v) accepted a removed command or help topic", args)
+		} else if !strings.Contains(err.Error(), "unknown") {
+			t.Errorf("runContext(%v) error = %v, want unknown command/topic", args, err)
+		}
 	}
 }
 
