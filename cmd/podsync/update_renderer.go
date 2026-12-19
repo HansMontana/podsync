@@ -297,8 +297,8 @@ func renderFinalUpdateSummary(snapshot updateProgressSnapshot, unicode bool) str
 		line("Media retrieval", "none required")
 	} else if snapshot.CacheRetrieved > 0 || snapshot.NetworkDownloaded > 0 || snapshot.SharedMediaReuse > 0 || snapshot.NetworkBytesReceived > 0 {
 		retrieval := []string{
-			"cache " + formatCountUnit(snapshot.CacheRetrieved, "episode", "episodes"),
-			"downloaded " + formatCountUnit(snapshot.NetworkDownloaded, "episode", "episodes"),
+			"cache " + formatCountUnit(snapshot.CacheRetrieved, "operation", "operations"),
+			"network downloads " + formatCountUnit(snapshot.NetworkDownloaded, "operation", "operations"),
 			"shared media reused for " + formatCountUnit(snapshot.SharedMediaReuse, "episode", "episodes"),
 			formatBytes(snapshot.NetworkBytesReceived) + " received",
 		}
@@ -306,8 +306,8 @@ func renderFinalUpdateSummary(snapshot updateProgressSnapshot, unicode bool) str
 	}
 	if snapshot.CacheRetrievalFailures > 0 || snapshot.NetworkDownloadFailures > 0 {
 		failures := []string{
-			"cache " + formatCountUnit(snapshot.CacheRetrievalFailures, "episode", "episodes"),
-			"network " + formatCountUnit(snapshot.NetworkDownloadFailures, "episode", "episodes"),
+			"cache " + formatCountUnit(snapshot.CacheRetrievalFailures, "operation", "operations"),
+			"network " + formatCountUnit(snapshot.NetworkDownloadFailures, "operation", "operations"),
 		}
 		line("Retrieval failures", strings.Join(failures, separator))
 	}
@@ -319,7 +319,10 @@ func renderFinalUpdateSummary(snapshot updateProgressSnapshot, unicode bool) str
 		}
 		line("Processing", strings.Join(processing, separator))
 	}
-	line("Transferred files", formatTransferSummary(snapshot.CopiesCompleted, snapshot.CopiesTotal, snapshot.DeviceBytesCopied))
+	if snapshot.TransferSummaryReady || snapshot.CopiesTotal > 0 || snapshot.CopiesCompleted > 0 ||
+		snapshot.DeviceBytesCopied > 0 || snapshot.CurrentFilePhase == "copy" && snapshot.CurrentCopy != "" {
+		line("Transferred files", formatTransferSummary(snapshot.CopiesCompleted, snapshot.CopiesTotal, snapshot.DeviceBytesCopied))
+	}
 	if snapshot.PlaylistsTotal > 0 {
 		line("Playlists", fmt.Sprintf("%s/%s written", formatCount(snapshot.PlaylistsWritten), formatCount(snapshot.PlaylistsTotal)))
 	}
@@ -341,11 +344,21 @@ func renderFinalUpdateSummary(snapshot updateProgressSnapshot, unicode bool) str
 	if snapshot.TagCacheState != "" {
 		line("Rockbox TagCache", snapshot.TagCacheState)
 	}
-	if snapshot.EpisodesSkipped > 0 || snapshot.EpisodesFailed > 0 {
-		line("Episodes unavailable", fmt.Sprintf("%s skipped%s%s failed", formatCount(snapshot.EpisodesSkipped), separator, formatCount(snapshot.EpisodesFailed)))
+	if snapshot.EpisodeResultsReady {
+		if snapshot.EpisodesPreserved > 0 {
+			line("Existing media preserved", formatCountUnit(snapshot.EpisodesPreserved, "episode", "episodes"))
+		}
+		if snapshot.EpisodesUnavailable > 0 {
+			line("Episodes unavailable", formatCountUnit(snapshot.EpisodesUnavailable, "episode", "episodes"))
+		}
+	} else if snapshot.EpisodesSkipped > 0 {
+		line("Episodes skipped", formatCountUnit(snapshot.EpisodesSkipped, "episode", "episodes"))
 	}
-	if snapshot.EpisodesNotAttempted > 0 {
-		line("Not attempted", formatCount(snapshot.EpisodesNotAttempted))
+	if snapshot.EpisodesFailed > 0 {
+		line("Episodes failed", formatCountUnit(snapshot.EpisodesFailed, "episode", "episodes"))
+	}
+	if snapshot.EpisodesIncomplete > 0 {
+		line("Incomplete episodes", formatCountUnit(snapshot.EpisodesIncomplete, "episode", "episodes"))
 	}
 	if snapshot.Warnings > 0 {
 		line("Warnings", fmt.Sprintf("%d; details follow", snapshot.Warnings))

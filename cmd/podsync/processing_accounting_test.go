@@ -95,7 +95,7 @@ func TestProcessingAccountingMatchesProgressConsumers(t *testing.T) {
 		"Episodes with required processing completed: 2",
 		"Processing operations completed: 5",
 		"Processing operations failed: 1",
-		"Episodes reusing acquired media: 1",
+		"Shared-media reuse: 1 episode",
 	} {
 		if !strings.Contains(diagnostic.String(), want) {
 			t.Errorf("diagnostic report missing %q:\n%s", want, diagnostic.String())
@@ -144,19 +144,19 @@ func TestProcessingCancellationStopsBeforeTerminalOutcome(t *testing.T) {
 	snapshot := progress.Snapshot()
 	if snapshot.ProcessingEpisodesComplete != 0 || snapshot.ProcessingOperationsDone != 0 ||
 		snapshot.ProcessingOperationsFailed != 0 || snapshot.EpisodesSkipped != 0 ||
-		snapshot.EpisodesFailed != 0 || snapshot.EpisodesNotAttempted != 1 {
+		snapshot.EpisodesFailed != 0 || snapshot.EpisodesIncomplete != 1 {
 		t.Fatalf("cancelled processing accounting = %+v", snapshot)
 	}
 	rendered := renderFinalUpdateSummary(snapshot, false)
-	var notAttempted string
+	var incomplete string
 	for _, line := range strings.Split(rendered, "\n") {
-		if strings.HasPrefix(strings.TrimSpace(line), "Not attempted") {
-			notAttempted = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "Not attempted"))
+		if strings.HasPrefix(strings.TrimSpace(line), "Incomplete episodes") {
+			incomplete = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "Incomplete episodes"))
 			break
 		}
 	}
-	if !strings.Contains(rendered, "Update cancelled") || notAttempted != "1" {
-		t.Errorf("rendered cancellation summary is incomplete (not attempted = %q):\n%s", notAttempted, rendered)
+	if !strings.Contains(rendered, "Update cancelled") || incomplete != "1 episode" {
+		t.Errorf("rendered cancellation summary is incomplete (incomplete = %q):\n%s", incomplete, rendered)
 	}
 	if strings.Contains(rendered, "Episodes unavailable") {
 		t.Errorf("cancelled batch rendered a terminal episode outcome:\n%s", rendered)

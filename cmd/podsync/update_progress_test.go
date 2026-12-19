@@ -370,31 +370,6 @@ func TestUpdateProgressDistinguishesCancellationFromFatalFailure(t *testing.T) {
 	}
 }
 
-func TestUpdateProgressReportsSelectedEpisodesWithoutTerminalOutcome(t *testing.T) {
-	progress := newUpdateProgress(time.Now(), "")
-	progress.SetSelected(10)
-	for index, stage := range []applicationdevice.PreparationStage{
-		applicationdevice.PreparationEpisodeReady,
-		applicationdevice.PreparationEpisodeSkipped,
-		applicationdevice.PreparationEpisodeFailed,
-		applicationdevice.PreparationEpisodeReady,
-	} {
-		progress.HandlePreparation(applicationdevice.PreparationEvent{
-			Stage: stage, Episode: catalog.Episode{FeedID: 1, GUID: formatCount(index)},
-			Action: applicationdevice.PreparationOnDevice,
-		}, nil)
-	}
-	progress.Finish(errors.New("preparation interrupted"))
-
-	snapshot := progress.Snapshot()
-	if snapshot.EpisodesNotAttempted != 6 {
-		t.Fatalf("episodes without terminal outcomes = %d, want 6", snapshot.EpisodesNotAttempted)
-	}
-	if summary := renderFinalUpdateSummary(snapshot, false); !strings.Contains(summary, "Not attempted") {
-		t.Fatalf("final summary omitted not-attempted episode count:\n%s", summary)
-	}
-}
-
 func TestUpdateProgressTracksMeasuredNetworkAndDeviceBytes(t *testing.T) {
 	progress := newUpdateProgress(time.Now(), "/logs/update.log")
 	episode := catalog.Episode{FeedID: 1, GUID: "bytes", Title: "Large episode"}

@@ -399,14 +399,16 @@ func syncDeviceContext(ctx context.Context, options syncOptions) error {
 			progressState.AddWarning(message)
 		}
 	})
+	preparationReport.RecordEpisodeSyncResult(result)
+	if progressState != nil {
+		progressState.RecordEpisodeSyncResult(result)
+	}
 	preparationReport.Finish(err)
 	if err != nil {
 		return err
 	}
 	if progressState != nil {
 		progressState.CompleteSyncResult(result)
-	}
-	if progressState != nil {
 		progressState.SetStage("Persisting device state")
 		progressState.SetDeviceStateState("saving")
 	}

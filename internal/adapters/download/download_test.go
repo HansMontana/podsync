@@ -91,6 +91,15 @@ func TestEpisodeReportsMeasuredBytesWithKnownAndUnknownTotals(t *testing.T) {
 			if last.Bytes != int64(len(payload)) {
 				t.Fatalf("measured bytes = %d, want %d", last.Bytes, len(payload))
 			}
+			prefixReports := 0
+			for _, update := range updates {
+				if update.Bytes == 512 {
+					prefixReports++
+				}
+			}
+			if prefixReports != 1 {
+				t.Fatalf("already-read prefix was reported %d times in %+v, want once", prefixReports, updates)
+			}
 			if knownTotal && last.TotalBytes != int64(len(payload)) {
 				t.Fatalf("known total = %d, want %d", last.TotalBytes, len(payload))
 			}

@@ -291,6 +291,7 @@ func TestRenderFinalUpdateSummaryRetainsDetailedCountsAndFullLogPath(t *testing.
 	for _, want := range []string{
 		"47 refreshed · 1 failed", "1,195 selected · 1,195 compared",
 		"12 episodes · 15 operations · 1 operation failed", "network or shared media 109 episodes",
+		"cache 40 operations", "network downloads 64 operations",
 		"shared media reused for 3 episodes", "151", "12/12 written", "3/3", "1,260/1,260",
 		"Diagnostic log", logPath, "News: HTTP 503", "Deep ocean: extraction failed",
 	} {
@@ -310,7 +311,7 @@ func TestRenderFinalUpdateSummaryUsesSingularUnitsAndClearMediaLabels(t *testing
 	got := renderFinalUpdateSummary(snapshot, true)
 	for _, want := range []string{
 		"2 episodes total", "device 1 episode", "cache 0 episodes", "network or shared media 1 episode",
-		"downloaded 1 episode", "shared media reused for 1 episode",
+		"network downloads 1 operation", "shared media reused for 1 episode",
 		"1 episode · 1 operation · 1 operation failed",
 	} {
 		if !strings.Contains(got, want) {
@@ -324,7 +325,7 @@ func TestRenderFinalUpdateSummaryShowsNoDownloadAndCompletedWork(t *testing.T) {
 		Device: "iPod mini", Outcome: "Update complete", Duration: 19 * time.Second,
 		LogPath: "/home/user/.local/state/podsync/logs/update.log", TerminalWidth: 80,
 		FeedTotal: 48, FeedsSucceeded: 48, Selected: 840, Compared: 840,
-		ComparisonComplete: true, VerificationComplete: true,
+		ComparisonComplete: true, VerificationComplete: true, TransferSummaryReady: true,
 	}
 	got := renderFinalUpdateSummary(snapshot, true)
 	for _, want := range []string{"iPod mini", "48 refreshed · 0 failed", "840 selected · 840 compared", "Media retrieval", "none required", "Transferred files", "Verified files", "0/0", "19s", "Diagnostic log"} {

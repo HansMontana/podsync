@@ -115,17 +115,29 @@ func episodeWithOptions(ctx context.Context, client *http.Client, e catalog.Epis
 	}
 	prefix := make([]byte, 512)
 	n, readErr := io.ReadFull(response.Body, prefix)
+	totalBytes := response.ContentLength
+	if totalBytes < 0 {
+		totalBytes = 0
+	}
+	reportPrefix := func() {
+		if progress != nil && n > 0 {
+			progress(Progress{Bytes: int64(n), TotalBytes: totalBytes})
+		}
+	}
 	if readErr != nil && readErr != io.EOF && readErr != io.ErrUnexpectedEOF {
+		reportPrefix()
 		return "", fmt.Errorf("read media header: %w", readErr)
 	}
 	detected := http.DetectContentType(prefix[:n])
 	looksLikeMP4 := n >= 8 && bytes.Equal(prefix[4:8], []byte("ftyp"))
 	if isKnownNonAudioType(detected) {
+		reportPrefix()
 		return "", &UnsupportedMediaError{ContentType: mediaType, Detected: detected}
 	}
 	videoDetected := (strings.HasPrefix(detected, "video/") && declaredType != "audio/mp4") || (looksLikeMP4 && declaredType != "audio/mp4")
 	if videoDetected {
 		if !allowVideo || !declaredAudio {
+			reportPrefix()
 			return "", &UnsupportedMediaError{ContentType: mediaType, Detected: detected}
 		}
 		if videoCandidate != nil {
@@ -135,6 +147,7 @@ func episodeWithOptions(ctx context.Context, client *http.Client, e catalog.Epis
 
 	file, err := os.CreateTemp(stagingDir, "podsync-download-*")
 	if err != nil {
+		reportPrefix()
 		return "", fmt.Errorf("create staging file: %w", err)
 	}
 	stagedPath := file.Name()
@@ -145,10 +158,6 @@ func episodeWithOptions(ctx context.Context, client *http.Client, e catalog.Epis
 		}
 	}()
 
-	totalBytes := response.ContentLength
-	if totalBytes < 0 {
-		totalBytes = 0
-	}
 	remaining := maxSize - int64(n)
 	var body io.Reader = io.LimitReader(response.Body, remaining+1)
 	var measured *progressReader

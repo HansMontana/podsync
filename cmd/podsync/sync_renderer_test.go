@@ -67,7 +67,13 @@ func TestSyncProgressSummaryUsesOnlyStandaloneSyncAccounting(t *testing.T) {
 	progressState.HandleFile(applicationdevice.FileProgress{Phase: "delete", Batch: 1, Total: 1})
 	progressState.HandleFile(applicationdevice.FileProgress{Phase: "delete", Batch: 1, Completed: 1, Total: 1, Relative: "Podcasts/news/obsolete.mp3"})
 
-	progressState.CompleteSyncResult(applicationdevice.EpisodeSyncResult{Selected: 2, Prepared: 1, Downloaded: 1, Transferred: 1, Skipped: 1})
+	progressState.AddWarning("Episode unavailable: Deep ocean: synthetic processing failure")
+	progressState.CompleteSyncResult(applicationdevice.EpisodeSyncResult{
+		Selected: 2, Prepared: 1, Downloaded: 1, Transferred: 1, Skipped: 1,
+		Failures: []applicationdevice.EpisodeFailure{{
+			Episode: shared, Err: errors.New("synthetic processing failure"),
+		}},
+	})
 	progressState.SetDeviceStateState("saving")
 	progressState.SetDeviceStateState("saved")
 	progressState.SetStage("Requesting Rockbox TagCache update")
@@ -92,7 +98,7 @@ func TestSyncProgressSummaryUsesOnlyStandaloneSyncAccounting(t *testing.T) {
 		"Sync completed with warnings",
 		"2 selected | 2 compared",
 		"1 episode total",
-		"downloaded 1 episode",
+		"network downloads 1 operation",
 		"shared media reused for 1 episode",
 		"1 episode | 1 operation | 1 operation failed",
 		"1/1 file, 512 B",
@@ -131,6 +137,50 @@ func TestSyncProgressSummaryUsesOnlyStandaloneSyncAccounting(t *testing.T) {
 	}
 }
 
+func TestSyncProgressSummaryUsesPreservedAndUnavailableResults(t *testing.T) {
+	feedNames := map[int64]string{1: "News"}
+	preserved := catalog.Episode{FeedID: 1, GUID: "preserved", Title: "Previously playable"}
+	unavailable := catalog.Episode{FeedID: 1, GUID: "unavailable", Title: "Missing episode"}
+	result := applicationdevice.EpisodeSyncResult{
+		Selected:  2,
+		Skipped:   2,
+		Preserved: 1,
+		Failures: []applicationdevice.EpisodeFailure{
+			{Episode: preserved, Err: errors.New("HTTP 503"), Preserved: true},
+			{Episode: unavailable, Err: errors.New("HTTP 404")},
+		},
+	}
+	state := newSyncProgress(time.Now(), "/logs/sync.log")
+	state.SetSelected(2)
+	for _, failure := range result.Failures {
+		state.HandlePreparation(applicationdevice.PreparationEvent{
+			Stage:   applicationdevice.PreparationEpisodeSkipped,
+			Episode: failure.Episode,
+			Err:     failure.Err,
+		}, feedNames)
+	}
+	state.AddWarning("Existing media preserved: News: Previously playable: HTTP 503")
+	state.AddWarning("Episode unavailable: News: Missing episode: HTTP 404")
+	state.CompleteSyncResult(result)
+	state.Finish(partialCompletion(result.FailureError()))
+
+	summary := renderFinalUpdateSummary(state.Snapshot(), false)
+	for _, want := range []string{
+		"Existing media preserved",
+		"1 episode",
+		"Episodes unavailable",
+		"Existing media preserved: News: Previously playable: HTTP 503",
+		"Episode unavailable: News: Missing episode: HTTP 404",
+	} {
+		if !strings.Contains(summary, want) {
+			t.Errorf("sync summary omits %q:\n%s", want, summary)
+		}
+	}
+	if strings.Contains(summary, "Episodes unavailable  2") {
+		t.Fatalf("preserved media was counted as unavailable:\n%s", summary)
+	}
+}
+
 func TestSyncProgressOutcomeNames(t *testing.T) {
 	tests := []struct {
 		name string
@@ -160,10 +210,29 @@ func TestSyncSummaryOmitsSelectionAndTagCacheBeforeThoseStagesRun(t *testing.T) 
 	progressState.Finish(errors.New("device unavailable"))
 
 	summary := renderFinalUpdateSummary(progressState.Snapshot(), false)
-	for _, absent := range []string{"Episodes", "Rockbox TagCache", "Refresh", "Verify"} {
+	for _, absent := range []string{"Episodes", "Rockbox TagCache", "Refresh", "Verify", "Transferred files"} {
 		if strings.Contains(summary, absent) {
 			t.Errorf("early sync failure summary includes stage %q that did not occur:\n%s", absent, summary)
 		}
+	}
+}
+
+func TestSyncTransferSummaryRequiresEvaluatedTransferRequirements(t *testing.T) {
+	state := newSyncProgress(time.Now(), "")
+	state.SetSelected(1)
+	state.HandlePreparation(applicationdevice.PreparationEvent{
+		Stage:   applicationdevice.PreparationCompared,
+		Total:   1,
+		Summary: applicationdevice.PreparationSummary{OnDevice: 1},
+	}, nil)
+	state.CompleteSyncResult(applicationdevice.EpisodeSyncResult{
+		Selected: 1, Prepared: 1, OnDevice: 1,
+	})
+	state.Finish(nil)
+
+	summary := renderFinalUpdateSummary(state.Snapshot(), false)
+	if !strings.Contains(summary, "Transferred files") || !strings.Contains(summary, "none required") {
+		t.Fatalf("successful no-transfer sync omitted evaluated transfer conclusion:\n%s", summary)
 	}
 }
 

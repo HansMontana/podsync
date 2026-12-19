@@ -39,10 +39,11 @@ func TestPreparationReportSeparatesCacheCandidatesFromCompletedSources(t *testin
 		"Comparing episodes: 2/2 (100%)",
 		"Download (miss) 1/1: News: cache",
 		"Cache candidates: 1",
-		"Cache hits: 0",
-		"Downloads planned: 0",
-		"Network downloads: 1",
-		"Cache fallbacks: 1",
+		"Cache candidates: 1 episode",
+		"Cache retrievals: 0 operations",
+		"Network candidates: 0 episodes",
+		"Network downloads: 1 operation",
+		"Cache fallbacks: 1 operation",
 		"Prepared episodes: 2/2",
 		"Episodes on device: 1",
 		"Prepared from downloads: 1",
@@ -107,9 +108,9 @@ func TestPreparationReportTracksSharedAcquisitionAndProcessingPhases(t *testing.
 		"Download 1/3: First",
 		"Cache 2/3: Second",
 		"Shared media 3/3: Third",
-		"Cache hits: 1",
-		"Network downloads: 1",
-		"Episodes reusing acquired media: 1",
+		"Cache retrievals: 1 operation",
+		"Network downloads: 1 operation",
+		"Shared-media reuse: 1 episode",
 		"Prepared episodes: 3/3",
 	} {
 		if !strings.Contains(output.String(), want) {
@@ -166,7 +167,7 @@ func TestPreparationReportCountsFailedAndUnattemptedEpisodes(t *testing.T) {
 	for _, want := range []string{
 		"Prepared episodes: 1/3",
 		"Failed episodes: 1",
-		"Not attempted: 1",
+		"Episodes without a final outcome: 1",
 		"Skipped episodes: 0",
 	} {
 		if !strings.Contains(output.String(), want) {
@@ -178,19 +179,56 @@ func TestPreparationReportCountsFailedAndUnattemptedEpisodes(t *testing.T) {
 	}
 }
 
-func TestPreparationReportNamesEpisodeLocalFailureAndReason(t *testing.T) {
+func TestPreparationReportUsesAuthoritativeEpisodeSyncResultForFailureLabels(t *testing.T) {
 	var output bytes.Buffer
 	report := newSyncPreparationReport(logging.New(&output), 1, map[int64]string{1: "News"}, false)
 	episode := catalog.Episode{FeedID: 1, GUID: "unavailable", Title: "Unavailable"}
 	report.Handle(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationCompared, Total: 1, Summary: applicationdevice.PreparationSummary{DownloadsNeeded: 1}})
 	report.Handle(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationStarted, Total: 1})
 	report.Handle(applicationdevice.PreparationEvent{Stage: applicationdevice.PreparationEpisodeSkipped, Episode: episode, Err: errors.New("unexpected EOF")})
+	report.RecordEpisodeSyncResult(applicationdevice.EpisodeSyncResult{
+		Skipped: 1,
+		Failures: []applicationdevice.EpisodeFailure{
+			{Episode: episode, Err: errors.New("unexpected EOF")},
+		},
+	})
 	report.Finish(nil)
 
-	for _, want := range []string{"Episode unavailable: News: Unavailable: unexpected EOF", "Episode-local failures: 1", "Skipped episodes: 1"} {
+	for _, want := range []string{"Episode-local failures: 1", "Episodes unavailable: 1 episode"} {
 		if !strings.Contains(output.String(), want) {
 			t.Errorf("preparation report does not include %q:\n%s", want, output.String())
 		}
+	}
+	if strings.Contains(output.String(), "Skipped episodes: 1") {
+		t.Fatalf("authoritative episode result was not used for the summary:\n%s", output.String())
+	}
+}
+
+func TestPreparationReportSeparatesPreservedFromUnavailableEpisodes(t *testing.T) {
+	var output bytes.Buffer
+	report := newSyncPreparationReport(logging.New(&output), 2, nil, false)
+	preserved := catalog.Episode{FeedID: 1, GUID: "preserved", Title: "Playable"}
+	unavailable := catalog.Episode{FeedID: 1, GUID: "unavailable", Title: "Missing"}
+	report.RecordEpisodeSyncResult(applicationdevice.EpisodeSyncResult{
+		Skipped:   2,
+		Preserved: 1,
+		Failures: []applicationdevice.EpisodeFailure{
+			{Episode: preserved, Err: errors.New("HTTP 503"), Preserved: true},
+			{Episode: unavailable, Err: errors.New("HTTP 404")},
+		},
+	})
+	report.logOutcomeSummary(report.logger.Info)
+
+	for _, want := range []string{
+		"Existing media preserved: 1 episode",
+		"Episodes unavailable: 1 episode",
+	} {
+		if !strings.Contains(output.String(), want) {
+			t.Errorf("episode sync result report omitted %q:\n%s", want, output.String())
+		}
+	}
+	if strings.Contains(output.String(), "Episodes unavailable: 2 episodes") {
+		t.Fatalf("preserved media was counted as unavailable:\n%s", output.String())
 	}
 }
 

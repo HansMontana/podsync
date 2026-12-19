@@ -305,9 +305,6 @@ func (progress *updateProgress) HandlePreparation(event applicationdevice.Prepar
 		}
 		progress.terminalEpisodes[identity] = struct{}{}
 		progress.snapshot.EpisodesSkipped++
-		if event.Err != nil {
-			progress.addWarningLocked(fmt.Sprintf("Episode unavailable: %s: %v", label, event.Err))
-		}
 	case applicationdevice.PreparationEpisodeFailed:
 		if _, exists := progress.terminalEpisodes[identity]; !exists {
 			progress.terminalEpisodes[identity] = struct{}{}
@@ -394,7 +391,7 @@ func (progress *updateProgress) Finish(err error) {
 	}
 	progress.snapshot.ProcessingEpisodesComplete = len(progress.processedEpisodes)
 	progress.snapshot.ProcessingWaiting = len(progress.waitingProcessing)
-	progress.snapshot.EpisodesNotAttempted = max(0, progress.snapshot.Selected-len(progress.terminalEpisodes))
+	progress.snapshot.EpisodesIncomplete = max(0, progress.snapshot.Selected-len(progress.terminalEpisodes))
 	progress.mu.Unlock()
 }
 

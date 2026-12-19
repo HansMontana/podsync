@@ -65,7 +65,7 @@ func TestEpisodesDoesNotRetainMissingManagedPathForSkippedEpisode(t *testing.T) 
 			}
 
 			err := Episodes(context.Background(), server.Client(), t.TempDir(), root, []catalog.Episode{current}, playlists, []string{oldPath, playlistPath}, resolver, EpisodeSyncOptions{MediaOps: realMediaOperations(), Files: files})
-			if err == nil || !strings.Contains(err.Error(), "selected episodes unavailable") {
+			if err == nil || !strings.Contains(err.Error(), "selected episodes could not be prepared") {
 				t.Fatalf("Episodes() error = %v, want partial unsupported-media result", err)
 			}
 			for _, path := range []string{oldPath, currentPath} {
@@ -134,7 +134,7 @@ func TestEpisodesPreservesSourceSignatureForSkippedSamePathReplacement(t *testin
 		{Relative: "Podsync/managed-files.txt", Content: []byte(relative + "\n" + playlistPath + "\n")},
 	}
 
-	if err := Episodes(context.Background(), server.Client(), t.TempDir(), root, []catalog.Episode{current}, playlists, []string{relative, playlistPath}, resolver, EpisodeSyncOptions{MediaOps: realMediaOperations(), Files: files}); err == nil || !strings.Contains(err.Error(), "selected episodes unavailable") {
+	if err := Episodes(context.Background(), server.Client(), t.TempDir(), root, []catalog.Episode{current}, playlists, []string{relative, playlistPath}, resolver, EpisodeSyncOptions{MediaOps: realMediaOperations(), Files: files}); err == nil || !strings.Contains(err.Error(), "selected episodes could not be prepared") {
 		t.Fatalf("Episodes() error = %v, want partial unsupported-media result", err)
 	}
 	if data, err := os.ReadFile(destination); err != nil || string(data) != "old audio" {
@@ -257,7 +257,7 @@ func TestChunkedEpisodesDoNotRetainMissingPathsForSkippedEpisodes(t *testing.T) 
 	}
 
 	err := EpisodesWithResolverAndProgressAndWarningsWithOptions(context.Background(), server.Client(), t.TempDir(), root, episodes, playlists, managed, nil, resolver, EpisodeSyncOptions{MediaOps: realMediaOperations(), Files: realDeviceFiles()}, nil, nil, nil)
-	if err == nil || !strings.Contains(err.Error(), "selected episodes unavailable") {
+	if err == nil || !strings.Contains(err.Error(), "selected episodes could not be prepared") {
 		t.Fatalf("chunked Episodes() error = %v, want partial unsupported-media result", err)
 	}
 

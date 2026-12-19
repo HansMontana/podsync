@@ -113,6 +113,9 @@ type updateProgressSnapshot struct {
 	NetworkBytesReceived       int64
 	NetworkBytesPerSecond      float64
 	NetworkRateSampleAt        time.Time
+	EpisodeResultsReady        bool
+	EpisodesPreserved          int
+	EpisodesUnavailable        int
 	ProcessingWaiting          int
 	ActiveProcessing           []progressTask
 	ProcessingEpisodesComplete int
@@ -124,10 +127,11 @@ type updateProgressSnapshot struct {
 	ReadyNetwork               int
 	EpisodesSkipped            int
 	EpisodesFailed             int
-	EpisodesNotAttempted       int
+	EpisodesIncomplete         int
 	CopiesCompleted            int
 	CopiesTotal                int
 	DeviceBytesCopied          int64
+	TransferSummaryReady       bool
 	DeviceBytesPerSecond       float64
 	DeviceRateSampleAt         time.Time
 	BatchCopiesCompleted       int
@@ -291,8 +295,23 @@ func (progress *updateProgress) CompletePhase(name, result string, warnings int)
 	progress.mu.Unlock()
 }
 
+func (progress *updateProgress) RecordEpisodeSyncResult(result applicationdevice.EpisodeSyncResult) {
+	progress.mu.Lock()
+	if !progress.snapshot.EpisodeResultsReady {
+		progress.snapshot.EpisodeResultsReady = true
+		progress.snapshot.EpisodesSkipped = result.Skipped
+		progress.snapshot.EpisodesPreserved = result.Preserved
+		progress.snapshot.EpisodesUnavailable = result.Skipped - result.Preserved
+	}
+	progress.mu.Unlock()
+}
+
 func (progress *updateProgress) CompleteSyncResult(result applicationdevice.EpisodeSyncResult) {
-	snapshot := progress.Snapshot()
+	progress.RecordEpisodeSyncResult(result)
+	progress.mu.Lock()
+	snapshot := progress.snapshot
+	progress.snapshot.TransferSummaryReady = true
+	progress.mu.Unlock()
 	warnings := 0
 	if result.FailureError() != nil {
 		warnings = 1
