@@ -80,6 +80,7 @@ type updateProgressSnapshot struct {
 	FeedsCompleted             int
 	FeedsSucceeded             int
 	FeedFailures               int
+	FeedRequestFailures        int
 	ActiveFeeds                []progressTask
 	CompletedFeeds             []progressTask
 	FeedApplyComplete          bool

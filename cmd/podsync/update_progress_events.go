@@ -32,6 +32,7 @@ func (progress *updateProgress) HandleRefresh(event applicationcatalog.RefreshPr
 		progress.feedTaskSlots = make(map[string]int)
 		progress.completedFeeds = make(map[int]progressTask)
 		progress.snapshot.FeedSlotCount = 0
+		progress.snapshot.FeedRequestFailures = 0
 		progress.sourceIDs = cloneSourceIDs(sourceIDs)
 	case applicationcatalog.RefreshFeedStarted:
 		label := event.FeedName
@@ -62,6 +63,7 @@ func (progress *updateProgress) HandleRefresh(event applicationcatalog.RefreshPr
 		}
 		if event.Err != nil {
 			progress.snapshot.FeedFailures++
+			progress.snapshot.FeedRequestFailures++
 			progress.addWarningLocked(fmt.Sprintf("Feed refresh failed: %s: %v", progress.sourceLabelLocked(event.FeedID), event.Err))
 		}
 	case applicationcatalog.RefreshFeedApplyFailed:

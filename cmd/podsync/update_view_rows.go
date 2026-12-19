@@ -96,7 +96,7 @@ func updateProgressRows(snapshot updateProgressSnapshot) []updateProgressRow {
 		state := updateRowActive
 		if snapshot.FeedsCompleted >= snapshot.FeedTotal {
 			state = updateRowComplete
-			if snapshot.FeedFailures > 0 {
+			if snapshot.FeedRequestFailures > 0 {
 				state = updateRowWarning
 			}
 		}
