@@ -159,6 +159,55 @@ func TestRunCLIInvalidPlainValueShowsUpdateUsageAndKeepsLog(t *testing.T) {
 	}
 }
 
+func TestRunCLIRemovedCommandsAreRejected(t *testing.T) {
+	invocationTestLogDirectory(t)
+	for _, args := range [][]string{
+		{"reconcile"},
+		{"playlist"},
+		{"briefing"},
+		{"feed", "list"},
+	} {
+		code, stdout, stderr := runCLIWithCapturedStreams(t, args)
+		if code != 1 || stdout != "" || !strings.Contains(stderr, "unknown command") {
+			t.Errorf("runCLI(%v) = %d, stdout %q, stderr %q; want exit 1, no stdout, unknown-command diagnostic", args, code, stdout, stderr)
+		}
+	}
+}
+
+func TestRunCLIRetainedHelpQuietAndMalformedGlobalOptionContracts(t *testing.T) {
+	invocationTestLogDirectory(t)
+
+	code, stdout, stderr := runCLIWithCapturedStreams(t, []string{"help", "sync"})
+	if code != 0 || !strings.Contains(stdout, "Usage: podsync sync") || strings.Contains(stderr, "Usage: podsync sync") {
+		t.Fatalf("sync help = %d, stdout %q, stderr %q; want command help on stdout", code, stdout, stderr)
+	}
+
+	code, stdout, stderr = runCLIWithCapturedStreams(t, []string{"--quiet", "help", "sync"})
+	if code != 0 || !strings.Contains(stdout, "Usage: podsync sync") || stderr != "" {
+		t.Fatalf("quiet sync help = %d, stdout %q, stderr %q; want explicit stdout and silent stderr", code, stdout, stderr)
+	}
+
+	for _, test := range []struct {
+		command string
+	}{
+		{command: "refresh"},
+		{command: "sync"},
+	} {
+		args := []string{test.command, "--quiet=invalid"}
+		code, stdout, stderr = runCLIWithCapturedStreams(t, args)
+		if code != 1 || stdout != "" ||
+			!strings.Contains(stderr, "invalid value for --quiet") ||
+			!strings.Contains(stderr, "Usage: podsync "+test.command) {
+			t.Errorf("runCLI(%v) = %d, stdout %q, stderr %q; want command-specific usage and exit 1", args, code, stdout, stderr)
+		}
+	}
+
+	code, stdout, stderr = runCLIWithCapturedStreams(t, []string{"--quiet", "sync", "--quiet=invalid"})
+	if code != 1 || stdout != "" || stderr != "" {
+		t.Fatalf("quiet malformed option = %d, stdout %q, stderr %q; want exit 1 and silent streams", code, stdout, stderr)
+	}
+}
+
 func TestRunCLIContinuesWhenPersistentLogCannotBeCreated(t *testing.T) {
 	blockedHome := filepath.Join(t.TempDir(), "not-a-directory")
 	if err := os.WriteFile(blockedHome, []byte("blocker"), 0o600); err != nil {

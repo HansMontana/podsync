@@ -192,40 +192,6 @@ func TestPendingSyncConfigurationIsRecoveredBeforeOpeningDevice(t *testing.T) {
 	}
 }
 
-func TestStandalonePlaylistDoesNotPromoteUnrelatedPendingOwnership(t *testing.T) {
-	root := t.TempDir()
-	hostConfig := filepath.Join(t.TempDir(), "config.toml")
-	cfg := curation.Config{
-		Sources: []curation.SourceFeed{{ID: "news", URL: "https://example.com/news.xml"}},
-		Feeds:   []curation.LogicalFeed{{ID: "news", Source: "news", Order: curation.NewestFirst}},
-	}
-	writeDeviceConfigFixture(t, hostConfig, cfg)
-	installDeviceConfigForTest(t, root, hostConfig)
-	layout := devicefs.Layout{Root: root}
-	if err := layout.SavePendingManagedPaths([]string{"Podcasts/old/episode.mp3"}); err != nil {
-		t.Fatal(err)
-	}
-	if err := run([]string{"playlist", "-device-root", root, "-id", "news"}); err != nil {
-		t.Fatalf("playlist command failed: %v", err)
-	}
-	pending, err := layout.LoadPendingManagedPaths()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(pending) != 1 || pending[0] != "Podcasts/old/episode.mp3" {
-		t.Fatalf("got pending ownership %v, want unrelated path preserved", pending)
-	}
-	managed, err := layout.LoadCommittedManagedPaths()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, path := range managed {
-		if path == "Podcasts/old/episode.mp3" {
-			t.Fatal("standalone playlist promoted unrelated pending path")
-		}
-	}
-}
-
 func TestSyncRejectsExternalConfigWithoutChangingDeviceConfig(t *testing.T) {
 	root := t.TempDir()
 	original := curation.Config{Sources: []curation.SourceFeed{{ID: "news", URL: "https://example.com/news.xml"}}}

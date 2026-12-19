@@ -164,7 +164,7 @@ func TestUsageTextUsesConsistentSpaceIndentation(t *testing.T) {
 			t.Fatalf("usage line starts with a tab: %q", line)
 		}
 	}
-	for _, command := range []string{"validate-device-config", "validate-host-config", "install-device-config", "install-host-config", "refresh", "update", "status", "verify", "playlist", "briefing", "sync", "version"} {
+	for _, command := range []string{"validate-device-config", "validate-host-config", "install-device-config", "install-host-config", "refresh", "update", "status", "verify", "sync", "version"} {
 		if !strings.Contains(text, "  "+command) {
 			t.Fatalf("usage text does not contain consistently indented command %q", command)
 		}
@@ -235,6 +235,33 @@ func TestFeedEditingCommandsAreRemoved(t *testing.T) {
 	}
 	if err := run([]string{"help", "feed"}); err == nil {
 		t.Fatal("removed feed help topic was accepted")
+	}
+}
+
+func TestStandalonePlaylistCommandsAreRemoved(t *testing.T) {
+	if strings.Contains(usageText(), "\n  playlist ") || strings.Contains(usageText(), "\n  briefing ") {
+		t.Fatal("top-level help still lists standalone playlist commands")
+	}
+	for _, command := range []string{"playlist", "briefing"} {
+		for _, args := range [][]string{{command}, {command, "--help"}, {"help", command}} {
+			if err := runContext(context.Background(), args); err == nil {
+				t.Errorf("runContext(%v) accepted a removed command or help topic", args)
+			} else if !strings.Contains(err.Error(), "unknown") {
+				t.Errorf("runContext(%v) error = %v, want unknown command/topic", args, err)
+			}
+		}
+		if commandName([]string{command}) != "unknown" {
+			t.Errorf("commandName(%q) = %q, want unknown", command, commandName([]string{command}))
+		}
+		if commandUsesHostConfig([]string{command}) {
+			t.Errorf("removed %s command loads host configuration", command)
+		}
+	}
+	for _, option := range []string{"-i", "--id"} {
+		err := runWithSettings([]string{"sync", option, "news"}, nil, hostconfig.Default())
+		if err == nil || !strings.Contains(err.Error(), "flag provided but not defined") {
+			t.Errorf("sync %s was accepted or returned an unexpected error: %v", option, err)
+		}
 	}
 }
 

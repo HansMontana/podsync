@@ -56,10 +56,6 @@ func runContext(ctx context.Context, args []string) error {
 		return status(ctx, args[1:])
 	case "verify":
 		return verify(ctx, args[1:])
-	case "playlist":
-		return generatePlaylist(ctx, args[1:], false)
-	case "briefing":
-		return generatePlaylist(ctx, args[1:], true)
 	case "sync":
 		return sync(ctx, args[1:])
 	default:
@@ -79,8 +75,6 @@ Commands:
   update                  Refresh feeds, sync selected media, and verify the device.
   status                  Show device state and playback summary.
   verify                  Verify manifest-managed device files without changing them.
-  playlist                Generate one logical-feed playlist.
-  briefing                Generate one briefing playlist.
   sync                    Download selected audio and apply device files.
   version                 Show the podsync version.
 
@@ -124,10 +118,6 @@ func commandHelpText(command string) (string, error) {
 		text = "Usage: podsync status [-d, --device-root PATH]\n\nShow feed, episode, and playback counts."
 	case "verify":
 		text = "Usage: podsync verify [-d, --device-root PATH]\n\nVerify manifest-managed device files without changing them."
-	case "playlist":
-		text = "Usage: podsync playlist [-d, --device-root PATH] -i, --id FEED\n\nGenerate one logical-feed playlist from the installed device configuration."
-	case "briefing":
-		text = "Usage: podsync briefing [-d, --device-root PATH] -i, --id BRIEFING\n\nGenerate one briefing playlist from the installed device configuration."
 	case "sync":
 		text = "Usage: podsync sync [-d, --device-root PATH] [-T, --temp-dir PATH] [-m, --max-download-mib N] [-n, --dry-run, --no-action] [-r, --repair-metadata] [-e, --extract-video-audio]\n\nApply the installed device configuration's selected audio, playlists, and managed-file cleanup."
 	case "version":

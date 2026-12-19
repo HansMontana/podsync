@@ -110,7 +110,6 @@ Long options use two dashes. The short forms are:
 | `-r` | `--repair-metadata` | Check and repair existing MP3 tags |
 | `-e` | `--extract-video-audio` | Extract audio from video responses |
 | `-c` | `--config` | Input file for config validation/installation commands |
-| `-i` | `--id` | Feed or briefing ID |
 | `-q` | `--quiet` | Suppress podsync diagnostics and progress on stderr; preserve explicit stdout output |
 | `-p` | `--plain` | `update` only: use append-only diagnostic output without animation or styling |
 
@@ -386,8 +385,17 @@ initialize or replace configuration, follow
 Check feed and playback counts with `podsync status`. Manage the configured
 source list by editing the device TOML file.
 
-Use `podsync playlist --id FEED` or `podsync briefing --id BRIEFING` to regenerate
-one playlist. Run `podsync --help` or `podsync COMMAND --help` for options.
+Run `podsync --help` or `podsync COMMAND --help` for options.
+
+## CLI Compatibility
+
+The next pre-1.0 minor release removes `reconcile`, `playlist`, `briefing`, and
+`feed list`. These commands will be rejected, not redirected; update scripts
+that invoke them before upgrading. `refresh` continues to reconcile configured
+sources and fetch their feeds. `sync` and `update` generate all configured feed
+and briefing playlists as part of synchronization. There is no podsync CLI
+replacement for offline-only reconciliation, targeted playlist regeneration,
+or direct catalog feed listing.
 
 ## Playback
 

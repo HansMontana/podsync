@@ -242,8 +242,7 @@ func consumesOptionValue(arg string) bool {
 	case "--config", "-config", "-c",
 		"--device-root", "-device-root", "-d",
 		"--temp-dir", "-temp-dir", "-T",
-		"--max-download-mib", "-max-download-mib", "-m",
-		"--id", "-id", "-i":
+		"--max-download-mib", "-max-download-mib", "-m":
 		return true
 	default:
 		return false
@@ -261,7 +260,7 @@ func commandName(args []string) string {
 		return "version"
 	case "help":
 		return "help"
-	case "validate-device-config", "validate-host-config", "install-device-config", "install-host-config", "refresh", "update", "status", "verify", "playlist", "briefing", "sync":
+	case "validate-device-config", "validate-host-config", "install-device-config", "install-host-config", "refresh", "update", "status", "verify", "sync":
 		return args[0]
 	default:
 		return "unknown"
@@ -349,7 +348,7 @@ func commandUsesHostConfig(args []string) bool {
 	switch args[0] {
 	case "validate-device-config", "validate-host-config", "install-host-config":
 		return false
-	case "install-device-config", "refresh", "update", "status", "verify", "playlist", "briefing", "sync":
+	case "install-device-config", "refresh", "update", "status", "verify", "sync":
 		return true
 	default:
 		return false
