@@ -23,7 +23,7 @@ func TestEpisodeSyncResultReportsMediaButNotPlaylistChanges(t *testing.T) {
 	root := t.TempDir()
 	layout := devicefs.Layout{Root: root}
 	called := false
-	result, err := EpisodesWithResolverAndProgressAndWarningsWithOptionsResult(
+	result, err := SyncEpisodes(
 		context.Background(), server.Client(), t.TempDir(), root,
 		[]catalog.Episode{{FeedID: 1, GUID: "episode", Enclosure: catalog.Enclosure{URL: server.URL, Type: "audio/ogg"}}},
 		nil, nil, nil, resolver,
@@ -52,7 +52,7 @@ func TestEpisodeSyncResultReportsMediaButNotPlaylistChanges(t *testing.T) {
 		t.Fatal("media mutation callback was not called")
 	}
 
-	playlistResult, err := EpisodesWithResolverAndProgressAndWarningsWithOptionsResult(
+	playlistResult, err := SyncEpisodes(
 		context.Background(), server.Client(), t.TempDir(), t.TempDir(),
 		nil, []PlaylistFile{{Relative: "Playlists/current.m3u8", Content: []byte("#EXTM3U\n")}}, nil, nil, resolver,
 		EpisodeSyncOptions{MediaOps: realMediaOperations(), Files: realDeviceFiles()},

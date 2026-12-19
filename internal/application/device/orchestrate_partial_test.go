@@ -36,7 +36,7 @@ func TestEpisodesPreservesPreviousMediaWhenReplacementFails(t *testing.T) {
 	if err := files.SaveMediaSignatures(root, map[string]string{relative: oldSignature}); err != nil {
 		t.Fatal(err)
 	}
-	result, err := EpisodesWithResolverAndProgressAndWarningsWithOptionsResult(context.Background(), server.Client(), t.TempDir(), root, []catalog.Episode{current}, nil, []string{relative}, nil, resolver, EpisodeSyncOptions{MediaOps: realMediaOperations(), Files: files}, nil, nil, nil)
+	result, err := SyncEpisodes(context.Background(), server.Client(), t.TempDir(), root, []catalog.Episode{current}, nil, []string{relative}, nil, resolver, EpisodeSyncOptions{MediaOps: realMediaOperations(), Files: files}, nil, nil, nil)
 	if err != nil {
 		t.Fatalf("Episodes() returned fatal error for unavailable replacement: %v", err)
 	}
@@ -88,7 +88,7 @@ func TestEpisodesRejectsUnrequestedPartialResponsePreservesMediaAndRetries(t *te
 	}
 	options := EpisodeSyncOptions{MediaOps: realMediaOperations(), Files: files}
 
-	result, err := EpisodesWithResolverAndProgressAndWarningsWithOptionsResult(
+	result, err := SyncEpisodes(
 		context.Background(), server.Client(), staging, root, []catalog.Episode{current}, nil, []string{relative}, nil, resolver, options, nil, nil, nil,
 	)
 	if err != nil {
@@ -105,7 +105,7 @@ func TestEpisodesRejectsUnrequestedPartialResponsePreservesMediaAndRetries(t *te
 	}
 
 	complete.Store(true)
-	result, err = EpisodesWithResolverAndProgressAndWarningsWithOptionsResult(
+	result, err = SyncEpisodes(
 		context.Background(), server.Client(), staging, root, []catalog.Episode{current}, nil, []string{relative}, nil, resolver, options, nil, nil, nil,
 	)
 	if err != nil || len(result.Failures) != 0 || result.Prepared != 1 {
@@ -140,7 +140,7 @@ func TestEpisodesContinuesAfterTruncatedEpisodeDownload(t *testing.T) {
 	playlist := PlaylistFile{Relative: "Playlists/test.m3u8", Content: []byte("#EXTM3U\n#EXTINF:0,Unavailable\n../" + failedPath + "\n#EXTINF:0,Available\n../" + successfulPath + "\n")}
 	manifest := PlaylistFile{Relative: "Podsync/managed-files.txt", Content: []byte(failedPath + "\n" + successfulPath + "\nPlaylists/test.m3u8\n")}
 
-	result, err := EpisodesWithResolverAndProgressAndWarningsWithOptionsResult(
+	result, err := SyncEpisodes(
 		context.Background(), server.Client(), staging, root, []catalog.Episode{failed, successful},
 		[]PlaylistFile{playlist, manifest}, nil, nil, resolver,
 		EpisodeSyncOptions{MediaOps: realMediaOperations(), Files: realDeviceFiles()}, nil, nil, nil,

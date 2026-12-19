@@ -22,7 +22,7 @@ func TestEpisodePathCollisionsAreRejectedBeforeAcquisition(t *testing.T) {
 	operations := &conversionTestOperations{}
 	episodes := []catalog.Episode{portableTestEpisode("first"), portableTestEpisode("second")}
 
-	_, err := EpisodesWithResolverAndProgressAndWarningsWithOptionsResult(
+	_, err := SyncEpisodes(
 		context.Background(), &http.Client{}, staging, root, episodes, nil, nil, nil, resolver,
 		EpisodeSyncOptions{MediaOps: operations, Files: realDeviceFiles()}, nil, nil, nil,
 	)
@@ -69,7 +69,7 @@ func TestLateConversionCollisionStopsBeforeFinalReconciliation(t *testing.T) {
 	}
 	playlists := []PlaylistFile{{Relative: playlistPath, Content: []byte("new playlist")}}
 
-	_, err := EpisodesWithResolverAndProgressAndWarningsWithOptionsResult(
+	_, err := SyncEpisodes(
 		context.Background(), &http.Client{}, staging, root, episodes, playlists, managed, nil, resolver,
 		EpisodeSyncOptions{MediaOps: operations, Files: realDeviceFiles()}, nil, nil, nil,
 	)
