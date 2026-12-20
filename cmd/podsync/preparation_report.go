@@ -19,6 +19,9 @@ type syncPreparationReport struct {
 	planned              applicationdevice.PreparationSummary
 	comparisonOK         bool
 	repairMetadata       bool
+	episodeResultsReady  bool
+	episodesPreserved    int
+	episodesUnavailable  int
 	lateCacheCandidates  int
 	lateDownloads        int
 	acquisitionTotal     int
@@ -211,7 +214,6 @@ func (report *syncPreparationReport) Handle(event applicationdevice.PreparationE
 			report.skipped++
 			if event.Err != nil {
 				report.skippedFailures++
-				report.logger.Warn(fmt.Sprintf("Episode unavailable: %s: %v", episodeLabel(event.Episode, report.feedNames), event.Err))
 			}
 			switch event.Source {
 			case deviceport.MediaSourceCache:
@@ -275,14 +277,14 @@ func (report *syncPreparationReport) Finish(err error) {
 		}
 		return
 	}
-	notAttempted := report.total - len(report.terminal)
-	if err != nil && (report.failed > 0 || report.skippedFailures > 0 || report.operationsFailed > 0 || notAttempted > 0) {
+	incomplete := report.total - len(report.terminal)
+	if err != nil && (report.failed > 0 || report.skippedFailures > 0 || report.operationsFailed > 0 || incomplete > 0) {
 		report.logger.Warn("Episode preparation stopped")
 		report.logAcquisitionSummary(report.logger.Warn)
 		report.logOutcomeSummary(report.logger.Warn)
 		report.logProcessingSummary(report.logger.Warn)
 		report.logger.Warn(fmt.Sprintf("Failed episodes: %d", report.failed))
-		report.logger.Warn(fmt.Sprintf("Not attempted: %d", notAttempted))
+		report.logger.Warn(fmt.Sprintf("Episodes without a final outcome: %d", incomplete))
 		if len(report.waiting) > 0 {
 			report.logger.Warn(fmt.Sprintf("Waiting for acquisition: %d", len(report.waiting)))
 		}
@@ -324,13 +326,21 @@ func (report *syncPreparationReport) logAcquisitionSummary(log func(string)) {
 		log("No media retrieval required")
 		return
 	}
-	log(fmt.Sprintf("Cache candidates: %d", candidateTotal))
-	log(fmt.Sprintf("Cache hits: %d", report.cache))
-	log(fmt.Sprintf("Downloads planned: %d", plannedDownloads))
-	log(fmt.Sprintf("Network downloads: %d", report.download))
-	log(fmt.Sprintf("Cache fallbacks: %d", report.cacheFallbacks))
+	log(fmt.Sprintf("Cache candidates: %s", formatCountUnit(candidateTotal, "episode", "episodes")))
+	log(fmt.Sprintf("Cache retrievals: %s", formatCountUnit(report.cache, "operation", "operations")))
+	log(fmt.Sprintf("Network candidates: %s", formatCountUnit(plannedDownloads, "episode", "episodes")))
+	log(fmt.Sprintf("Network downloads: %s", formatCountUnit(report.download, "operation", "operations")))
+	log(fmt.Sprintf("Cache fallbacks: %s", formatCountUnit(report.cacheFallbacks, "operation", "operations")))
 	if report.sharedMediaReuse > 0 {
-		log(fmt.Sprintf("Episodes reusing acquired media: %d", report.sharedMediaReuse))
+		log(fmt.Sprintf("Shared-media reuse: %s", formatCountUnit(report.sharedMediaReuse, "episode", "episodes")))
+	}
+}
+
+func (report *syncPreparationReport) RecordEpisodeSyncResult(result applicationdevice.EpisodeSyncResult, finalized bool) {
+	report.episodesPreserved = result.Preserved
+	if finalized {
+		report.episodeResultsReady = true
+		report.episodesUnavailable = result.Skipped - result.Preserved
 	}
 }
 
@@ -341,7 +351,22 @@ func (report *syncPreparationReport) logOutcomeSummary(log func(string)) {
 	log(fmt.Sprintf("Repaired episodes: %d", report.repaired))
 	log(fmt.Sprintf("Prepared from cache: %d", report.cacheReady))
 	log(fmt.Sprintf("Prepared from downloads: %d", report.downloadReady))
-	log(fmt.Sprintf("Skipped episodes: %d", report.skipped))
+	if report.episodeResultsReady {
+		if report.episodesPreserved > 0 {
+			log(fmt.Sprintf("Existing media preserved: %s", formatCountUnit(report.episodesPreserved, "episode", "episodes")))
+		}
+		if report.episodesUnavailable > 0 {
+			log(fmt.Sprintf("Episodes unavailable: %s", formatCountUnit(report.episodesUnavailable, "episode", "episodes")))
+		}
+	} else {
+		if report.episodesPreserved > 0 {
+			log(fmt.Sprintf("Existing media preserved: %s", formatCountUnit(report.episodesPreserved, "episode", "episodes")))
+		}
+		unresolved := max(0, report.skipped-report.episodesPreserved)
+		if unresolved > 0 {
+			log(fmt.Sprintf("Episodes unresolved: %s", formatCountUnit(unresolved, "episode", "episodes")))
+		}
+	}
 	log(fmt.Sprintf("Skipped from cache: %d", report.skippedCache))
 	log(fmt.Sprintf("Skipped from network: %d", report.skippedNetwork))
 }

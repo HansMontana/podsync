@@ -44,8 +44,13 @@ const (
 
 // SyncEpisodes returns episode-local failures separately so callers can finish
 // committing device state before deciding how to report partial completion.
-func SyncEpisodes(ctx context.Context, client *http.Client, stagingDir, deviceRoot string, episodes []catalog.Episode, playlists []PlaylistFile, managed []string, feedNames map[int64]string, resolver PathResolver, options EpisodeSyncOptions, progress ProgressFunc, fileProgress FileProgressFunc, warning WarningFunc) (EpisodeSyncResult, error) {
-	result := EpisodeSyncResult{Selected: len(episodes)}
+func SyncEpisodes(ctx context.Context, client *http.Client, stagingDir, deviceRoot string, episodes []catalog.Episode, playlists []PlaylistFile, managed []string, feedNames map[int64]string, resolver PathResolver, options EpisodeSyncOptions, progress ProgressFunc, fileProgress FileProgressFunc, warning WarningFunc) (result EpisodeSyncResult, syncErr error) {
+	result = EpisodeSyncResult{Selected: len(episodes)}
+	defer func() {
+		for _, failure := range result.Failures {
+			warn(warning, episodeFailureWarning(failure, feedNames, syncErr == nil))
+		}
+	}()
 	if options.MediaOps == nil {
 		return result, fmt.Errorf("media operations are required")
 	}

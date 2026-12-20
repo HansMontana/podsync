@@ -68,7 +68,7 @@ func TestRenderFinalUpdateSummaryASCIIAndNonInteractiveModes(t *testing.T) {
 	t.Setenv("TERM", "dumb")
 	var output strings.Builder
 	restore := setCommandRuntime(nil, &output, false, nil, false)
-	printPlainUpdateSummary(snapshot)
+	printProgressSummary(snapshot)
 	restore()
 	if output.Len() == 0 || strings.Contains(output.String(), "\x1b[") {
 		t.Fatalf("non-interactive summary output = %q", output.String())
@@ -102,7 +102,7 @@ func TestUpdateRendererShutdownThenColoredSummaryKeepsTrustedANSI(t *testing.T) 
 		t.Fatal(err)
 	}
 	restore := setCommandRuntime(nil, slave, false, nil, false)
-	printPlainUpdateSummary(state.Snapshot())
+	printProgressSummary(state.Snapshot())
 	restore()
 	if err := slave.Close(); err != nil {
 		t.Fatal(err)
@@ -119,15 +119,19 @@ func TestUpdateRendererShutdownThenColoredSummaryKeepsTrustedANSI(t *testing.T) 
 
 func TestLiveFileLabelsSanitizeTerminalControls(t *testing.T) {
 	state := newUpdateProgress(time.Now(), "")
+	const relative = "Podcasts/a\nb\tc-日本語\x1b[2J.mp3"
 	state.HandleFile(applicationdevice.FileProgress{
-		Phase: "copy", Started: true, Relative: "Podcasts/a\nb\tc-日本語\x1b[2J.mp3",
+		Phase: "copy", Started: true, Relative: relative,
 	})
 	view := renderUpdateProgress(state.Snapshot(), 120, 24, ">", progress.New(), false, true)
 	if strings.Contains(view, "\x1b[2J") || strings.ContainsRune(view, '\t') || strings.Contains(view, "Podcasts/a\nb") {
 		t.Fatalf("live filename contains raw terminal control or line break: %q", view)
 	}
-	if !strings.Contains(view, `Podcasts/a\nb\tc-日本語\u001b[2J.mp3`) {
+	if !strings.Contains(view, `a\nb\tc-日本語\u001b[2J.mp3`) {
 		t.Fatalf("live filename was not safely rendered with Unicode preserved: %q", view)
+	}
+	if state.Snapshot().CurrentCopy != `Podcasts/a\nb\tc-日本語\u001b[2J.mp3` {
+		t.Fatalf("sanitized internal copy path was not retained: %q", state.Snapshot().CurrentCopy)
 	}
 }
 
@@ -273,7 +277,9 @@ func TestUpdateWithRendererSkipsSummaryWhileRendererOutputIsBlocked(t *testing.T
 	}
 
 	deviceRoot := filepath.Join(t.TempDir(), "missing-device")
-	updateErr := runUpdateWithRenderer(context.Background(), updateOptions{deviceRoot: deviceRoot}, state, renderer, invocation, invocation.FileFailure(), runUpdate)
+	updateErr := runWithRenderer(context.Background(), state, renderer, invocation, invocation.FileFailure(), func(ctx context.Context) error {
+		return runUpdate(ctx, updateOptions{deviceRoot: deviceRoot})
+	})
 	if updateErr == nil {
 		t.Fatal("update succeeded with a missing device root")
 	}
@@ -341,7 +347,7 @@ func TestUpdateWithRendererMirrorsDiagnosticsWhenOutputUnblocksAfterLogFailure(t
 		t.Fatal("renderer did not attempt output")
 	}
 	go func() {
-		runDone <- runUpdateWithRenderer(context.Background(), updateOptions{}, state, renderer, invocation, fileFailure, func(context.Context, updateOptions) error {
+		runDone <- runWithRenderer(context.Background(), state, renderer, invocation, fileFailure, func(context.Context) error {
 			close(syncStarted)
 			<-syncRelease
 			return errors.New("synthetic sync failure")
@@ -444,7 +450,7 @@ func TestUpdateWithRendererRunDoneFirstMirrorsAfterFailureArrivesDuringWait(t *t
 
 	runDone := make(chan error, 1)
 	go func() {
-		runDone <- runUpdateWithRenderer(context.Background(), updateOptions{}, state, renderer, invocation, fileFailure, func(context.Context, updateOptions) error {
+		runDone <- runWithRenderer(context.Background(), state, renderer, invocation, fileFailure, func(context.Context) error {
 			return errors.New("synthetic sync failure")
 		})
 	}()

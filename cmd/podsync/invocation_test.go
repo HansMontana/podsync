@@ -174,6 +174,7 @@ func TestRunCLIHelpSkipsPersistentLogging(t *testing.T) {
 		{name: "command option", args: []string{"sync", "--help"}, want: "Usage: podsync sync"},
 		{name: "valid option before command help", args: []string{"sync", "--device-root", "/unused", "--help"}, want: "Usage: podsync sync"},
 		{name: "update plain option", args: []string{"update", "--plain", "--help"}, want: "-p, --plain"},
+		{name: "sync plain option", args: []string{"sync", "--plain", "--help"}, want: "-p, --plain"},
 		{name: "quiet help", args: []string{"--quiet", "help", "sync"}, want: "Usage: podsync sync"},
 	}
 	for _, test := range tests {

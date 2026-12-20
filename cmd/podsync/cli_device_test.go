@@ -208,6 +208,7 @@ func TestCommandHelpDocumentsImportantOptionBehavior(t *testing.T) {
 		{syncHelp, "-n, --dry-run, --no-action", "without downloading media or applying device changes"},
 		{syncHelp, "-r, --repair-metadata", "fill missing podcast metadata fields"},
 		{syncHelp, "-e, --extract-video-audio", "video responses for audio-declared feeds"},
+		{syncHelp, "-p, --plain", "append-only diagnostics without inline progress or terminal styling"},
 		{updateHelp, "-p, --plain", "append-only diagnostics without inline progress or terminal styling"},
 	} {
 		found := false

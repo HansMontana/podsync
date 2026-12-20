@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"path"
 	"sort"
 	"strings"
 	"time"
@@ -43,13 +44,21 @@ func renderUpdateProgress(snapshot updateProgressSnapshot, width, height int, ac
 	}
 	separator := progressSeparator(unicode)
 	if snapshot.Finished {
-		return joinProgressLines([]string{"Final update summary follows"}, width, height, unicode)
+		summary := "Final update summary follows"
+		if snapshot.SyncMode {
+			summary = "Final sync summary follows"
+		}
+		return joinProgressLines([]string{summary}, width, height, unicode)
 	}
 	device := snapshot.Device
 	if device == "" {
 		device = "iPod"
 	}
-	header := styled("podsync"+separator+"Updating "+device, "cyan", true, colors)
+	activityName := "Updating"
+	if snapshot.SyncMode {
+		activityName = "Syncing"
+	}
+	header := styled("podsync"+separator+activityName+" "+device, "cyan", true, colors)
 	if !snapshot.StartedAt.IsZero() {
 		header = alignProgressHeader(header, elapsed(time.Since(snapshot.StartedAt)), width, unicode)
 	}
@@ -205,7 +214,7 @@ func updateProgressRows(snapshot updateProgressSnapshot) []updateProgressRow {
 	if snapshot.CurrentFilePhase == "copy" && snapshot.CurrentCopy != "" {
 		row := updateProgressRow{
 			key:   "copy-file:" + snapshot.CurrentCopy,
-			state: updateRowActive, phase: "Copy", label: snapshot.CurrentCopy,
+			state: updateRowActive, phase: "Copy", label: path.Base(snapshot.CurrentCopy),
 			count: formatByteCount(snapshot.CurrentFileBytes, snapshot.CurrentFileTotalBytes),
 			rate:  recentRate(snapshot.CurrentFileBytesPerSecond, snapshot.CurrentFileRateSampleAt), elapsed: elapsedSince(snapshot.CurrentFileStartedAt, snapshot.CurrentFileCompletedAt), priority: 1,
 		}

@@ -56,7 +56,7 @@ func TestUpdateKeepsPriorPlayablePlaylistEntriesAfterTemporaryFailure(t *testing
 
 	includeNewest, failNewest = true, true
 	err := update()
-	if err == nil || commandExitCode(err) != 2 || !strings.Contains(err.Error(), "selected episodes unavailable") {
+	if err == nil || commandExitCode(err) != 2 || !strings.Contains(err.Error(), "selected episodes could not be prepared") {
 		t.Fatalf("partial update error = %v, want episode-local partial completion", err)
 	}
 	resolver := media.Resolver{1: "news"}

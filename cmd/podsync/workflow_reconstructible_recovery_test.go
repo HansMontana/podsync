@@ -98,7 +98,7 @@ func TestUpdatePreservesReconstructibleSectionAfterAnotherSectionMediaFailure(t 
 	}
 
 	err := update()
-	if err == nil || commandExitCode(err) != 2 || !strings.Contains(err.Error(), "selected episodes unavailable") {
+	if err == nil || commandExitCode(err) != 2 || !strings.Contains(err.Error(), "selected episodes could not be prepared") {
 		t.Fatalf("mixed recovery update error = %v, want partial feed and acquisition failures", err)
 	}
 	daily, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(previousBriefing)))

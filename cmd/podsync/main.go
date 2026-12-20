@@ -73,11 +73,11 @@ func runCLI(rawArgs []string) int {
 	} else {
 		logDirectoryErr = homeErr
 	}
-	interactive := updateRendererEnabled(args, quiet, outputOptions.Plain, configErr == nil && logDirectoryErr == nil, isatty.IsTerminal(os.Stderr.Fd()), os.Getenv("TERM"))
+	interactive := commandRendererEnabled(args, quiet, outputOptions.Plain, optionErr == nil && configErr == nil && logDirectoryErr == nil, isatty.IsTerminal(os.Stderr.Fd()), os.Getenv("TERM"))
 	mode := logging.OutputMirror
 	if quiet {
 		mode = logging.OutputQuiet
-	} else if interactive {
+	} else if interactive && commandName(args) == "update" {
 		mode = logging.OutputFileOnly
 	}
 	var invocation *logging.InvocationLog
@@ -251,7 +251,7 @@ func parseOutputOptions(args []string) ([]string, commandOutputOptions, error) {
 			options.Quiet = value
 			continue
 		}
-		if command == "update" {
+		if command == "update" || command == "sync" {
 			value, matched, err = outputBooleanOption(arg, "--plain", "-p")
 			if matched {
 				if err != nil {

@@ -145,7 +145,6 @@ func (run *episodeSyncRun) syncEpisodeBatch(ctx context.Context, batch episodeSy
 			}
 			if retainExistingOnFailure {
 				keep = append(keep, item.relative)
-				warn(warning, fmt.Sprintf("could not redownload %q: %v; keeping existing file", current.Title, err))
 				reportSkipped(item, source, err)
 				return nil
 			}
@@ -153,7 +152,6 @@ func (run *episodeSyncRun) syncEpisodeBatch(ctx context.Context, batch episodeSy
 				reportFailed(item, err)
 				return fmt.Errorf("acquire episode %q: %w", current.Title, err)
 			}
-			warn(warning, fmt.Sprintf("skipping %q: %v", current.Title, err))
 			reportSkipped(item, source, err)
 			return nil
 		}
@@ -257,7 +255,6 @@ func (run *episodeSyncRun) syncEpisodeBatch(ctx context.Context, batch episodeSy
 					return false, fmt.Errorf("normalize metadata for %q: %w", current.Title, metadataErr)
 				}
 				keep = append(keep, relative)
-				warn(warning, fmt.Sprintf("could not repair metadata for %q: %v; keeping existing file", current.Title, metadataErr))
 				reportSkipped(item, "", metadataErr)
 				continue
 			}

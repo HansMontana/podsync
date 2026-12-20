@@ -305,9 +305,6 @@ func (progress *updateProgress) HandlePreparation(event applicationdevice.Prepar
 		}
 		progress.terminalEpisodes[identity] = struct{}{}
 		progress.snapshot.EpisodesSkipped++
-		if event.Err != nil {
-			progress.addWarningLocked(fmt.Sprintf("Episode unavailable: %s: %v", label, event.Err))
-		}
 	case applicationdevice.PreparationEpisodeFailed:
 		if _, exists := progress.terminalEpisodes[identity]; !exists {
 			progress.terminalEpisodes[identity] = struct{}{}
@@ -376,21 +373,25 @@ func (progress *updateProgress) Finish(err error) {
 	progress.mu.Lock()
 	progress.snapshot.Finished = true
 	progress.snapshot.Duration = time.Since(progress.snapshot.StartedAt)
+	command := "Update"
+	if progress.snapshot.SyncMode {
+		command = "Sync"
+	}
 	if err == nil {
-		progress.snapshot.Outcome = "Update complete"
+		progress.snapshot.Outcome = command + " complete"
 	} else if commandExitCode(err) == 2 {
-		progress.snapshot.Outcome = "Update completed with warnings"
+		progress.snapshot.Outcome = command + " completed with warnings"
 		progress.snapshot.FinalError = logging.SanitizeDiagnostic(err.Error())
 	} else if errors.Is(err, context.Canceled) {
-		progress.snapshot.Outcome = "Update cancelled"
+		progress.snapshot.Outcome = command + " cancelled"
 		progress.snapshot.FinalError = logging.SanitizeDiagnostic(err.Error())
 	} else {
-		progress.snapshot.Outcome = "Update failed"
+		progress.snapshot.Outcome = command + " failed"
 		progress.snapshot.FinalError = logging.SanitizeDiagnostic(err.Error())
 	}
 	progress.snapshot.ProcessingEpisodesComplete = len(progress.processedEpisodes)
 	progress.snapshot.ProcessingWaiting = len(progress.waitingProcessing)
-	progress.snapshot.EpisodesNotAttempted = max(0, progress.snapshot.Selected-len(progress.terminalEpisodes))
+	progress.snapshot.EpisodesIncomplete = max(0, progress.snapshot.Selected-len(progress.terminalEpisodes))
 	progress.mu.Unlock()
 }
 

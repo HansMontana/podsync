@@ -2,6 +2,7 @@ package device
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -49,6 +50,64 @@ func TestEpisodesPreservesPreviousMediaWhenReplacementFails(t *testing.T) {
 	signatures, err := files.LoadMediaSignatures(root)
 	if err != nil || signatures[relative] != oldSignature {
 		t.Fatalf("previous delivery signature was not preserved: %v, error %v", signatures, err)
+	}
+}
+
+func TestSyncEpisodesCancellationLeavesSkippedPreservationUnclassified(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.URL.Path == "/failed" {
+			http.NotFound(writer, request)
+			return
+		}
+		writer.Header().Set("Content-Type", "audio/ogg")
+		_, _ = writer.Write([]byte("synthetic available media"))
+	}))
+	defer server.Close()
+	root := t.TempDir()
+	resolver := media.Resolver{1: "podcast-1"}
+	previous := catalog.Episode{FeedID: 1, GUID: "failed", Title: "Failed replacement", Enclosure: catalog.Enclosure{URL: "https://example.com/previous.ogg", Type: "audio/ogg"}}
+	failed := previous
+	failed.Enclosure.URL = server.URL + "/failed"
+	pending := catalog.Episode{FeedID: 1, GUID: "pending", Title: "Pending acquisition", Enclosure: catalog.Enclosure{URL: server.URL + "/pending", Type: "audio/ogg"}}
+	failedPath := resolver.RelativePathFor(failed)
+	fullPath := filepath.Join(root, filepath.FromSlash(failedPath))
+	if err := os.MkdirAll(filepath.Dir(fullPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(fullPath, []byte("existing audio"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	files := realDeviceFiles()
+	if err := files.SaveMediaSignatures(root, map[string]string{
+		failedPath: mediaSignature(previous),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var warnings []string
+	result, err := SyncEpisodes(
+		ctx, server.Client(), t.TempDir(), root, []catalog.Episode{failed, pending}, nil,
+		[]string{failedPath}, nil, resolver,
+		EpisodeSyncOptions{MediaOps: realMediaOperations(), Files: files},
+		func(_ int, _ int, episode catalog.Episode, _ bool) {
+			if episode.GUID == failed.GUID {
+				cancel()
+			}
+		},
+		nil,
+		func(message string) { warnings = append(warnings, message) },
+	)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("interrupted sync error = %v, want cancellation", err)
+	}
+	if result.Skipped != 1 || result.Preserved != 0 || len(result.Failures) != 1 {
+		t.Fatalf("interrupted sync result = %+v, want one unclassified skipped episode", result)
+	}
+	if len(warnings) != 1 || !strings.Contains(warnings[0], "Episode preparation incomplete: Failed replacement:") ||
+		strings.Contains(warnings[0], "Episode unavailable:") {
+		t.Fatalf("interrupted sync warning classified unresolved media: %v", warnings)
 	}
 }
 

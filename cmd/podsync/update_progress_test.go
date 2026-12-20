@@ -145,18 +145,20 @@ func TestCompleteSyncResultFormatsSingularAndPluralCounts(t *testing.T) {
 
 func TestTransferSummaryReportsZeroAndPartialCopies(t *testing.T) {
 	for _, test := range []struct {
-		name      string
-		completed int
-		total     int
-		bytes     int64
-		want      string
+		name        string
+		completed   int
+		total       int
+		bytes       int64
+		notRequired bool
+		want        string
 	}{
-		{name: "no copies planned", want: "none required"},
+		{name: "no copies required after successful evaluation", notRequired: true, want: "none required"},
+		{name: "no copies after failed evaluation", want: "0/0 files, " + formatBytes(0)},
 		{name: "planned but none completed", total: 3, want: "0/3 files, " + formatBytes(0)},
 		{name: "partial copies", completed: 1, total: 3, bytes: 128 * 1024, want: "1/3 files, " + formatBytes(128*1024)},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			got := formatTransferSummary(test.completed, test.total, test.bytes)
+			got := formatTransferSummary(test.completed, test.total, test.bytes, test.notRequired)
 			if got != test.want {
 				t.Fatalf("formatTransferSummary() = %q, want %q", got, test.want)
 			}
@@ -367,31 +369,6 @@ func TestUpdateProgressDistinguishesCancellationFromFatalFailure(t *testing.T) {
 	snapshot := progress.Snapshot()
 	if snapshot.Outcome != "Update cancelled" || commandExitCode(context.Canceled) != 1 {
 		t.Fatalf("cancelled update outcome/exit = %q/%d", snapshot.Outcome, commandExitCode(context.Canceled))
-	}
-}
-
-func TestUpdateProgressReportsSelectedEpisodesWithoutTerminalOutcome(t *testing.T) {
-	progress := newUpdateProgress(time.Now(), "")
-	progress.SetSelected(10)
-	for index, stage := range []applicationdevice.PreparationStage{
-		applicationdevice.PreparationEpisodeReady,
-		applicationdevice.PreparationEpisodeSkipped,
-		applicationdevice.PreparationEpisodeFailed,
-		applicationdevice.PreparationEpisodeReady,
-	} {
-		progress.HandlePreparation(applicationdevice.PreparationEvent{
-			Stage: stage, Episode: catalog.Episode{FeedID: 1, GUID: formatCount(index)},
-			Action: applicationdevice.PreparationOnDevice,
-		}, nil)
-	}
-	progress.Finish(errors.New("preparation interrupted"))
-
-	snapshot := progress.Snapshot()
-	if snapshot.EpisodesNotAttempted != 6 {
-		t.Fatalf("episodes without terminal outcomes = %d, want 6", snapshot.EpisodesNotAttempted)
-	}
-	if summary := renderFinalUpdateSummary(snapshot, false); !strings.Contains(summary, "Not attempted") {
-		t.Fatalf("final summary omitted not-attempted episode count:\n%s", summary)
 	}
 }
 

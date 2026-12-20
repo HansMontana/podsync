@@ -21,6 +21,10 @@ func syncDeviceContext(ctx context.Context, options syncOptions) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	progressState := updateProgressFromContext(ctx)
+	if progressState != nil {
+		progressState.SetStage("Discovering device")
+	}
 	identity := options.identity
 	if identity == nil {
 		resolvedRoot, captured, err := devicefs.ResolveRootIdentity(options.deviceRoot)
@@ -31,14 +35,14 @@ func syncDeviceContext(ctx context.Context, options syncOptions) error {
 		identity = captured
 	}
 	deviceRoot := options.deviceRoot
+	if progressState != nil {
+		progressState.SetDeviceReady(deviceRoot)
+		progressState.SetStage("Opening device catalog")
+	}
 	tempDir := options.tempDir
 	maxDownloadSize := options.maxDownloadSize
 	dryRun := options.dryRun
 	logger := commandLogger("sync")
-	progressState := updateProgressFromContext(ctx)
-	if progressState != nil {
-		progressState.SetStage("Opening device catalog")
-	}
 	logger.Info("Starting sync")
 	if options.cacheMaxBytes > 0 {
 		if err := validateCacheDirectory(deviceRoot, options.cacheDirectory); err != nil {
@@ -56,6 +60,9 @@ func syncDeviceContext(ctx context.Context, options syncOptions) error {
 		return err
 	}
 	defer repository.Close()
+	if progressState != nil {
+		progressState.SetDeviceConfigReady()
+	}
 	logger.Info(fmt.Sprintf("Sync device state opened in %s", time.Since(openStarted).Round(time.Millisecond)))
 	stateLoadStarted := time.Now()
 	current, err := repository.Load()
@@ -63,7 +70,6 @@ func syncDeviceContext(ctx context.Context, options syncOptions) error {
 		return err
 	}
 	if progressState != nil {
-		progressState.SetDeviceConfigReady()
 		progressState.SetStage("Loading Rockbox playback state")
 	}
 	if options.refreshHadFailures && len(current.Episodes) == 0 {
@@ -393,14 +399,16 @@ func syncDeviceContext(ctx context.Context, options syncOptions) error {
 			progressState.AddWarning(message)
 		}
 	})
+	preparationReport.RecordEpisodeSyncResult(result, err == nil)
+	if progressState != nil {
+		progressState.RecordEpisodeSyncResult(result, err == nil)
+	}
 	preparationReport.Finish(err)
 	if err != nil {
 		return err
 	}
 	if progressState != nil {
 		progressState.CompleteSyncResult(result)
-	}
-	if progressState != nil {
 		progressState.SetStage("Persisting device state")
 		progressState.SetDeviceStateState("saving")
 	}
@@ -445,11 +453,11 @@ func syncDeviceContext(ctx context.Context, options syncOptions) error {
 	if progressState != nil {
 		progressState.SetDeviceStateState("saved")
 	}
-	if progressState != nil {
-		progressState.SetStage("Updating Rockbox TagCache")
+	tagCacheUpdateRequested := cfg.Integrations.Rockbox.TagCacheUpdateMarker && (result.MediaChanged || pendingTagCacheUpdate)
+	if progressState != nil && tagCacheUpdateRequested {
+		progressState.SetStage("Requesting Rockbox TagCache update")
 		progressState.SetTagCacheState("requesting")
 	}
-	tagCacheUpdateRequested := cfg.Integrations.Rockbox.TagCacheUpdateMarker && (result.MediaChanged || pendingTagCacheUpdate)
 	if err := maybeRequestRockboxTagCacheUpdate(layout, cfg.Integrations.Rockbox.TagCacheUpdateMarker, result.MediaChanged, pendingTagCacheUpdate); err != nil {
 		logger.Warn(err.Error())
 		if progressState != nil {

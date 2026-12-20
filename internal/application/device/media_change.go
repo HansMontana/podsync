@@ -34,11 +34,36 @@ func (failure EpisodeFailure) Error() string {
 	return fmt.Sprintf("episode %q: %v", failure.Episode.Title, failure.Err)
 }
 
+func episodeFailureWarning(failure EpisodeFailure, feedNames map[int64]string, finalized bool) string {
+	label := strings.TrimSpace(failure.Episode.Title)
+	if label == "" {
+		label = strings.TrimSpace(failure.Episode.GUID)
+	}
+	if label == "" {
+		label = strings.TrimSpace(failure.Episode.Enclosure.URL)
+	}
+	if label == "" {
+		label = "Unknown episode"
+	}
+	if name := strings.Join(strings.Fields(feedNames[failure.Episode.FeedID]), " "); name != "" {
+		label = name + ": " + label
+	}
+	if failure.Preserved {
+		return fmt.Sprintf("Existing media preserved: %s: %v", label, failure.Err)
+	}
+	if !finalized {
+		return fmt.Sprintf("Episode preparation incomplete: %s: %v", label, failure.Err)
+	}
+	return fmt.Sprintf("Episode unavailable: %s: %v", label, failure.Err)
+}
+
 func (result EpisodeSyncResult) FailureError() error {
 	if len(result.Failures) == 0 {
 		return nil
 	}
-	return fmt.Errorf("%d selected episodes unavailable or not fully processed: %w", len(result.Failures), result.Failures[0])
+	unavailable := len(result.Failures) - result.Preserved
+	return fmt.Errorf("%d selected episodes could not be prepared (%d unavailable, %d preserved): %w",
+		len(result.Failures), unavailable, result.Preserved, result.Failures[0])
 }
 
 func mediaChanged(plan FilePlan) bool {

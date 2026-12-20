@@ -127,9 +127,13 @@ func newUpdateProgressBar(unicode bool) progress.Model {
 
 func (renderer *updateRenderer) Done() <-chan struct{} { return renderer.done }
 
-func runUpdateWithRenderer(ctx context.Context, options updateOptions, progressState *updateProgress, renderer *updateRenderer, invocation *logging.InvocationLog, fileFailure <-chan struct{}, run func(context.Context, updateOptions) error) error {
+func runWithRenderer(ctx context.Context, progressState *updateProgress, renderer *updateRenderer, invocation *logging.InvocationLog, fileFailure <-chan struct{}, run func(context.Context) error) error {
+	component := "update"
+	if progressState.Snapshot().SyncMode {
+		component = "sync"
+	}
 	runDone := make(chan error, 1)
-	go func() { runDone <- run(withUpdateProgress(ctx, progressState), options) }()
+	go func() { runDone <- run(withUpdateProgress(ctx, progressState)) }()
 
 	for {
 		select {
@@ -152,20 +156,20 @@ func runUpdateWithRenderer(ctx context.Context, options updateOptions, progressS
 				}
 				setCommandPresentationSafe(true)
 				if logFailed {
-					commandLogger("update").Warn("Persistent invocation log failed; continuing with append-only stderr diagnostics")
+					commandLogger(component).Warn("Persistent invocation log failed; continuing with append-only stderr diagnostics")
 				}
 				if renderErr != nil {
-					commandLogger("update").Warn("Terminal progress stopped: " + renderErr.Error())
+					commandLogger(component).Warn("Terminal progress stopped: " + renderErr.Error())
 				}
 			} else {
 				setCommandInteractive(false)
 				setCommandPresentationSafe(false)
 				if renderErr != nil {
-					commandLogger("update").Warn("Terminal progress stopped: " + renderErr.Error())
+					commandLogger(component).Warn("Terminal progress stopped: " + renderErr.Error())
 				}
 			}
 			if presentationSafe {
-				printPlainUpdateSummary(progressState.Snapshot())
+				printProgressSummary(progressState.Snapshot())
 			}
 			return err
 		case <-fileFailure:
@@ -178,7 +182,7 @@ func runUpdateWithRenderer(ctx context.Context, options updateOptions, progressS
 			setCommandPresentationSafe(presentationSafe)
 			fallbackWarning := "Persistent invocation log failed; continuing with append-only stderr diagnostics"
 			if presentationSafe {
-				commandLogger("update").Warn(fallbackWarning)
+				commandLogger(component).Warn(fallbackWarning)
 			}
 			err := <-runDone
 			progressState.Finish(err)
@@ -186,30 +190,30 @@ func runUpdateWithRenderer(ctx context.Context, options updateOptions, progressS
 				setCommandOutputMode(logging.OutputMirror)
 				setCommandPresentationSafe(true)
 				if !presentationSafe {
-					commandLogger("update").Warn(fallbackWarning)
+					commandLogger(component).Warn(fallbackWarning)
 				}
-				printPlainUpdateSummary(progressState.Snapshot())
+				printProgressSummary(progressState.Snapshot())
 			}
 			return err
 		case <-renderer.Done():
 			renderErr := renderer.Err()
 			if renderErr == nil {
-				renderErr = fmt.Errorf("progress renderer exited before update completed")
+				renderErr = fmt.Errorf("progress renderer exited before command completed")
 			}
 			renderer.outputGate.Close()
 			setCommandOutputMode(logging.OutputMirror)
 			setCommandInteractive(false)
 			setCommandPresentationSafe(true)
-			commandLogger("update").Warn("Terminal progress stopped: " + renderErr.Error())
+			commandLogger(component).Warn("Terminal progress stopped: " + renderErr.Error())
 			err := <-runDone
 			progressState.Finish(err)
-			printPlainUpdateSummary(progressState.Snapshot())
+			printProgressSummary(progressState.Snapshot())
 			return err
 		}
 	}
 }
 
-func printPlainUpdateSummary(snapshot updateProgressSnapshot) {
+func printProgressSummary(snapshot updateProgressSnapshot) {
 	if commandQuiet() {
 		return
 	}
@@ -250,7 +254,7 @@ func renderFinalUpdateSummary(snapshot updateProgressSnapshot, unicode bool) str
 		if unicode {
 			status = "✗"
 		}
-	} else if snapshot.Outcome == "Update complete" {
+	} else if snapshot.Outcome == "Update complete" || snapshot.Outcome == "Sync complete" {
 		status = "+"
 		if unicode {
 			status = "✓"
@@ -275,17 +279,21 @@ func renderFinalUpdateSummary(snapshot updateProgressSnapshot, unicode bool) str
 	if snapshot.FeedTotal > 0 {
 		line("Feeds", fmt.Sprintf("%s refreshed%s%s failed", formatCount(snapshot.FeedsSucceeded), separator, formatCount(snapshot.FeedFailures)))
 	}
-	if snapshot.Selected > 0 || snapshot.ComparisonTotal > 0 {
+	if snapshot.SelectionComplete || snapshot.Selected > 0 || snapshot.ComparisonTotal > 0 {
 		line("Episodes", fmt.Sprintf("%s selected%s%s compared", formatCount(snapshot.Selected), separator, formatCount(snapshot.Compared)))
 	}
 	prepared := snapshot.ReadyOnDevice + snapshot.ReadyRepaired + snapshot.ReadyCache + snapshot.ReadyNetwork
 	if prepared > 0 || snapshot.Selected > 0 {
+		available := prepared + snapshot.EpisodesPreserved
 		availability := []string{
-			formatCountUnit(prepared, "episode", "episodes") + " total",
+			formatCountUnit(available, "episode", "episodes") + " total",
 			"device " + formatCountUnit(snapshot.ReadyOnDevice, "episode", "episodes"),
 			"repairs " + formatCountUnit(snapshot.ReadyRepaired, "episode", "episodes"),
 			"cache " + formatCountUnit(snapshot.ReadyCache, "episode", "episodes"),
 			"network or shared media " + formatCountUnit(snapshot.ReadyNetwork, "episode", "episodes"),
+		}
+		if snapshot.EpisodesPreserved > 0 {
+			availability = append(availability, "preserved existing media "+formatCountUnit(snapshot.EpisodesPreserved, "episode", "episodes"))
 		}
 		line("Episode availability", strings.Join(availability, separator))
 	}
@@ -293,8 +301,8 @@ func renderFinalUpdateSummary(snapshot updateProgressSnapshot, unicode bool) str
 		line("Media retrieval", "none required")
 	} else if snapshot.CacheRetrieved > 0 || snapshot.NetworkDownloaded > 0 || snapshot.SharedMediaReuse > 0 || snapshot.NetworkBytesReceived > 0 {
 		retrieval := []string{
-			"cache " + formatCountUnit(snapshot.CacheRetrieved, "episode", "episodes"),
-			"downloaded " + formatCountUnit(snapshot.NetworkDownloaded, "episode", "episodes"),
+			"cache " + formatCountUnit(snapshot.CacheRetrieved, "operation", "operations"),
+			"network downloads " + formatCountUnit(snapshot.NetworkDownloaded, "operation", "operations"),
 			"shared media reused for " + formatCountUnit(snapshot.SharedMediaReuse, "episode", "episodes"),
 			formatBytes(snapshot.NetworkBytesReceived) + " received",
 		}
@@ -302,8 +310,8 @@ func renderFinalUpdateSummary(snapshot updateProgressSnapshot, unicode bool) str
 	}
 	if snapshot.CacheRetrievalFailures > 0 || snapshot.NetworkDownloadFailures > 0 {
 		failures := []string{
-			"cache " + formatCountUnit(snapshot.CacheRetrievalFailures, "episode", "episodes"),
-			"network " + formatCountUnit(snapshot.NetworkDownloadFailures, "episode", "episodes"),
+			"cache " + formatCountUnit(snapshot.CacheRetrievalFailures, "operation", "operations"),
+			"network " + formatCountUnit(snapshot.NetworkDownloadFailures, "operation", "operations"),
 		}
 		line("Retrieval failures", strings.Join(failures, separator))
 	}
@@ -315,7 +323,10 @@ func renderFinalUpdateSummary(snapshot updateProgressSnapshot, unicode bool) str
 		}
 		line("Processing", strings.Join(processing, separator))
 	}
-	line("Transferred files", formatTransferSummary(snapshot.CopiesCompleted, snapshot.CopiesTotal, snapshot.DeviceBytesCopied))
+	if snapshot.TransferSummaryReady || snapshot.CopiesTotal > 0 || snapshot.CopiesCompleted > 0 ||
+		snapshot.DeviceBytesCopied > 0 || snapshot.CurrentFilePhase == "copy" && snapshot.CurrentCopy != "" {
+		line("Transferred files", formatTransferSummary(snapshot.CopiesCompleted, snapshot.CopiesTotal, snapshot.DeviceBytesCopied, snapshot.TransferNotRequired))
+	}
 	if snapshot.PlaylistsTotal > 0 {
 		line("Playlists", fmt.Sprintf("%s/%s written", formatCount(snapshot.PlaylistsWritten), formatCount(snapshot.PlaylistsTotal)))
 	}
@@ -337,11 +348,21 @@ func renderFinalUpdateSummary(snapshot updateProgressSnapshot, unicode bool) str
 	if snapshot.TagCacheState != "" {
 		line("Rockbox TagCache", snapshot.TagCacheState)
 	}
-	if snapshot.EpisodesSkipped > 0 || snapshot.EpisodesFailed > 0 {
-		line("Episodes unavailable", fmt.Sprintf("%s skipped%s%s failed", formatCount(snapshot.EpisodesSkipped), separator, formatCount(snapshot.EpisodesFailed)))
+	if snapshot.EpisodeResultsReady {
+		if snapshot.EpisodesPreserved > 0 {
+			line("Existing media preserved", formatCountUnit(snapshot.EpisodesPreserved, "episode", "episodes"))
+		}
+		if snapshot.EpisodesUnavailable > 0 {
+			line("Episodes unavailable", formatCountUnit(snapshot.EpisodesUnavailable, "episode", "episodes"))
+		}
+	} else if unresolved := max(0, snapshot.EpisodesSkipped-snapshot.EpisodesPreserved); unresolved > 0 {
+		line("Episodes unresolved", formatCountUnit(unresolved, "episode", "episodes"))
 	}
-	if snapshot.EpisodesNotAttempted > 0 {
-		line("Not attempted", formatCount(snapshot.EpisodesNotAttempted))
+	if snapshot.EpisodesFailed > 0 {
+		line("Episodes failed", formatCountUnit(snapshot.EpisodesFailed, "episode", "episodes"))
+	}
+	if snapshot.EpisodesIncomplete > 0 {
+		line("Incomplete episodes", formatCountUnit(snapshot.EpisodesIncomplete, "episode", "episodes"))
 	}
 	if snapshot.Warnings > 0 {
 		line("Warnings", fmt.Sprintf("%d; details follow", snapshot.Warnings))

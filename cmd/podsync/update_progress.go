@@ -62,6 +62,8 @@ type completedProgressPhase struct {
 
 type updateProgressSnapshot struct {
 	StartedAt                  time.Time
+	SyncMode                   bool
+	SelectionComplete          bool
 	TerminalWidth              int
 	TerminalHeight             int
 	LogPath                    string
@@ -111,6 +113,9 @@ type updateProgressSnapshot struct {
 	NetworkBytesReceived       int64
 	NetworkBytesPerSecond      float64
 	NetworkRateSampleAt        time.Time
+	EpisodeResultsReady        bool
+	EpisodesPreserved          int
+	EpisodesUnavailable        int
 	ProcessingWaiting          int
 	ActiveProcessing           []progressTask
 	ProcessingEpisodesComplete int
@@ -122,10 +127,12 @@ type updateProgressSnapshot struct {
 	ReadyNetwork               int
 	EpisodesSkipped            int
 	EpisodesFailed             int
-	EpisodesNotAttempted       int
+	EpisodesIncomplete         int
 	CopiesCompleted            int
 	CopiesTotal                int
 	DeviceBytesCopied          int64
+	TransferSummaryReady       bool
+	TransferNotRequired        bool
 	DeviceBytesPerSecond       float64
 	DeviceRateSampleAt         time.Time
 	BatchCopiesCompleted       int
@@ -224,6 +231,12 @@ func newUpdateProgress(started time.Time, logPath string) *updateProgress {
 	}
 }
 
+func newSyncProgress(started time.Time, logPath string) *updateProgress {
+	progress := newUpdateProgress(started, logPath)
+	progress.snapshot.SyncMode = true
+	return progress
+}
+
 func withUpdateProgress(ctx context.Context, progress *updateProgress) context.Context {
 	return context.WithValue(ctx, updateProgressContextKey{}, progress)
 }
@@ -283,8 +296,35 @@ func (progress *updateProgress) CompletePhase(name, result string, warnings int)
 	progress.mu.Unlock()
 }
 
+func (progress *updateProgress) RecordEpisodeSyncResult(result applicationdevice.EpisodeSyncResult, finalized bool) {
+	progress.mu.Lock()
+	progress.snapshot.EpisodesPreserved = result.Preserved
+	if finalized {
+		progress.snapshot.EpisodeResultsReady = true
+		progress.snapshot.EpisodesSkipped = result.Skipped
+		progress.snapshot.EpisodesUnavailable = result.Skipped - result.Preserved
+	}
+	progress.mu.Unlock()
+}
+
 func (progress *updateProgress) CompleteSyncResult(result applicationdevice.EpisodeSyncResult) {
-	snapshot := progress.Snapshot()
+	progress.RecordEpisodeSyncResult(result, true)
+	progress.mu.Lock()
+	snapshot := progress.snapshot
+	transferObserved := snapshot.CopiesTotal > 0 || snapshot.CopiesCompleted > 0 ||
+		snapshot.DeviceBytesCopied > 0 || snapshot.CurrentFilePhase == "copy" && snapshot.CurrentCopy != ""
+	transferEvaluationFailed := result.FailureError() != nil ||
+		snapshot.CacheRetrievalFailures > 0 || snapshot.NetworkDownloadFailures > 0 ||
+		snapshot.ProcessingOperationsFailed > 0 || snapshot.EpisodesFailed > 0 || snapshot.EpisodesIncomplete > 0
+	noTransferRequired := result.Transferred == 0 &&
+		result.Prepared == result.Selected && result.Skipped == 0 &&
+		!transferObserved && !transferEvaluationFailed
+	transferSummaryReady := transferObserved || noTransferRequired || result.Preserved > 0
+	if transferSummaryReady {
+		progress.snapshot.TransferSummaryReady = true
+	}
+	progress.snapshot.TransferNotRequired = noTransferRequired
+	progress.mu.Unlock()
 	warnings := 0
 	if result.FailureError() != nil {
 		warnings = 1
@@ -300,8 +340,10 @@ func (progress *updateProgress) CompleteSyncResult(result applicationdevice.Epis
 	}
 	progress.CompletePhase("Acquire and prepare media", acquisitionResult, warnings)
 
-	transferResult := formatTransferSummary(snapshot.CopiesCompleted, snapshot.CopiesTotal, snapshot.DeviceBytesCopied)
-	progress.CompletePhase("Transfer media", transferResult, 0)
+	if transferSummaryReady {
+		transferResult := formatTransferSummary(snapshot.CopiesCompleted, snapshot.CopiesTotal, snapshot.DeviceBytesCopied, noTransferRequired)
+		progress.CompletePhase("Transfer media", transferResult, 0)
+	}
 
 	playlistResult := "no changes"
 	if snapshot.PlaylistsTotal > 0 {
@@ -316,8 +358,8 @@ func (progress *updateProgress) CompleteSyncResult(result applicationdevice.Epis
 	progress.CompletePhase("Reconcile managed files", deleteResult, 0)
 }
 
-func formatTransferSummary(completed, total int, bytes int64) string {
-	if completed == 0 && total == 0 && bytes == 0 {
+func formatTransferSummary(completed, total int, bytes int64, notRequired bool) string {
+	if notRequired && completed == 0 && total == 0 && bytes == 0 {
 		return "none required"
 	}
 	total = max(total, completed)
@@ -361,6 +403,10 @@ func (progress *updateProgress) SetPlaybackReady() {
 func (progress *updateProgress) SetSelected(total int) {
 	progress.mu.Lock()
 	progress.snapshot.Selected = total
+	if progress.snapshot.SyncMode {
+		progress.snapshot.SelectionComplete = true
+		progress.completePhaseLocked("Select episodes and playlists", fmt.Sprintf("%s selected", formatCount(total)), 0)
+	}
 	progress.setStageLocked("Comparing selected media")
 	progress.mu.Unlock()
 }
@@ -378,13 +424,28 @@ func (progress *updateProgress) SetRefreshReport(report applicationcatalog.Refre
 
 func (progress *updateProgress) SetTagCacheState(state string) {
 	progress.mu.Lock()
-	progress.snapshot.TagCacheState = state
+	if progress.snapshot.SyncMode && state == "not configured" {
+		progress.snapshot.TagCacheState = ""
+	} else {
+		progress.snapshot.TagCacheState = state
+	}
+	if progress.snapshot.SyncMode {
+		switch state {
+		case "requested":
+			progress.completePhaseLocked("Rockbox TagCache", "Update requested", 0)
+		case "failed":
+			progress.completePhaseLocked("Rockbox TagCache", "Request failed", 1)
+		}
+	}
 	progress.mu.Unlock()
 }
 
 func (progress *updateProgress) SetDeviceStateState(state string) {
 	progress.mu.Lock()
 	progress.snapshot.DeviceStateState = state
+	if progress.snapshot.SyncMode && state == "saved" {
+		progress.completePhaseLocked("Persist device state", "Saved", 0)
+	}
 	progress.mu.Unlock()
 }
 

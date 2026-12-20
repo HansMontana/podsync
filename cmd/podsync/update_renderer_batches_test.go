@@ -116,7 +116,7 @@ func TestUpdateProgressHidesCompletedBatchRowsWhenNextBatchStarts(t *testing.T) 
 			t.Errorf("completed phase %d = %q, want %q", index, got, want)
 		}
 	}
-	if summary := renderFinalUpdateSummary(snapshot, false); !strings.Contains(summary, "downloaded 2 episodes") || !strings.Contains(summary, "2/2 files, "+formatBytes(300)) || !strings.Contains(summary, "2 episodes | 2 operations") {
+	if summary := renderFinalUpdateSummary(snapshot, false); !strings.Contains(summary, "network downloads 2 operations") || !strings.Contains(summary, "2/2 files, "+formatBytes(300)) || !strings.Contains(summary, "2 episodes | 2 operations") {
 		t.Fatalf("final summary lost cumulative batch results:\n%s", summary)
 	}
 }

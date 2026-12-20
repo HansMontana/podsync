@@ -97,7 +97,7 @@ func TestEpisodesSkipsUnsupportedMediaAndRemovesItFromPlaylists(t *testing.T) {
 	videoPath := resolver.RelativePathFor(video)
 	audioPath := resolver.RelativePathFor(audio)
 	playlist := PlaylistFile{Relative: "Playlists/test.m3u8", Content: []byte("#EXTM3U\n#EXTINF:0,Video\n../" + videoPath + "\n#EXTINF:0,Audio\n../" + audioPath + "\n")}
-	if err := Episodes(context.Background(), server.Client(), t.TempDir(), root, []catalog.Episode{video, audio}, []PlaylistFile{playlist}, nil, resolver, EpisodeSyncOptions{MediaOps: realMediaOperations(), Files: realDeviceFiles()}); err == nil || !strings.Contains(err.Error(), "selected episodes unavailable") {
+	if err := Episodes(context.Background(), server.Client(), t.TempDir(), root, []catalog.Episode{video, audio}, []PlaylistFile{playlist}, nil, resolver, EpisodeSyncOptions{MediaOps: realMediaOperations(), Files: realDeviceFiles()}); err == nil || !strings.Contains(err.Error(), "selected episodes could not be prepared") {
 		t.Fatalf("Episodes() error = %v, want partial unsupported-media result", err)
 	}
 	content, err := os.ReadFile(filepath.Join(root, "Playlists/test.m3u8"))
@@ -145,7 +145,7 @@ func TestEpisodesKeepsOldManagedPathWhenUnsupportedReplacementChangesPath(t *tes
 	playlist := PlaylistFile{Relative: "Playlists/test.m3u8", Content: []byte("#EXTM3U\n#EXTINF:0,New title\n../" + newPath + "\n")}
 	manifest := PlaylistFile{Relative: "Podsync/managed-files.txt", Content: []byte(newPath + "\n")}
 
-	if err := Episodes(context.Background(), server.Client(), t.TempDir(), root, []catalog.Episode{currentEpisode}, []PlaylistFile{playlist, manifest}, []string{oldPath}, resolver, EpisodeSyncOptions{MediaOps: realMediaOperations(), Files: files}); err == nil || !strings.Contains(err.Error(), "selected episodes unavailable") {
+	if err := Episodes(context.Background(), server.Client(), t.TempDir(), root, []catalog.Episode{currentEpisode}, []PlaylistFile{playlist, manifest}, []string{oldPath}, resolver, EpisodeSyncOptions{MediaOps: realMediaOperations(), Files: files}); err == nil || !strings.Contains(err.Error(), "selected episodes could not be prepared") {
 		t.Fatalf("Episodes() error = %v, want partial unsupported-media result", err)
 	}
 	if data, err := os.ReadFile(oldDestination); err != nil || string(data) != "old audio" {
@@ -402,16 +402,19 @@ func TestEpisodesKeepsUnreadableExistingMP3WhenRedownloadFails(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	warnings := 0
-	if err := EpisodesWithResolverAndProgressAndWarningsWithOptions(context.Background(), server.Client(), t.TempDir(), root, []catalog.Episode{current}, nil, []string{relative}, nil, media.Resolver{1: "podcast-1"}, EpisodeSyncOptions{VerifyMedia: true, MediaOps: realMediaOperations(), Files: realDeviceFiles()}, nil, nil, func(string) {
-		warnings++
-	}); err == nil || !strings.Contains(err.Error(), "selected episodes unavailable") {
+	var warnings []string
+	if err := EpisodesWithResolverAndProgressAndWarningsWithOptions(context.Background(), server.Client(), t.TempDir(), root, []catalog.Episode{current}, nil, []string{relative}, nil, media.Resolver{1: "podcast-1"}, EpisodeSyncOptions{VerifyMedia: true, MediaOps: realMediaOperations(), Files: realDeviceFiles()}, nil, nil, func(message string) {
+		warnings = append(warnings, message)
+	}); err == nil || !strings.Contains(err.Error(), "selected episodes could not be prepared") {
 		t.Fatalf("Episodes() error = %v, want partial failure with existing media retained", err)
 	}
 	_ = os.Chmod(destination, 0o644)
 
-	if warnings != 2 {
-		t.Fatalf("got %d warnings, want 2", warnings)
+	if len(warnings) != 2 || !strings.Contains(warnings[0], "unreadable existing episode") {
+		t.Fatalf("got warnings %v, want unreadable-device and preserved-media warnings", warnings)
+	}
+	if !strings.Contains(warnings[1], "Existing media preserved: One:") {
+		t.Fatalf("failed redownload warning did not reflect preserved media: %v", warnings)
 	}
 	if data, err := os.ReadFile(destination); err != nil || string(data) != "unreadable" {
 		t.Fatalf("existing file changed to %q, error %v", data, err)
