@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"fmt"
-	"path/filepath"
 	syncpkg "sync"
 	"time"
 
@@ -386,14 +385,6 @@ func (progress *updateProgress) SetTerminalSize(width, height int) {
 	progress.mu.Lock()
 	progress.snapshot.TerminalWidth = width
 	progress.snapshot.TerminalHeight = height
-	progress.mu.Unlock()
-}
-
-func (progress *updateProgress) SetDeviceReady(root string) {
-	progress.mu.Lock()
-	progress.snapshot.DeviceReady = true
-	progress.snapshot.Device = logging.SanitizeDiagnostic(filepath.Base(filepath.Clean(root)))
-	progress.setStageLocked("Loading device configuration")
 	progress.mu.Unlock()
 }
 

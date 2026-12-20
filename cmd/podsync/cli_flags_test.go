@@ -168,6 +168,75 @@ func TestOutputOptionsParseAliasesPlacementAndPrecedence(t *testing.T) {
 	}
 }
 
+func TestOutputPlainAcceptedSpellingsAndLastOptionWins(t *testing.T) {
+	spellings := []string{"-p", "--p", "-plain", "--plain"}
+	for _, command := range []string{"update", "sync", "refresh", "verify"} {
+		for _, spelling := range spellings {
+			for _, value := range []string{"", "=true", "=false"} {
+				t.Run(command+"/"+spelling+value, func(t *testing.T) {
+					args, options, err := parseOutputOptions([]string{command, spelling + value})
+					if err != nil {
+						t.Fatal(err)
+					}
+					want := value != "=false"
+					if !slices.Equal(args, []string{command}) || options.Plain != want {
+						t.Fatalf("parseOutputOptions() = %v, plain=%v; want command only, plain=%v", args, options.Plain, want)
+					}
+				})
+			}
+		}
+
+		for _, test := range []struct {
+			name string
+			args []string
+			want bool
+		}{
+			{name: "long then alias false", args: []string{command, "--plain", "--p=false"}},
+			{name: "alias then long false", args: []string{command, "--p", "--plain=false"}},
+			{name: "single-dash alias then double-dash long", args: []string{command, "-plain=false", "--p"}, want: true},
+			{name: "double-dash alias then short false", args: []string{command, "--p", "-p=false"}},
+		} {
+			t.Run(command+"/"+test.name, func(t *testing.T) {
+				args, options, err := parseOutputOptions(test.args)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !slices.Equal(args, []string{command}) || options.Plain != test.want {
+					t.Fatalf("parseOutputOptions() = %v, plain=%v; want plain=%v", args, options.Plain, test.want)
+				}
+			})
+		}
+	}
+}
+
+func TestOutputOptionPreprocessingConsumesEveryValueFlagSpelling(t *testing.T) {
+	for _, option := range []string{
+		"-config", "--config", "-c", "--c",
+		"-device-root", "--device-root", "-d", "--d",
+		"-temp-dir", "--temp-dir", "-T", "--T",
+		"-max-download-mib", "--max-download-mib", "-m", "--m",
+	} {
+		t.Run(option, func(t *testing.T) {
+			args := []string{"verify", option, "--plain", "--help"}
+			got, options, err := parseOutputOptions(args)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(got, args) || options.Plain {
+				t.Fatalf("preprocessing = %v, plain=%v; want unchanged args and --plain as value", got, options.Plain)
+			}
+		})
+	}
+
+	got, options, err := parseOutputOptions([]string{"verify", "---d", "--plain"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(got, []string{"verify", "---d"}) || !options.Plain {
+		t.Fatalf("unsupported triple-dash spelling consumed or hid --plain: args=%v plain=%v", got, options.Plain)
+	}
+}
+
 func TestParseFlagsRejectsDelimiterAsRequiredOptionValue(t *testing.T) {
 	for _, option := range []string{"-d", "--device-root"} {
 		t.Run(option, func(t *testing.T) {

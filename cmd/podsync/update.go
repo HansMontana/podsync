@@ -180,7 +180,7 @@ func runUpdate(ctx context.Context, options updateOptions) error {
 	}
 	var verified int
 	if progressState != nil {
-		verified, err = verifyDeviceWithProgress(ctx, resolvedRoot, progressState.HandleFile)
+		verified, err = verifyDeviceWithProgress(ctx, resolvedRoot, progressState.HandleFile, nil)
 	} else {
 		verified, err = verifyDevice(resolvedRoot)
 	}

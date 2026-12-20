@@ -21,18 +21,20 @@ const (
 )
 
 type updateProgressRow struct {
-	key         string
-	state       updateRowState
-	phase       string
-	label       string
-	count       string
-	rate        string
-	elapsed     time.Duration
-	fraction    float64
-	hasProgress bool
-	priority    int
-	order       int
-	spacer      bool
+	key          string
+	state        updateRowState
+	phase        string
+	label        string
+	count        string
+	rate         string
+	elapsed      time.Duration
+	fraction     float64
+	hasProgress  bool
+	verification bool
+	verifyState  string
+	priority     int
+	order        int
+	spacer       bool
 }
 
 func renderUpdateProgress(snapshot updateProgressSnapshot, width, height int, activity string, bar progress.Model, colors, unicode bool) string {
@@ -103,7 +105,7 @@ func updateProgressRows(snapshot updateProgressSnapshot) []updateProgressRow {
 
 	if !snapshot.DeviceReady {
 		add(updateProgressRow{state: updateRowActive, phase: "Discover", label: "mounted device", priority: 2})
-	} else if !snapshot.DeviceConfigReady {
+	} else if !snapshot.VerifyMode && !snapshot.DeviceConfigReady {
 		add(updateProgressRow{state: updateRowActive, phase: "Device config", label: "loading", priority: 2})
 	} else if !snapshot.RefreshMode && !snapshot.VerifyMode && !snapshot.PlaybackReady && snapshot.Selected == 0 {
 		add(updateProgressRow{state: updateRowActive, phase: "Rockbox", label: "loading playback state", priority: 2})
@@ -290,17 +292,20 @@ func updateProgressRows(snapshot updateProgressSnapshot) []updateProgressRow {
 			add(updateProgressRow{state: state, phase: "Device state", label: snapshot.DeviceStateState, priority: 2})
 		}
 	}
-	if snapshot.VerifyMode && snapshot.VerificationObserved && !snapshot.VerificationComplete {
+	if snapshot.VerificationObserved && !snapshot.VerificationComplete {
 		state := updateRowActive
-		label := "managed files"
+		label := snapshot.CurrentVerification
+		verifyState := "last"
 		if snapshot.VerificationFailedPath != "" {
 			state = updateRowFatal
-			label = "failed candidate: " + snapshot.VerificationFailedPath
-		} else if snapshot.CurrentVerification != "" {
-			label = "last checked: " + snapshot.CurrentVerification
+			label = snapshot.VerificationFailedPath
+			verifyState = "failed"
+		} else if label == "" {
+			label = "managed files"
+			verifyState = "checking"
 		}
 		add(updateProgressRow{
-			key: "verification", state: state, phase: "Verify", label: label,
+			key: "verification", state: state, phase: "Verify", label: label, verification: true, verifyState: verifyState,
 			count:    fmt.Sprintf("%s/%s files", formatCount(snapshot.VerificationCompleted), formatCount(snapshot.VerificationTotal)),
 			elapsed:  phaseElapsed(snapshot, "verify"),
 			fraction: float64(snapshot.VerificationCompleted) / float64(max(snapshot.VerificationTotal, 1)), hasProgress: true, priority: 2,

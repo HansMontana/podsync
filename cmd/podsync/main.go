@@ -255,7 +255,7 @@ func parseOutputOptions(args []string) ([]string, commandOutputOptions, error) {
 			continue
 		}
 		if !plainOptionsStopped && (command == "refresh" || command == "update" || command == "sync" || command == "verify") {
-			value, matched, err = outputBooleanOption(arg, "--plain", "-p", "-plain")
+			value, matched, err = outputBooleanOption(arg, "--plain", "-p", "-plain", "--p")
 			if matched {
 				if err != nil {
 					if optionErr == nil {
@@ -289,11 +289,19 @@ func consumesOptionValue(arg string) bool {
 	if strings.Contains(arg, "=") {
 		return false
 	}
-	switch arg {
-	case "--config", "-config", "-c",
-		"--device-root", "-device-root", "-d",
-		"--temp-dir", "-temp-dir", "-T",
-		"--max-download-mib", "-max-download-mib", "-m":
+	name := arg
+	if strings.HasPrefix(name, "--") {
+		name = strings.TrimPrefix(name, "--")
+	} else if strings.HasPrefix(name, "-") {
+		name = strings.TrimPrefix(name, "-")
+	} else {
+		return false
+	}
+	switch name {
+	case "config", "c",
+		"device-root", "d",
+		"temp-dir", "T",
+		"max-download-mib", "m":
 		return true
 	default:
 		return false

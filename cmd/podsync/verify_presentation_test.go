@@ -3,15 +3,22 @@ package main
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
+	"charm.land/bubbles/v2/progress"
+	"github.com/HansMontana/podsync/internal/adapters/devicefs"
+	"github.com/HansMontana/podsync/internal/adapters/logging"
 	applicationdevice "github.com/HansMontana/podsync/internal/application/device"
 	"github.com/HansMontana/podsync/internal/domain/curation"
+	"github.com/charmbracelet/x/ansi"
+	"github.com/creack/pty"
 )
 
 func TestVerifyProgressKeepsCheckedAndFailedPathsDistinct(t *testing.T) {
@@ -60,6 +67,17 @@ func TestVerifyProgressReportsEmptySuccessAndEarlyFailureAccurately(t *testing.T
 	if strings.Contains(failureOutput, "Verified files") || strings.Contains(failureOutput, "no managed files") {
 		t.Fatalf("early failure summary implies a successful count:\n%s", failureOutput)
 	}
+
+	allCheckedThenFailed := newVerifyProgress(time.Now(), "")
+	allCheckedThenFailed.HandleFile(applicationdevice.FileProgress{Phase: "verify", Total: 1})
+	allCheckedThenFailed.HandleFile(applicationdevice.FileProgress{Phase: "verify", Completed: 1, Total: 1, Relative: "Podcasts/checked.mp3"})
+	allCheckedThenFailed.Finish(errors.New("verification operation failed after checking files"))
+	allCheckedOutput := renderFinalUpdateSummary(allCheckedThenFailed.Snapshot(), false)
+	if !strings.Contains(allCheckedOutput, "Verify failed") ||
+		!strings.Contains(allCheckedOutput, "1/1 files checked before failure") ||
+		strings.Contains(allCheckedOutput, "Verification           1/1 files checked\n") {
+		t.Fatalf("N/N progress was incorrectly treated as successful completion:\n%s", allCheckedOutput)
+	}
 }
 
 func TestRunCLIVerifyInteractivePlainQuietAndHelp(t *testing.T) {
@@ -79,10 +97,14 @@ func TestRunCLIVerifyInteractivePlainQuietAndHelp(t *testing.T) {
 	if code != 0 || !strings.Contains(text, "Final verification summary follows") || !strings.Contains(text, "Verify complete") || !strings.Contains(text, "no managed files") {
 		t.Fatalf("interactive verify exit/output = %d/%q", code, output)
 	}
+	assertInvocationLogContains(t, logDirectory, "Verified 0 managed files")
 	warningIndex := strings.Index(text, "synthetic verify mount warning")
 	rendererIndex := strings.Index(text, "\x1b[?25l")
 	if warningIndex < 0 || rendererIndex < 0 || warningIndex >= rendererIndex {
 		t.Errorf("pre-renderer warning was not visible before renderer startup:\n%s", text)
+	}
+	if !strings.Contains(text, filepath.Base(deviceRoot)) {
+		t.Errorf("resolved device identity %q is missing from final summary:\n%s", filepath.Base(deviceRoot), text)
 	}
 	for _, irrelevant := range []string{"Refreshing", "Syncing", "Media retrieval", "Transferred files", "Rockbox"} {
 		if strings.Contains(text, irrelevant) {
@@ -94,6 +116,18 @@ func TestRunCLIVerifyInteractivePlainQuietAndHelp(t *testing.T) {
 	code, output = runCLIOnPTY(t, []string{"verify", "--device-root", missingRoot})
 	if code != 1 || !strings.Contains(string(output), "Verify failed") || !strings.Contains(string(output), "Diagnostic log") {
 		t.Fatalf("interactive verify failure exit/output = %d/%q", code, output)
+	}
+
+	checkedPath := "Podcasts/news/episode-042.mp3"
+	writeManagedFiles(t, deviceRoot, []string{checkedPath, "Podcasts/news/missing-043.mp3"}, map[string][]byte{
+		checkedPath: []byte("synthetic nonempty podcast audio"),
+	})
+	code, output = runCLIOnPTY(t, []string{"verify", "--device-root", deviceRoot})
+	failureText := string(output)
+	for _, want := range []string{"Verify failed", "1/2 files checked before failure", "Last checked", checkedPath, "Failed candidate", "missing-043.mp3"} {
+		if code != 1 || !strings.Contains(failureText, want) {
+			t.Errorf("partial interactive verification omitted %q (exit %d):\n%s", want, code, failureText)
+		}
 	}
 
 	for _, args := range [][]string{
@@ -129,24 +163,223 @@ func TestRunCLIVerifyInteractivePlainQuietAndHelp(t *testing.T) {
 	if err != nil || countLogs(entries) != logCount {
 		t.Fatalf("successful verify help changed invocation logs: logs=%v err=%v", entries, err)
 	}
+	code, stdout, stderr = runCLIWithCapturedStreams(t, []string{"verify", "--d", "--plain", "--help"})
+	if code != 0 || !strings.Contains(stdout, "Usage: podsync verify") || !strings.Contains(stdout, "--plain") || stderr != "" {
+		t.Fatalf("device-root value resembling an output option disrupted successful help: %d/%q/%q", code, stdout, stderr)
+	}
+	entries, err = os.ReadDir(logDirectory)
+	if err != nil || countLogs(entries) != logCount {
+		t.Fatalf("--d --plain --help created an invocation log: entries=%v err=%v", entries, err)
+	}
+
+	for _, args := range [][]string{
+		{"verify", "--device-root", missingRoot, "--p", "--plain=false"},
+		{"verify", "--device-root", missingRoot, "--plain", "--p=false"},
+	} {
+		code, output = runCLIOnPTY(t, args)
+		if code != 1 || !strings.Contains(string(output), "Final verification summary follows") || !strings.Contains(string(output), "Verify failed") {
+			t.Errorf("last false plain spelling did not restore interactive verify for %v: %d/%q", args, code, output)
+		}
+	}
 }
 
-func TestVerifyPreservesBackgroundContextAndReadOnlyDevice(t *testing.T) {
+func TestInteractiveVerifyPreservesNonemptyProgressAndReadOnlyDevice(t *testing.T) {
 	deviceRoot := t.TempDir()
 	configPath := filepath.Join(t.TempDir(), "device.toml")
 	writeDeviceConfigFixture(t, configPath, curation.Config{})
 	installDeviceConfigForTest(t, deviceRoot, configPath)
+	relative := "Podcasts/news/episode-042.mp3"
+	writeManagedFiles(t, deviceRoot, []string{relative}, map[string][]byte{
+		relative: []byte("synthetic nonempty podcast audio"),
+	})
 	before := readDeviceTree(t, deviceRoot)
 
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	if err := verify(ctx, []string{"--device-root", deviceRoot}); err != nil {
-		t.Fatalf("verify should retain background-context behavior: %v", err)
+	code, output, logPath := runVerifyWithContextOnPTY(t, context.Background(), deviceRoot)
+	if code != 0 {
+		t.Fatalf("interactive verify failed: %d\n%s", code, output)
+	}
+	for _, want := range []string{"Verify complete", "1/1 files checked", relative, filepath.Base(deviceRoot)} {
+		if !strings.Contains(output, want) {
+			t.Errorf("interactive nonempty verification omitted %q:\n%s", want, output)
+		}
+	}
+	log, err := os.ReadFile(logPath)
+	if err != nil || !strings.Contains(string(log), "Verified 1 managed files") {
+		t.Fatalf("interactive persistent log count missing: err=%v log=%q", err, log)
 	}
 	after := readDeviceTree(t, deviceRoot)
 	if !reflect.DeepEqual(before, after) {
 		t.Fatalf("verify changed device files:\nbefore=%v\nafter=%v", before, after)
 	}
+}
+
+func TestVerifyCancellationStopsBeforeCheckingNonemptyManifest(t *testing.T) {
+	deviceRoot := t.TempDir()
+	configPath := filepath.Join(t.TempDir(), "device.toml")
+	writeDeviceConfigFixture(t, configPath, curation.Config{})
+	installDeviceConfigForTest(t, deviceRoot, configPath)
+	relative := "Podcasts/news/episode-042.mp3"
+	writeManagedFiles(t, deviceRoot, []string{relative}, map[string][]byte{
+		relative: []byte("synthetic nonempty podcast audio"),
+	})
+	before := readDeviceTree(t, deviceRoot)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	restoreRuntime := setCommandRuntime(logging.New(io.Discard), io.Discard, false, nil, false)
+	restorePlain := setCommandPlain(false)
+	err := verify(ctx, []string{"--device-root", deviceRoot})
+	restorePlain()
+	restoreRuntime()
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("verify() error = %v, want context cancellation", err)
+	}
+	after := readDeviceTree(t, deviceRoot)
+	if !reflect.DeepEqual(before, after) {
+		t.Fatalf("cancelled verify changed device files:\nbefore=%v\nafter=%v", before, after)
+	}
+}
+
+func TestUpdateVerificationEventsKeepLiveProgressUntilOperationReturns(t *testing.T) {
+	progressState := newUpdateProgress(time.Now(), "")
+	progressState.SetDeviceReady("/media/verify-test-device")
+	progressState.SetDeviceConfigReady()
+	progressState.SetPlaybackReady()
+	progressState.SetStage("Verifying device contents")
+	progressState.HandleFile(applicationdevice.FileProgress{Phase: "verify", Total: 1500})
+	progressState.HandleFile(applicationdevice.FileProgress{
+		Phase: "verify", Completed: 1000, Total: 1500,
+		Relative: "Podcasts/news/episode-042.mp3",
+	})
+
+	snapshot := progressState.Snapshot()
+	view := renderUpdateProgress(snapshot, 80, 3, ">", progress.New(), false, true)
+	if !strings.Contains(view, "1,000/1,500 files") || !strings.Contains(view, "episode-042.mp3") || !strings.Contains(view, "━") {
+		t.Fatalf("update verification row omitted count, filename, or bar:\n%s", view)
+	}
+	if strings.Contains(view, "Podcasts/news") {
+		t.Fatalf("live row showed the directory prefix instead of filename:\n%s", view)
+	}
+	if strings.Contains(view, "Device config") || len(strings.Split(view, "\n")) != 3 {
+		t.Fatalf("discovery/config rows occupied the three-line verification display:\n%s", view)
+	}
+	for _, line := range strings.Split(view, "\n") {
+		if width := ansi.StringWidth(line); width > 80 {
+			t.Errorf("verification row is %d cells at width 80:\n%s", width, view)
+		}
+	}
+
+	narrowSnapshot := snapshot
+	narrowSnapshot.CurrentVerification = "Podcasts/news/ep-42.mp3"
+	narrow := renderUpdateProgress(narrowSnapshot, 40, 3, ">", progress.New(), false, true)
+	if !strings.Contains(narrow, "1,000/1,500") || !strings.Contains(narrow, "ep-42.mp3") {
+		t.Fatalf("narrow verification row lost the complete count or filename:\n%s", narrow)
+	}
+	for _, line := range strings.Split(narrow, "\n") {
+		if width := ansi.StringWidth(line); width > 40 {
+			t.Errorf("narrow verification row is %d cells at width 40:\n%s", width, narrow)
+		}
+	}
+
+	failed := newVerifyProgress(time.Now(), "")
+	failed.SetDeviceReady("/media/verify-test-device")
+	failed.HandleFile(applicationdevice.FileProgress{
+		Phase: "verify", Completed: 0, Total: 2, Relative: "Podcasts/news/missing-043.mp3",
+		Err: errors.New("managed file is missing"),
+	})
+	failedView := renderUpdateProgress(failed.Snapshot(), 80, 3, ">", progress.New(), false, true)
+	if !strings.Contains(failedView, "failed") || !strings.Contains(failedView, "missing-043.mp3") {
+		t.Fatalf("live verification row did not distinguish the failed candidate:\n%s", failedView)
+	}
+}
+
+func writeManagedFiles(t *testing.T, root string, paths []string, contents map[string][]byte) {
+	t.Helper()
+	for relative, data := range contents {
+		full := filepath.Join(root, filepath.FromSlash(relative))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := (devicefs.Layout{Root: root}).SaveCommittedManagedPaths(paths); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func runVerifyWithContextOnPTY(t *testing.T, ctx context.Context, deviceRoot string) (int, string, string) {
+	t.Helper()
+	master, slave, err := pty.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := pty.Setsize(master, &pty.Winsize{Rows: 3, Cols: 80}); err != nil {
+		_ = master.Close()
+		_ = slave.Close()
+		t.Fatal(err)
+	}
+	previousStderr := os.Stderr
+	os.Stderr = slave
+	defer func() { os.Stderr = previousStderr }()
+	t.Setenv("TERM", "xterm-256color")
+	t.Setenv("NO_COLOR", "1")
+
+	started := time.Now()
+	invocation, err := logging.OpenInvocationLog(logging.InvocationOptions{
+		Directory: invocationTestLogDirectory(t), Command: "verify", Version: "test",
+		DeviceRoots: []string{deviceRoot}, Console: slave,
+		Mode: logging.OutputFileOnly, StartedAt: started,
+	})
+	if err != nil {
+		_ = master.Close()
+		_ = slave.Close()
+		t.Fatal(err)
+	}
+	logPath := invocation.Path()
+	restoreRuntime := setCommandRuntime(invocation.Logger(), slave, false, invocation, true)
+	restorePlain := setCommandPlain(false)
+	err = verify(ctx, []string{"--device-root", deviceRoot})
+	outcome := "success"
+	if err != nil {
+		outcome = "failure"
+	}
+	if finishErr := invocation.Finish(outcome, time.Since(started)); finishErr != nil {
+		t.Errorf("finish invocation log: %v", finishErr)
+	}
+	restorePlain()
+	restoreRuntime()
+	if closeErr := slave.Close(); closeErr != nil {
+		t.Fatal(closeErr)
+	}
+	output, readErr := io.ReadAll(master)
+	_ = master.Close()
+	if readErr != nil && !errors.Is(readErr, syscall.EIO) {
+		t.Fatal(readErr)
+	}
+	return commandExitCode(err), string(output), logPath
+}
+
+func assertInvocationLogContains(t *testing.T, directory, want string) {
+	t.Helper()
+	entries, err := os.ReadDir(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if !strings.HasSuffix(entry.Name(), ".log") {
+			continue
+		}
+		contents, err := os.ReadFile(filepath.Join(directory, entry.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(contents), want) {
+			return
+		}
+	}
+	t.Fatalf("invocation logs do not contain %q", want)
 }
 
 func readDeviceTree(t *testing.T, root string) map[string]string {

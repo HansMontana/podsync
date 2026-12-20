@@ -86,24 +86,27 @@ func verify(ctx context.Context, args []string) error {
 		return nil
 	}
 	plainOutput := commandPlain() || *flags.plain
-	run := func(progress *updateProgress) error {
+	run := func(runContext context.Context, progress *updateProgress) error {
 		var report applicationdevice.FileProgressFunc
 		if progress != nil {
 			report = progress.HandleFile
 		}
-		verified, err := verifyDeviceWithProgress(context.Background(), *flags.deviceRoot, report)
+		var deviceReady func(string)
+		if progress != nil {
+			deviceReady = progress.SetDeviceReady
+		}
+		verified, err := verifyDeviceWithProgress(runContext, *flags.deviceRoot, report, deviceReady)
 		if err != nil {
 			return err
 		}
+		commandLogger("verify").Info(fmt.Sprintf("Verified %d managed files", verified))
 		if progress != nil {
 			progress.SetVerifiedFiles(verified)
-		} else {
-			commandLogger("verify").Info(fmt.Sprintf("Verified %d managed files", verified))
 		}
 		return nil
 	}
 	if !interactiveCandidate || plainOutput || commandQuiet() {
-		return run(nil)
+		return run(ctx, nil)
 	}
 	invocation := commandInvocation()
 	if invocation == nil || invocation.FileError() != nil {
@@ -111,7 +114,7 @@ func verify(ctx context.Context, args []string) error {
 			setCommandOutputMode(logging.OutputMirror)
 			setCommandInteractive(false)
 		}
-		return run(nil)
+		return run(ctx, nil)
 	}
 	progressState := newVerifyProgress(time.Now(), invocation.Path())
 	progressState.SetStage("Discovering device")
@@ -120,15 +123,15 @@ func verify(ctx context.Context, args []string) error {
 		setCommandOutputMode(logging.OutputMirror)
 		setCommandInteractive(false)
 		commandLogger("verify").Warn("Terminal progress unavailable: " + err.Error())
-		return run(nil)
+		return run(ctx, nil)
 	}
 	setCommandOutputMode(logging.OutputFileOnly)
 	rendererStarted = true
-	return runWithRenderer(ctx, progressState, renderer, invocation, invocation.FileFailure(), func(context.Context) error {
-		return run(progressState)
+	return runWithRenderer(ctx, progressState, renderer, invocation, invocation.FileFailure(), func(runContext context.Context) error {
+		return run(runContext, progressState)
 	})
 }
 
 func verifyDevice(deviceRoot string) (int, error) {
-	return verifyDeviceWithProgress(context.Background(), deviceRoot, nil)
+	return verifyDeviceWithProgress(context.Background(), deviceRoot, nil, nil)
 }

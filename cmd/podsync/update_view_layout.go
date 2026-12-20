@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"path"
 	"sort"
 	"strings"
 	"time"
@@ -128,6 +129,9 @@ func renderUpdateRow(row updateProgressRow, columns progressColumns, width int, 
 	if row.spacer {
 		return ""
 	}
+	if row.verification {
+		return renderVerificationProgressRow(row, width, activity, bar, colors, unicode)
+	}
 	stateColor := updateRowColor(row.state)
 	status := updateRowGlyph(row.state, activity, unicode)
 	phase := fitProgressPhase(row.phase, columns.phase, unicode)
@@ -140,22 +144,7 @@ func renderUpdateRow(row updateProgressRow, columns progressColumns, width int, 
 	if columns.bar > 0 {
 		barText := strings.Repeat(" ", columns.bar)
 		if row.hasProgress {
-			bar.SetWidth(columns.bar)
-			if unicode {
-				bar.Full, bar.Empty = '━', '─'
-			} else {
-				bar.Full, bar.Empty = '#', '-'
-			}
-			if colors {
-				bar.FullColor = lipgloss.Color(progressPalette(stateColor))
-				bar.EmptyColor = lipgloss.Color("8")
-				bar.PercentageStyle = lipgloss.NewStyle().Foreground(lipgloss.Color(progressPalette(stateColor)))
-			} else {
-				bar.FullColor = lipgloss.NoColor{}
-				bar.EmptyColor = lipgloss.NoColor{}
-				bar.PercentageStyle = lipgloss.NewStyle()
-			}
-			barText = bar.ViewAs(row.fraction)
+			barText = progressBarView(row.fraction, columns.bar, stateColor, bar, colors, unicode)
 		}
 		parts = append(parts, padProgressText(barText, columns.bar))
 	}
@@ -166,6 +155,98 @@ func renderUpdateRow(row updateProgressRow, columns progressColumns, width int, 
 	parts = append(parts, padProgressTextRight(elapsedCompact(row.elapsed), columns.elapsed, unicode))
 	line := strings.Join(parts, " ")
 	return ansi.Truncate(line, width, progressEllipsis(unicode))
+}
+
+func renderVerificationProgressRow(row updateProgressRow, width int, activity string, bar progress.Model, colors, unicode bool) string {
+	count := row.count
+	status := updateRowGlyph(row.state, activity, unicode)
+	phase := "Verify"
+	name := row.label
+	if name == "" || name == "managed files" {
+		name = "managed files"
+	} else {
+		name = path.Base(name)
+	}
+	state := row.verifyState
+
+	minNameWidth := min(10, ansi.StringWidth(name))
+	minimumWidth := func(showStatus, showPhase bool, countText string) int {
+		parts := ansi.StringWidth(state) + minNameWidth + ansi.StringWidth(countText)
+		partCount := 3
+		if showStatus {
+			parts += 2
+			partCount++
+		}
+		if showPhase {
+			parts += ansi.StringWidth(phase)
+			partCount++
+		}
+		return parts + partCount - 1
+	}
+	if minimumWidth(true, true, count) > width {
+		count = strings.TrimSuffix(count, " files")
+	}
+	showStatus, showPhase := true, true
+	if minimumWidth(showStatus, showPhase, count) > width {
+		showPhase = false
+	}
+	if minimumWidth(showStatus, showPhase, count) > width {
+		showStatus = false
+	}
+
+	fixedWidth := ansi.StringWidth(state) + ansi.StringWidth(count)
+	partCount := 3 // state, filename, count
+	if showStatus {
+		fixedWidth += 2
+		partCount++
+	}
+	if showPhase {
+		fixedWidth += ansi.StringWidth(phase)
+		partCount++
+	}
+	nameWidth := max(0, width-fixedWidth-(partCount-1))
+	barWidth := 0
+	if nameWidth >= minNameWidth+8 {
+		barWidth = min(12, nameWidth-minNameWidth-2)
+		if barWidth >= 6 {
+			nameWidth -= barWidth + 1
+		} else {
+			barWidth = 0
+		}
+	}
+
+	parts := make([]string, 0, 6)
+	if showStatus {
+		parts = append(parts, padProgressText(status, 2))
+	}
+	if showPhase {
+		parts = append(parts, fitProgressPhase(phase, 6, unicode))
+	}
+	parts = append(parts, state, truncateProgressText(name, nameWidth, unicode))
+	if barWidth > 0 {
+		parts = append(parts, progressBarView(row.fraction, barWidth, updateRowColor(row.state), bar, colors, unicode))
+	}
+	parts = append(parts, count)
+	return ansi.Truncate(strings.Join(parts, " "), width, progressEllipsis(unicode))
+}
+
+func progressBarView(fraction float64, width int, stateColor string, bar progress.Model, colors, unicode bool) string {
+	bar.SetWidth(width)
+	if unicode {
+		bar.Full, bar.Empty = '━', '─'
+	} else {
+		bar.Full, bar.Empty = '#', '-'
+	}
+	if colors {
+		bar.FullColor = lipgloss.Color(progressPalette(stateColor))
+		bar.EmptyColor = lipgloss.Color("8")
+		bar.PercentageStyle = lipgloss.NewStyle().Foreground(lipgloss.Color(progressPalette(stateColor)))
+	} else {
+		bar.FullColor = lipgloss.NoColor{}
+		bar.EmptyColor = lipgloss.NoColor{}
+		bar.PercentageStyle = lipgloss.NewStyle()
+	}
+	return bar.ViewAs(fraction)
 }
 
 func updateRowGlyph(state updateRowState, activity string, unicode bool) string {
