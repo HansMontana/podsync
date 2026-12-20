@@ -132,6 +132,7 @@ type updateProgressSnapshot struct {
 	CopiesTotal                int
 	DeviceBytesCopied          int64
 	TransferSummaryReady       bool
+	TransferNotRequired        bool
 	DeviceBytesPerSecond       float64
 	DeviceRateSampleAt         time.Time
 	BatchCopiesCompleted       int
@@ -312,13 +313,17 @@ func (progress *updateProgress) CompleteSyncResult(result applicationdevice.Epis
 	snapshot := progress.snapshot
 	transferObserved := snapshot.CopiesTotal > 0 || snapshot.CopiesCompleted > 0 ||
 		snapshot.DeviceBytesCopied > 0 || snapshot.CurrentFilePhase == "copy" && snapshot.CurrentCopy != ""
+	transferEvaluationFailed := result.FailureError() != nil ||
+		snapshot.CacheRetrievalFailures > 0 || snapshot.NetworkDownloadFailures > 0 ||
+		snapshot.ProcessingOperationsFailed > 0 || snapshot.EpisodesFailed > 0 || snapshot.EpisodesIncomplete > 0
 	noTransferRequired := result.Transferred == 0 &&
-		result.Prepared+result.Preserved == result.Selected &&
-		result.Skipped == result.Preserved
-	transferSummaryReady := transferObserved || noTransferRequired
+		result.Prepared == result.Selected && result.Skipped == 0 &&
+		!transferObserved && !transferEvaluationFailed
+	transferSummaryReady := transferObserved || noTransferRequired || result.Preserved > 0
 	if transferSummaryReady {
 		progress.snapshot.TransferSummaryReady = true
 	}
+	progress.snapshot.TransferNotRequired = noTransferRequired
 	progress.mu.Unlock()
 	warnings := 0
 	if result.FailureError() != nil {
@@ -336,7 +341,7 @@ func (progress *updateProgress) CompleteSyncResult(result applicationdevice.Epis
 	progress.CompletePhase("Acquire and prepare media", acquisitionResult, warnings)
 
 	if transferSummaryReady {
-		transferResult := formatTransferSummary(snapshot.CopiesCompleted, snapshot.CopiesTotal, snapshot.DeviceBytesCopied)
+		transferResult := formatTransferSummary(snapshot.CopiesCompleted, snapshot.CopiesTotal, snapshot.DeviceBytesCopied, noTransferRequired)
 		progress.CompletePhase("Transfer media", transferResult, 0)
 	}
 
@@ -353,8 +358,8 @@ func (progress *updateProgress) CompleteSyncResult(result applicationdevice.Epis
 	progress.CompletePhase("Reconcile managed files", deleteResult, 0)
 }
 
-func formatTransferSummary(completed, total int, bytes int64) string {
-	if completed == 0 && total == 0 && bytes == 0 {
+func formatTransferSummary(completed, total int, bytes int64, notRequired bool) string {
+	if notRequired && completed == 0 && total == 0 && bytes == 0 {
 		return "none required"
 	}
 	total = max(total, completed)

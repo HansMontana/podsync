@@ -325,7 +325,7 @@ func renderFinalUpdateSummary(snapshot updateProgressSnapshot, unicode bool) str
 	}
 	if snapshot.TransferSummaryReady || snapshot.CopiesTotal > 0 || snapshot.CopiesCompleted > 0 ||
 		snapshot.DeviceBytesCopied > 0 || snapshot.CurrentFilePhase == "copy" && snapshot.CurrentCopy != "" {
-		line("Transferred files", formatTransferSummary(snapshot.CopiesCompleted, snapshot.CopiesTotal, snapshot.DeviceBytesCopied))
+		line("Transferred files", formatTransferSummary(snapshot.CopiesCompleted, snapshot.CopiesTotal, snapshot.DeviceBytesCopied, snapshot.TransferNotRequired))
 	}
 	if snapshot.PlaylistsTotal > 0 {
 		line("Playlists", fmt.Sprintf("%s/%s written", formatCount(snapshot.PlaylistsWritten), formatCount(snapshot.PlaylistsTotal)))

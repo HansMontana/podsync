@@ -127,8 +127,8 @@ func TestUpdateAndSyncSummariesUsePreservedEpisodeResults(t *testing.T) {
 				strings.HasSuffix(unavailableLine, "2 episodes") {
 				t.Fatalf("summary did not count ready and preserved media consistently:\n%s", summary)
 			}
-			if strings.Contains(summary, "Transferred files") {
-				t.Fatalf("unavailable media was treated as evidence that no transfer was needed:\n%s", summary)
+			if strings.Contains(summary, "none required") || !strings.Contains(summary, "0/0 files") {
+				t.Fatalf("failed media preparation was presented as requiring no transfer:\n%s", summary)
 			}
 		})
 	}

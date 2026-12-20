@@ -152,3 +152,88 @@ func TestSyncWorkflowDoesNotInferNoTransferFromFailedAcquisition(t *testing.T) {
 		t.Fatalf("finalized acquisition failure lost its outcome diagnostic:\n%s", summary)
 	}
 }
+
+func TestSyncWorkflowReportsPreservedReplacementFailureWithoutNoneRequiredTransfer(t *testing.T) {
+	root, layout, config, episodes, resolver := prepareTrashSyncFixture(t)
+	config.Briefings = nil
+	config.Trash = nil
+	writeDeviceConfigFixture(t, layout.ConfigPath(), config)
+
+	server := httptest.NewTLSServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+		writer.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer server.Close()
+
+	replacement := episodes[3]
+	replacement.Enclosure.URL = server.URL + "/replacement.mp3"
+	repository, err := sqlitecatalog.NewSQLiteRepository(layout.DatabasePath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err := repository.Load()
+	if err != nil {
+		_ = repository.Close()
+		t.Fatal(err)
+	}
+	for index := range state.Episodes {
+		if state.Episodes[index].IdentityKey() == replacement.IdentityKey() {
+			state.Episodes[index].Enclosure.URL = replacement.Enclosure.URL
+		}
+	}
+	if err := repository.Save(state); err != nil {
+		_ = repository.Close()
+		t.Fatal(err)
+	}
+	if err := repository.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	relative := resolver.RelativePathFor(replacement)
+	if err := layout.SaveMediaSignatures(map[string]string{relative: "previous-delivery-signature"}); err != nil {
+		t.Fatal(err)
+	}
+
+	var diagnostics strings.Builder
+	restoreRuntime := setCommandRuntime(logging.New(&diagnostics), io.Discard, true, nil, false)
+	defer restoreRuntime()
+	progress := newSyncProgress(time.Now(), "")
+	ctx := withUpdateProgress(
+		withHTTPClient(withHostConfig(context.Background(), hostconfig.Default()), server.Client()),
+		progress,
+	)
+	err = syncDeviceContext(ctx, syncOptions{deviceRoot: root})
+	if commandExitCode(err) != 2 {
+		t.Fatalf("sync exit code = %d, error = %v; want finalized partial failure", commandExitCode(err), err)
+	}
+	progress.Finish(err)
+
+	snapshot := progress.Snapshot()
+	if !snapshot.EpisodeResultsReady || snapshot.EpisodesPreserved != 1 || snapshot.EpisodesUnavailable != 0 {
+		t.Fatalf("failed replacement was not recorded as preserved: %+v", snapshot)
+	}
+	if snapshot.NetworkDownloadFailures != 1 || snapshot.CopiesTotal != 0 || snapshot.CopiesCompleted != 0 {
+		t.Fatalf("replacement failure/copy totals = retrieval failures %d, copies %d/%d",
+			snapshot.NetworkDownloadFailures, snapshot.CopiesCompleted, snapshot.CopiesTotal)
+	}
+	if data, readErr := os.ReadFile(filepath.Join(root, filepath.FromSlash(relative))); readErr != nil || string(data) != "audio" {
+		t.Fatalf("existing media was not preserved: %q, error %v", data, readErr)
+	}
+
+	var transferPhase string
+	for _, phase := range snapshot.CompletedPhases {
+		if phase.Name == "Transfer media" {
+			transferPhase = phase.Result
+		}
+	}
+	if transferPhase == "" || strings.Contains(transferPhase, "none required") ||
+		!strings.Contains(transferPhase, "0/0 files, 0 B") {
+		t.Fatalf("transfer phase did not report zero observed copies accurately: %q", transferPhase)
+	}
+	summary := renderFinalUpdateSummary(snapshot, false)
+	if strings.Contains(summary, "none required") || !strings.Contains(summary, "Transferred files") ||
+		!strings.Contains(summary, "0/0 files, 0 B") ||
+		!strings.Contains(summary, "Episode availability") || !strings.Contains(summary, "1 episode total") ||
+		!strings.Contains(summary, "Existing media preserved") || !strings.Contains(summary, "Retrieval failures") {
+		t.Fatalf("preserved replacement summary claimed no transfer was required or omitted preservation:\n%s", summary)
+	}
+}
