@@ -83,8 +83,8 @@ func TestFeedRefreshProgressReportsSkippedCatalogSave(t *testing.T) {
 	var output bytes.Buffer
 	progress := newFeedRefreshProgress(logging.New(&output).WithComponent("feed"), 1, nil, nil)
 	progress.Handle(applicationcatalog.RefreshProgress{Stage: applicationcatalog.RefreshSaveSkipped})
-	if !strings.Contains(output.String(), "No catalog changes needed saving") {
-		t.Fatalf("unchanged refresh save was not reported:\n%s", output.String())
+	if !strings.Contains(output.String(), "Catalog save skipped") {
+		t.Fatalf("skipped refresh save was not reported:\n%s", output.String())
 	}
 }
 

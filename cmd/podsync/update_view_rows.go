@@ -45,7 +45,9 @@ func renderUpdateProgress(snapshot updateProgressSnapshot, width, height int, ac
 	separator := progressSeparator(unicode)
 	if snapshot.Finished {
 		summary := "Final update summary follows"
-		if snapshot.SyncMode {
+		if snapshot.RefreshMode {
+			summary = "Final refresh summary follows"
+		} else if snapshot.SyncMode {
 			summary = "Final sync summary follows"
 		}
 		return joinProgressLines([]string{summary}, width, height, unicode)
@@ -55,7 +57,9 @@ func renderUpdateProgress(snapshot updateProgressSnapshot, width, height int, ac
 		device = "iPod"
 	}
 	activityName := "Updating"
-	if snapshot.SyncMode {
+	if snapshot.RefreshMode {
+		activityName = "Refreshing"
+	} else if snapshot.SyncMode {
 		activityName = "Syncing"
 	}
 	header := styled("podsync"+separator+activityName+" "+device, "cyan", true, colors)
@@ -97,7 +101,7 @@ func updateProgressRows(snapshot updateProgressSnapshot) []updateProgressRow {
 		add(updateProgressRow{state: updateRowActive, phase: "Discover", label: "mounted device", priority: 2})
 	} else if !snapshot.DeviceConfigReady {
 		add(updateProgressRow{state: updateRowActive, phase: "Device config", label: "loading", priority: 2})
-	} else if !snapshot.PlaybackReady && snapshot.Selected == 0 {
+	} else if !snapshot.RefreshMode && !snapshot.PlaybackReady && snapshot.Selected == 0 {
 		add(updateProgressRow{state: updateRowActive, phase: "Rockbox", label: "loading playback state", priority: 2})
 	}
 

@@ -77,7 +77,7 @@ func runCLI(rawArgs []string) int {
 	mode := logging.OutputMirror
 	if quiet {
 		mode = logging.OutputQuiet
-	} else if interactive && commandName(args) == "update" {
+	} else if interactive && (commandName(args) == "update" || commandName(args) == "refresh") {
 		mode = logging.OutputFileOnly
 	}
 	var invocation *logging.InvocationLog
@@ -251,7 +251,7 @@ func parseOutputOptions(args []string) ([]string, commandOutputOptions, error) {
 			options.Quiet = value
 			continue
 		}
-		if command == "update" || command == "sync" {
+		if command == "refresh" || command == "update" || command == "sync" {
 			value, matched, err = outputBooleanOption(arg, "--plain", "-p")
 			if matched {
 				if err != nil {

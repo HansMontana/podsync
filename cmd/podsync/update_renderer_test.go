@@ -277,7 +277,7 @@ func TestRenderFinalUpdateSummaryRetainsDetailedCountsAndFullLogPath(t *testing.
 	logPath := "/home/a-user/.local/state/podsync/logs/2026-12-12_080000_update_abcd1234.log"
 	snapshot := updateProgressSnapshot{
 		Device: "iPod Classic", Outcome: "Update completed with warnings", Duration: 4*time.Minute + 32*time.Second,
-		LogPath: logPath, TerminalWidth: 180, FeedTotal: 48, FeedsSucceeded: 47, FeedFailures: 1,
+		LogPath: logPath, TerminalWidth: 180, FeedTotal: 48, FeedsSucceeded: 47, FeedFailures: 1, RefreshReportReady: true,
 		Selected: 1195, Compared: 1195, ComparisonTotal: 1195, ComparisonComplete: true,
 		Plan:          applicationdevice.PreparationSummary{OnDevice: 1042, CacheCandidates: 87, DownloadsNeeded: 66},
 		ReadyOnDevice: 1042, ReadyRepaired: 2, ReadyCache: 40, ReadyNetwork: 109,
@@ -324,7 +324,7 @@ func TestRenderFinalUpdateSummaryShowsNoDownloadAndCompletedWork(t *testing.T) {
 	snapshot := updateProgressSnapshot{
 		Device: "iPod mini", Outcome: "Update complete", Duration: 19 * time.Second,
 		LogPath: "/home/user/.local/state/podsync/logs/update.log", TerminalWidth: 80,
-		FeedTotal: 48, FeedsSucceeded: 48, Selected: 840, Compared: 840,
+		FeedTotal: 48, FeedsSucceeded: 48, RefreshReportReady: true, Selected: 840, Compared: 840,
 		ComparisonComplete: true, VerificationComplete: true, TransferSummaryReady: true,
 	}
 	got := renderFinalUpdateSummary(snapshot, true)

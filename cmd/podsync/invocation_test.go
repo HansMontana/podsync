@@ -142,20 +142,24 @@ func TestRunCLIQuietPreservesExplicitStdoutAndPersistentLog(t *testing.T) {
 	}
 }
 
-func TestRunCLIInvalidPlainValueShowsUpdateUsageAndKeepsLog(t *testing.T) {
+func TestRunCLIInvalidPlainValueShowsCommandUsageAndKeepsLog(t *testing.T) {
 	logDirectory := invocationTestLogDirectory(t)
-	code, stdout, stderr := runCLIWithCapturedStreams(t, []string{"update", "--plain=invalid"})
-	if code != 1 || stdout != "" {
-		t.Fatalf("invalid plain option exit/stdout = %d/%q, want error without stdout", code, stdout)
-	}
-	for _, want := range []string{"invalid value for --plain", "Usage: podsync update", "-p, --plain", "-q, --quiet"} {
-		if !strings.Contains(stderr, want) {
-			t.Errorf("invalid plain option stderr omits %q: %q", want, stderr)
-		}
+	for _, command := range []string{"refresh", "update"} {
+		t.Run(command, func(t *testing.T) {
+			code, stdout, stderr := runCLIWithCapturedStreams(t, []string{command, "--plain=invalid"})
+			if code != 1 || stdout != "" {
+				t.Fatalf("invalid plain option exit/stdout = %d/%q, want error without stdout", code, stdout)
+			}
+			for _, want := range []string{"invalid value for --plain", "Usage: podsync " + command, "-p, --plain", "-q, --quiet"} {
+				if !strings.Contains(stderr, want) {
+					t.Errorf("invalid plain option stderr omits %q: %q", want, stderr)
+				}
+			}
+		})
 	}
 	entries, err := os.ReadDir(logDirectory)
-	if err != nil || countLogs(entries) != 1 {
-		t.Fatalf("invalid plain option invocation logs = %v, error %v; want one log", entries, err)
+	if err != nil || countLogs(entries) != 2 {
+		t.Fatalf("invalid plain option invocation logs = %v, error %v; want one per command", entries, err)
 	}
 }
 
@@ -173,6 +177,7 @@ func TestRunCLIHelpSkipsPersistentLogging(t *testing.T) {
 		{name: "version help topic", args: []string{"help", "version"}, want: "Usage: podsync version or podsync -V, --version"},
 		{name: "command option", args: []string{"sync", "--help"}, want: "Usage: podsync sync"},
 		{name: "valid option before command help", args: []string{"sync", "--device-root", "/unused", "--help"}, want: "Usage: podsync sync"},
+		{name: "refresh plain option", args: []string{"refresh", "--plain", "--help"}, want: "-p, --plain"},
 		{name: "update plain option", args: []string{"update", "--plain", "--help"}, want: "-p, --plain"},
 		{name: "sync plain option", args: []string{"sync", "--plain", "--help"}, want: "-p, --plain"},
 		{name: "quiet help", args: []string{"--quiet", "help", "sync"}, want: "Usage: podsync sync"},

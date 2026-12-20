@@ -33,6 +33,7 @@ func (progress *updateProgress) HandleRefresh(event applicationcatalog.RefreshPr
 		progress.completedFeeds = make(map[int]progressTask)
 		progress.snapshot.FeedSlotCount = 0
 		progress.snapshot.FeedRequestFailures = 0
+		progress.snapshot.FeedApplyFailures = 0
 		progress.sourceIDs = cloneSourceIDs(sourceIDs)
 	case applicationcatalog.RefreshFeedStarted:
 		label := event.FeedName
@@ -68,6 +69,7 @@ func (progress *updateProgress) HandleRefresh(event applicationcatalog.RefreshPr
 		}
 	case applicationcatalog.RefreshFeedApplyFailed:
 		progress.snapshot.FeedFailures++
+		progress.snapshot.FeedApplyFailures++
 		progress.addWarningLocked(fmt.Sprintf("Feed application failed: %s: %v", progress.sourceLabelLocked(event.FeedID), event.Err))
 	case applicationcatalog.RefreshApplyStarted:
 		progress.snapshot.FeedApplyStarted = true
@@ -75,13 +77,20 @@ func (progress *updateProgress) HandleRefresh(event applicationcatalog.RefreshPr
 	case applicationcatalog.RefreshApplyCompleted:
 		progress.snapshot.FeedApplyStarted = true
 		progress.snapshot.FeedApplyComplete = true
+		result := "Complete"
+		if progress.snapshot.FeedApplyFailures > 0 {
+			result = formatCountUnit(progress.snapshot.FeedApplyFailures, "application failure", "application failures")
+		}
+		progress.completePhaseLocked("Apply feed results", result, progress.snapshot.FeedApplyFailures)
 	case applicationcatalog.RefreshSaveStarted:
 		progress.setStageLocked("Saving feed state")
 		progress.snapshot.CatalogSaveState = "saving"
 	case applicationcatalog.RefreshSaveCompleted:
 		progress.snapshot.CatalogSaveState = "saved"
+		progress.completePhaseLocked("Save catalog", "Saved", 0)
 	case applicationcatalog.RefreshSaveSkipped:
-		progress.snapshot.CatalogSaveState = "unchanged"
+		progress.snapshot.CatalogSaveState = "skipped"
+		progress.completePhaseLocked("Save catalog", "Skipped", 0)
 	}
 }
 
@@ -376,6 +385,8 @@ func (progress *updateProgress) Finish(err error) {
 	command := "Update"
 	if progress.snapshot.SyncMode {
 		command = "Sync"
+	} else if progress.snapshot.RefreshMode {
+		command = "Refresh"
 	}
 	if err == nil {
 		progress.snapshot.Outcome = command + " complete"
@@ -388,6 +399,9 @@ func (progress *updateProgress) Finish(err error) {
 	} else {
 		progress.snapshot.Outcome = command + " failed"
 		progress.snapshot.FinalError = logging.SanitizeDiagnostic(err.Error())
+	}
+	if progress.snapshot.RefreshMode && progress.snapshot.CatalogSaveState == "saving" && err != nil {
+		progress.snapshot.CatalogSaveState = "not confirmed"
 	}
 	progress.snapshot.ProcessingEpisodesComplete = len(progress.processedEpisodes)
 	progress.snapshot.ProcessingWaiting = len(progress.waitingProcessing)

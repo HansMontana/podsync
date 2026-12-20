@@ -128,6 +128,10 @@ func TestOutputOptionsParseAliasesPlacementAndPrecedence(t *testing.T) {
 		{name: "invalid output option preserves device arguments", args: []string{"--quiet=maybe", "update", "-d", "/synthetic/ipod"}, wantArgs: []string{"update", "-d", "/synthetic/ipod"}, wantErr: true},
 		{name: "sync plain long option", args: []string{"sync", "--plain"}, wantArgs: []string{"sync"}, wantPlain: true},
 		{name: "sync plain short option", args: []string{"sync", "-p"}, wantArgs: []string{"sync"}, wantPlain: true},
+		{name: "refresh plain long option", args: []string{"refresh", "--plain"}, wantArgs: []string{"refresh"}, wantPlain: true},
+		{name: "refresh plain short option", args: []string{"refresh", "-p"}, wantArgs: []string{"refresh"}, wantPlain: true},
+		{name: "refresh quiet overrides plain", args: []string{"refresh", "--plain", "--quiet"}, wantArgs: []string{"refresh"}, wantQuiet: true, wantPlain: true},
+		{name: "refresh invalid plain value", args: []string{"refresh", "--plain=maybe"}, wantArgs: []string{"refresh"}, wantErr: true},
 		{name: "plain remains command scoped", args: []string{"status", "--plain"}, wantArgs: []string{"status", "--plain"}},
 	}
 	for _, test := range tests {

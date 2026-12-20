@@ -129,7 +129,10 @@ func (renderer *updateRenderer) Done() <-chan struct{} { return renderer.done }
 
 func runWithRenderer(ctx context.Context, progressState *updateProgress, renderer *updateRenderer, invocation *logging.InvocationLog, fileFailure <-chan struct{}, run func(context.Context) error) error {
 	component := "update"
-	if progressState.Snapshot().SyncMode {
+	snapshot := progressState.Snapshot()
+	if snapshot.RefreshMode {
+		component = "refresh"
+	} else if snapshot.SyncMode {
 		component = "sync"
 	}
 	runDone := make(chan error, 1)
@@ -254,7 +257,7 @@ func renderFinalUpdateSummary(snapshot updateProgressSnapshot, unicode bool) str
 		if unicode {
 			status = "✗"
 		}
-	} else if snapshot.Outcome == "Update complete" || snapshot.Outcome == "Sync complete" {
+	} else if snapshot.Outcome == "Update complete" || snapshot.Outcome == "Sync complete" || snapshot.Outcome == "Refresh complete" {
 		status = "+"
 		if unicode {
 			status = "✓"
@@ -276,8 +279,17 @@ func renderFinalUpdateSummary(snapshot updateProgressSnapshot, unicode bool) str
 			fmt.Fprintf(&output, "  %s\n", wrappedLine)
 		}
 	}
-	if snapshot.FeedTotal > 0 {
+	if snapshot.RefreshReportReady {
 		line("Feeds", fmt.Sprintf("%s refreshed%s%s failed", formatCount(snapshot.FeedsSucceeded), separator, formatCount(snapshot.FeedFailures)))
+	} else if snapshot.FeedTotal > 0 {
+		requests := fmt.Sprintf("%s/%s completed", formatCount(snapshot.FeedsCompleted), formatCount(snapshot.FeedTotal))
+		if snapshot.FeedRequestFailures > 0 {
+			requests += separator + formatCountUnit(snapshot.FeedRequestFailures, "request failure", "request failures")
+		}
+		line("Feed requests", requests)
+	}
+	if snapshot.CatalogSaveState != "" {
+		line("Catalog save", snapshot.CatalogSaveState)
 	}
 	if snapshot.SelectionComplete || snapshot.Selected > 0 || snapshot.ComparisonTotal > 0 {
 		line("Episodes", fmt.Sprintf("%s selected%s%s compared", formatCount(snapshot.Selected), separator, formatCount(snapshot.Compared)))

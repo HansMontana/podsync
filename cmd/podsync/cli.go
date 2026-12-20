@@ -180,6 +180,7 @@ func newCommandFlagSet(command string, settings hostconfig.Config) (commandFlagS
 	case "refresh":
 		result.flags = newFlagSet(command, "Usage: podsync refresh [options]")
 		result.deviceRoot = result.flags.StringOption("device-root", "d", settings.Device.Root, "`PATH` mounted iPod root (auto-detected if omitted)")
+		result.plain = result.flags.BoolOption("plain", "p", false, "use append-only diagnostics without inline progress or terminal styling")
 	case "update":
 		result.flags = newFlagSet(command, "Usage: podsync update [options]")
 		result.deviceRoot = result.flags.StringOption("device-root", "d", settings.Device.Root, "`PATH` mounted iPod root (auto-detected if omitted)")
