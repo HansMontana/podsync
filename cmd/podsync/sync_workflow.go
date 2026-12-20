@@ -399,9 +399,9 @@ func syncDeviceContext(ctx context.Context, options syncOptions) error {
 			progressState.AddWarning(message)
 		}
 	})
-	preparationReport.RecordEpisodeSyncResult(result)
+	preparationReport.RecordEpisodeSyncResult(result, err == nil)
 	if progressState != nil {
-		progressState.RecordEpisodeSyncResult(result)
+		progressState.RecordEpisodeSyncResult(result, err == nil)
 	}
 	preparationReport.Finish(err)
 	if err != nil {

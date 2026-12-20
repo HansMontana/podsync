@@ -336,10 +336,12 @@ func (report *syncPreparationReport) logAcquisitionSummary(log func(string)) {
 	}
 }
 
-func (report *syncPreparationReport) RecordEpisodeSyncResult(result applicationdevice.EpisodeSyncResult) {
-	report.episodeResultsReady = true
+func (report *syncPreparationReport) RecordEpisodeSyncResult(result applicationdevice.EpisodeSyncResult, finalized bool) {
 	report.episodesPreserved = result.Preserved
-	report.episodesUnavailable = result.Skipped - result.Preserved
+	if finalized {
+		report.episodeResultsReady = true
+		report.episodesUnavailable = result.Skipped - result.Preserved
+	}
 }
 
 func (report *syncPreparationReport) logOutcomeSummary(log func(string)) {
@@ -357,7 +359,13 @@ func (report *syncPreparationReport) logOutcomeSummary(log func(string)) {
 			log(fmt.Sprintf("Episodes unavailable: %s", formatCountUnit(report.episodesUnavailable, "episode", "episodes")))
 		}
 	} else {
-		log(fmt.Sprintf("Skipped episodes: %d", report.skipped))
+		if report.episodesPreserved > 0 {
+			log(fmt.Sprintf("Existing media preserved: %s", formatCountUnit(report.episodesPreserved, "episode", "episodes")))
+		}
+		unresolved := max(0, report.skipped-report.episodesPreserved)
+		if unresolved > 0 {
+			log(fmt.Sprintf("Episodes unresolved: %s", formatCountUnit(unresolved, "episode", "episodes")))
+		}
 	}
 	log(fmt.Sprintf("Skipped from cache: %d", report.skippedCache))
 	log(fmt.Sprintf("Skipped from network: %d", report.skippedNetwork))

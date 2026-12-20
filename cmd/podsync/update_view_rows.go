@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"path"
 	"sort"
 	"strings"
 	"time"
@@ -213,7 +214,7 @@ func updateProgressRows(snapshot updateProgressSnapshot) []updateProgressRow {
 	if snapshot.CurrentFilePhase == "copy" && snapshot.CurrentCopy != "" {
 		row := updateProgressRow{
 			key:   "copy-file:" + snapshot.CurrentCopy,
-			state: updateRowActive, phase: "Copy", label: snapshot.CurrentCopy,
+			state: updateRowActive, phase: "Copy", label: path.Base(snapshot.CurrentCopy),
 			count: formatByteCount(snapshot.CurrentFileBytes, snapshot.CurrentFileTotalBytes),
 			rate:  recentRate(snapshot.CurrentFileBytesPerSecond, snapshot.CurrentFileRateSampleAt), elapsed: elapsedSince(snapshot.CurrentFileStartedAt, snapshot.CurrentFileCompletedAt), priority: 1,
 		}

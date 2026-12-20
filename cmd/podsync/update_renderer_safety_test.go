@@ -119,15 +119,19 @@ func TestUpdateRendererShutdownThenColoredSummaryKeepsTrustedANSI(t *testing.T) 
 
 func TestLiveFileLabelsSanitizeTerminalControls(t *testing.T) {
 	state := newUpdateProgress(time.Now(), "")
+	const relative = "Podcasts/a\nb\tc-日本語\x1b[2J.mp3"
 	state.HandleFile(applicationdevice.FileProgress{
-		Phase: "copy", Started: true, Relative: "Podcasts/a\nb\tc-日本語\x1b[2J.mp3",
+		Phase: "copy", Started: true, Relative: relative,
 	})
 	view := renderUpdateProgress(state.Snapshot(), 120, 24, ">", progress.New(), false, true)
 	if strings.Contains(view, "\x1b[2J") || strings.ContainsRune(view, '\t') || strings.Contains(view, "Podcasts/a\nb") {
 		t.Fatalf("live filename contains raw terminal control or line break: %q", view)
 	}
-	if !strings.Contains(view, `Podcasts/a\nb\tc-日本語\u001b[2J.mp3`) {
+	if !strings.Contains(view, `a\nb\tc-日本語\u001b[2J.mp3`) {
 		t.Fatalf("live filename was not safely rendered with Unicode preserved: %q", view)
+	}
+	if state.Snapshot().CurrentCopy != `Podcasts/a\nb\tc-日本語\u001b[2J.mp3` {
+		t.Fatalf("sanitized internal copy path was not retained: %q", state.Snapshot().CurrentCopy)
 	}
 }
 

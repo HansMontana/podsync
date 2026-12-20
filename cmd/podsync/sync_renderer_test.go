@@ -234,6 +234,15 @@ func TestSyncTransferSummaryRequiresEvaluatedTransferRequirements(t *testing.T) 
 	if !strings.Contains(summary, "Transferred files") || !strings.Contains(summary, "none required") {
 		t.Fatalf("successful no-transfer sync omitted evaluated transfer conclusion:\n%s", summary)
 	}
+	var transferPhase string
+	for _, phase := range state.Snapshot().CompletedPhases {
+		if phase.Name == "Transfer media" {
+			transferPhase = phase.Result
+		}
+	}
+	if transferPhase != "none required" {
+		t.Fatalf("completed transfer phase = %q, want evaluated no-transfer result", transferPhase)
+	}
 }
 
 func TestRunWithSyncRendererStopsAndPrintsCancellationSummary(t *testing.T) {

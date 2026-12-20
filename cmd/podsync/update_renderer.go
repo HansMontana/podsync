@@ -284,12 +284,16 @@ func renderFinalUpdateSummary(snapshot updateProgressSnapshot, unicode bool) str
 	}
 	prepared := snapshot.ReadyOnDevice + snapshot.ReadyRepaired + snapshot.ReadyCache + snapshot.ReadyNetwork
 	if prepared > 0 || snapshot.Selected > 0 {
+		available := prepared + snapshot.EpisodesPreserved
 		availability := []string{
-			formatCountUnit(prepared, "episode", "episodes") + " total",
+			formatCountUnit(available, "episode", "episodes") + " total",
 			"device " + formatCountUnit(snapshot.ReadyOnDevice, "episode", "episodes"),
 			"repairs " + formatCountUnit(snapshot.ReadyRepaired, "episode", "episodes"),
 			"cache " + formatCountUnit(snapshot.ReadyCache, "episode", "episodes"),
 			"network or shared media " + formatCountUnit(snapshot.ReadyNetwork, "episode", "episodes"),
+		}
+		if snapshot.EpisodesPreserved > 0 {
+			availability = append(availability, "preserved existing media "+formatCountUnit(snapshot.EpisodesPreserved, "episode", "episodes"))
 		}
 		line("Episode availability", strings.Join(availability, separator))
 	}
@@ -351,8 +355,8 @@ func renderFinalUpdateSummary(snapshot updateProgressSnapshot, unicode bool) str
 		if snapshot.EpisodesUnavailable > 0 {
 			line("Episodes unavailable", formatCountUnit(snapshot.EpisodesUnavailable, "episode", "episodes"))
 		}
-	} else if snapshot.EpisodesSkipped > 0 {
-		line("Episodes skipped", formatCountUnit(snapshot.EpisodesSkipped, "episode", "episodes"))
+	} else if unresolved := max(0, snapshot.EpisodesSkipped-snapshot.EpisodesPreserved); unresolved > 0 {
+		line("Episodes unresolved", formatCountUnit(unresolved, "episode", "episodes"))
 	}
 	if snapshot.EpisodesFailed > 0 {
 		line("Episodes failed", formatCountUnit(snapshot.EpisodesFailed, "episode", "episodes"))

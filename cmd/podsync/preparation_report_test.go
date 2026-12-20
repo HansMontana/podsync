@@ -168,7 +168,6 @@ func TestPreparationReportCountsFailedAndUnattemptedEpisodes(t *testing.T) {
 		"Prepared episodes: 1/3",
 		"Failed episodes: 1",
 		"Episodes without a final outcome: 1",
-		"Skipped episodes: 0",
 	} {
 		if !strings.Contains(output.String(), want) {
 			t.Errorf("preparation failure report does not include %q:\n%s", want, output.String())
@@ -191,7 +190,7 @@ func TestPreparationReportUsesAuthoritativeEpisodeSyncResultForFailureLabels(t *
 		Failures: []applicationdevice.EpisodeFailure{
 			{Episode: episode, Err: errors.New("unexpected EOF")},
 		},
-	})
+	}, true)
 	report.Finish(nil)
 
 	for _, want := range []string{"Episode-local failures: 1", "Episodes unavailable: 1 episode"} {
@@ -216,7 +215,7 @@ func TestPreparationReportSeparatesPreservedFromUnavailableEpisodes(t *testing.T
 			{Episode: preserved, Err: errors.New("HTTP 503"), Preserved: true},
 			{Episode: unavailable, Err: errors.New("HTTP 404")},
 		},
-	})
+	}, true)
 	report.logOutcomeSummary(report.logger.Info)
 
 	for _, want := range []string{

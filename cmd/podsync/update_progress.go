@@ -295,22 +295,30 @@ func (progress *updateProgress) CompletePhase(name, result string, warnings int)
 	progress.mu.Unlock()
 }
 
-func (progress *updateProgress) RecordEpisodeSyncResult(result applicationdevice.EpisodeSyncResult) {
+func (progress *updateProgress) RecordEpisodeSyncResult(result applicationdevice.EpisodeSyncResult, finalized bool) {
 	progress.mu.Lock()
-	if !progress.snapshot.EpisodeResultsReady {
+	progress.snapshot.EpisodesPreserved = result.Preserved
+	if finalized {
 		progress.snapshot.EpisodeResultsReady = true
 		progress.snapshot.EpisodesSkipped = result.Skipped
-		progress.snapshot.EpisodesPreserved = result.Preserved
 		progress.snapshot.EpisodesUnavailable = result.Skipped - result.Preserved
 	}
 	progress.mu.Unlock()
 }
 
 func (progress *updateProgress) CompleteSyncResult(result applicationdevice.EpisodeSyncResult) {
-	progress.RecordEpisodeSyncResult(result)
+	progress.RecordEpisodeSyncResult(result, true)
 	progress.mu.Lock()
 	snapshot := progress.snapshot
-	progress.snapshot.TransferSummaryReady = true
+	transferObserved := snapshot.CopiesTotal > 0 || snapshot.CopiesCompleted > 0 ||
+		snapshot.DeviceBytesCopied > 0 || snapshot.CurrentFilePhase == "copy" && snapshot.CurrentCopy != ""
+	noTransferRequired := result.Transferred == 0 &&
+		result.Prepared+result.Preserved == result.Selected &&
+		result.Skipped == result.Preserved
+	transferSummaryReady := transferObserved || noTransferRequired
+	if transferSummaryReady {
+		progress.snapshot.TransferSummaryReady = true
+	}
 	progress.mu.Unlock()
 	warnings := 0
 	if result.FailureError() != nil {
@@ -327,8 +335,10 @@ func (progress *updateProgress) CompleteSyncResult(result applicationdevice.Epis
 	}
 	progress.CompletePhase("Acquire and prepare media", acquisitionResult, warnings)
 
-	transferResult := formatTransferSummary(snapshot.CopiesCompleted, snapshot.CopiesTotal, snapshot.DeviceBytesCopied)
-	progress.CompletePhase("Transfer media", transferResult, 0)
+	if transferSummaryReady {
+		transferResult := formatTransferSummary(snapshot.CopiesCompleted, snapshot.CopiesTotal, snapshot.DeviceBytesCopied)
+		progress.CompletePhase("Transfer media", transferResult, 0)
+	}
 
 	playlistResult := "no changes"
 	if snapshot.PlaylistsTotal > 0 {

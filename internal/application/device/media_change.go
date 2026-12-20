@@ -34,7 +34,7 @@ func (failure EpisodeFailure) Error() string {
 	return fmt.Sprintf("episode %q: %v", failure.Episode.Title, failure.Err)
 }
 
-func episodeFailureWarning(failure EpisodeFailure, feedNames map[int64]string) string {
+func episodeFailureWarning(failure EpisodeFailure, feedNames map[int64]string, finalized bool) string {
 	label := strings.TrimSpace(failure.Episode.Title)
 	if label == "" {
 		label = strings.TrimSpace(failure.Episode.GUID)
@@ -50,6 +50,9 @@ func episodeFailureWarning(failure EpisodeFailure, feedNames map[int64]string) s
 	}
 	if failure.Preserved {
 		return fmt.Sprintf("Existing media preserved: %s: %v", label, failure.Err)
+	}
+	if !finalized {
+		return fmt.Sprintf("Episode preparation incomplete: %s: %v", label, failure.Err)
 	}
 	return fmt.Sprintf("Episode unavailable: %s: %v", label, failure.Err)
 }

@@ -91,7 +91,7 @@ func TestProcessingAccountingMatchesProgressConsumers(t *testing.T) {
 
 	for _, want := range []string{
 		"Prepared episodes: 2/3",
-		"Skipped episodes: 1",
+		"Episodes unresolved: 1 episode",
 		"Episodes with required processing completed: 2",
 		"Processing operations completed: 5",
 		"Processing operations failed: 1",

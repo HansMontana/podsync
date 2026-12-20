@@ -33,6 +33,8 @@ func TestRunCLISyncUsesInteractiveSummaryWithoutUpdateOnlyStages(t *testing.T) {
 		"Compare selected episodes",
 		"Acquire and prepare media",
 		"Transfer media",
+		"Transferred files",
+		"none required",
 		"Update playlists",
 		"Reconcile managed files",
 		"Sync complete",

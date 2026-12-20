@@ -32,10 +32,12 @@ func TestEpisodeFailureWarningUsesPreservedState(t *testing.T) {
 	for _, test := range []struct {
 		name      string
 		preserved bool
+		finalized bool
 		want      string
 	}{
 		{name: "preserved", preserved: true, want: "Existing media preserved: News: Playable: HTTP 503"},
-		{name: "unavailable", want: "Episode unavailable: News: Missing: HTTP 404"},
+		{name: "unavailable", finalized: true, want: "Episode unavailable: News: Missing: HTTP 404"},
+		{name: "unresolved", want: "Episode preparation incomplete: News: Missing: HTTP 404"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			title, reason := "Missing", "HTTP 404"
@@ -46,7 +48,7 @@ func TestEpisodeFailureWarningUsesPreservedState(t *testing.T) {
 				Episode:   catalog.Episode{FeedID: 1, Title: title},
 				Err:       errors.New(reason),
 				Preserved: test.preserved,
-			}, feedNames)
+			}, feedNames, test.finalized)
 			if got != test.want {
 				t.Fatalf("warning = %q, want %q", got, test.want)
 			}
