@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -18,7 +17,6 @@ import (
 	applicationdevice "github.com/HansMontana/podsync/internal/application/device"
 	"github.com/HansMontana/podsync/internal/domain/curation"
 	"github.com/charmbracelet/x/ansi"
-	"github.com/creack/pty"
 )
 
 func TestVerifyProgressKeepsCheckedAndFailedPathsDistinct(t *testing.T) {
@@ -184,6 +182,7 @@ func TestRunCLIVerifyInteractivePlainQuietAndHelp(t *testing.T) {
 }
 
 func TestInteractiveVerifyPreservesNonemptyProgressAndReadOnlyDevice(t *testing.T) {
+	logDirectory := invocationTestLogDirectory(t)
 	deviceRoot := t.TempDir()
 	configPath := filepath.Join(t.TempDir(), "device.toml")
 	writeDeviceConfigFixture(t, configPath, curation.Config{})
@@ -194,19 +193,17 @@ func TestInteractiveVerifyPreservesNonemptyProgressAndReadOnlyDevice(t *testing.
 	})
 	before := readDeviceTree(t, deviceRoot)
 
-	code, output, logPath := runVerifyWithContextOnPTY(t, context.Background(), deviceRoot)
+	code, output := runCLIOnPTY(t, []string{"verify", "--device-root", deviceRoot})
 	if code != 0 {
 		t.Fatalf("interactive verify failed: %d\n%s", code, output)
 	}
+	text := string(output)
 	for _, want := range []string{"Verify complete", "1/1 files checked", relative, filepath.Base(deviceRoot)} {
-		if !strings.Contains(output, want) {
-			t.Errorf("interactive nonempty verification omitted %q:\n%s", want, output)
+		if !strings.Contains(text, want) {
+			t.Errorf("interactive nonempty verification omitted %q:\n%s", want, text)
 		}
 	}
-	log, err := os.ReadFile(logPath)
-	if err != nil || !strings.Contains(string(log), "Verified 1 managed files") {
-		t.Fatalf("interactive persistent log count missing: err=%v log=%q", err, log)
-	}
+	assertInvocationLogContains(t, logDirectory, "Verified 1 managed files")
 	after := readDeviceTree(t, deviceRoot)
 	if !reflect.DeepEqual(before, after) {
 		t.Fatalf("verify changed device files:\nbefore=%v\nafter=%v", before, after)
@@ -307,58 +304,6 @@ func writeManagedFiles(t *testing.T, root string, paths []string, contents map[s
 	if err := (devicefs.Layout{Root: root}).SaveCommittedManagedPaths(paths); err != nil {
 		t.Fatal(err)
 	}
-}
-
-func runVerifyWithContextOnPTY(t *testing.T, ctx context.Context, deviceRoot string) (int, string, string) {
-	t.Helper()
-	master, slave, err := pty.Open()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := pty.Setsize(master, &pty.Winsize{Rows: 3, Cols: 80}); err != nil {
-		_ = master.Close()
-		_ = slave.Close()
-		t.Fatal(err)
-	}
-	previousStderr := os.Stderr
-	os.Stderr = slave
-	defer func() { os.Stderr = previousStderr }()
-	t.Setenv("TERM", "xterm-256color")
-	t.Setenv("NO_COLOR", "1")
-
-	started := time.Now()
-	invocation, err := logging.OpenInvocationLog(logging.InvocationOptions{
-		Directory: invocationTestLogDirectory(t), Command: "verify", Version: "test",
-		DeviceRoots: []string{deviceRoot}, Console: slave,
-		Mode: logging.OutputFileOnly, StartedAt: started,
-	})
-	if err != nil {
-		_ = master.Close()
-		_ = slave.Close()
-		t.Fatal(err)
-	}
-	logPath := invocation.Path()
-	restoreRuntime := setCommandRuntime(invocation.Logger(), slave, false, invocation, true)
-	restorePlain := setCommandPlain(false)
-	err = verify(ctx, []string{"--device-root", deviceRoot})
-	outcome := "success"
-	if err != nil {
-		outcome = "failure"
-	}
-	if finishErr := invocation.Finish(outcome, time.Since(started)); finishErr != nil {
-		t.Errorf("finish invocation log: %v", finishErr)
-	}
-	restorePlain()
-	restoreRuntime()
-	if closeErr := slave.Close(); closeErr != nil {
-		t.Fatal(closeErr)
-	}
-	output, readErr := io.ReadAll(master)
-	_ = master.Close()
-	if readErr != nil && !errors.Is(readErr, syscall.EIO) {
-		t.Fatal(readErr)
-	}
-	return commandExitCode(err), string(output), logPath
 }
 
 func assertInvocationLogContains(t *testing.T, directory, want string) {
