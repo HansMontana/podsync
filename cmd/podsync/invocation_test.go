@@ -207,6 +207,35 @@ func TestRunCLIHelpSkipsPersistentLogging(t *testing.T) {
 	}
 }
 
+func TestRunCLIPlainPreprocessingPreservesHelpOrdering(t *testing.T) {
+	for _, command := range []string{"refresh", "update", "sync"} {
+		t.Run(command, func(t *testing.T) {
+			t.Run("help before invalid plain", func(t *testing.T) {
+				logDirectory := invocationTestLogDirectory(t)
+				code, stdout, stderr := runCLIWithCapturedStreams(t, []string{command, "--help", "-plain=maybe"})
+				if code != 0 || !strings.Contains(stdout, "Usage: podsync "+command) || stderr != "" {
+					t.Fatalf("help-before-invalid exit/stdout/stderr = %d/%q/%q; want successful help only on stdout", code, stdout, stderr)
+				}
+				if _, err := os.Stat(logDirectory); !os.IsNotExist(err) {
+					t.Fatalf("successful help created invocation-log directory: %v", err)
+				}
+			})
+
+			t.Run("invalid plain before help", func(t *testing.T) {
+				logDirectory := invocationTestLogDirectory(t)
+				code, stdout, stderr := runCLIWithCapturedStreams(t, []string{command, "-plain=maybe", "--help"})
+				if code != 1 || stdout != "" || !strings.Contains(stderr, "invalid value for --plain") {
+					t.Fatalf("invalid-before-help exit/stdout/stderr = %d/%q/%q; want invalid-value error", code, stdout, stderr)
+				}
+				entries, err := os.ReadDir(logDirectory)
+				if err != nil || countLogs(entries) != 1 {
+					t.Fatalf("invalid-before-help invocation logs = %v, error %v; want one", entries, err)
+				}
+			})
+		})
+	}
+}
+
 func TestRunCLIArgumentErrorsKeepDiagnosticsAndPersistentLogs(t *testing.T) {
 	tests := []struct {
 		name       string

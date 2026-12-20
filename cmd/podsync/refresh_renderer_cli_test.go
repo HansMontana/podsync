@@ -63,6 +63,17 @@ func TestRunCLIRefreshShowsPreRendererWarnings(t *testing.T) {
 			t.Errorf("pre-renderer warning %q was hidden:\n%s", warning, text)
 		}
 	}
+	if os.Geteuid() != 0 {
+		retentionWarning := "Could not apply invocation log retention"
+		if got := strings.Count(text, retentionWarning); got != 1 {
+			t.Errorf("visible retention warning count = %d, want one:\n%s", got, text)
+		}
+		warningIndex := strings.Index(text, retentionWarning)
+		rendererIndex := strings.Index(text, "\x1b[?25l")
+		if warningIndex < 0 || rendererIndex < 0 || warningIndex >= rendererIndex {
+			t.Errorf("retention warning did not precede renderer startup (warning %d, renderer %d):\n%s", warningIndex, rendererIndex, text)
+		}
+	}
 	if !strings.Contains(text, "Final refresh summary follows") || !strings.Contains(text, "Refresh complete") {
 		t.Fatalf("interactive refresh did not otherwise complete successfully:\n%s", text)
 	}

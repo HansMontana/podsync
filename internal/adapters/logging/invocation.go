@@ -41,11 +41,12 @@ type InvocationOptions struct {
 
 // InvocationLog owns the file and logger for one CLI invocation.
 type InvocationLog struct {
-	directory string
-	path      string
-	file      *os.File
-	writer    *invocationWriter
-	logger    *Logger
+	directory             string
+	path                  string
+	file                  *os.File
+	writer                *invocationWriter
+	logger                *Logger
+	initialRetentionError string
 }
 
 type invocationWriter struct {
@@ -170,6 +171,7 @@ func OpenInvocationLog(options InvocationOptions) (*InvocationLog, error) {
 		logger:    New(writer),
 	}
 	if err := pruneInvocationLogs(directory); err != nil {
+		invocation.initialRetentionError = err.Error()
 		invocation.logger.WithComponent("logging").Warn("Could not apply invocation log retention: " + err.Error())
 	}
 	invocation.logger.WithComponent("cli").Info(fmt.Sprintf("Starting podsync %s command %s; invocation started %s", options.Version, command, startedAt.Format(time.RFC3339Nano)))
@@ -252,7 +254,7 @@ func (invocation *InvocationLog) Finish(outcome string, duration time.Duration) 
 
 	if err := withDirectoryLock(invocation.directory, func() error {
 		return pruneInvocationLogs(invocation.directory)
-	}); err != nil {
+	}); err != nil && err.Error() != invocation.initialRetentionError {
 		fileErr = errors.Join(fileErr, fmt.Errorf("retain invocation logs: %w", err))
 	}
 	return fileErr

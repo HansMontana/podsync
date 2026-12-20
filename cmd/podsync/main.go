@@ -221,6 +221,7 @@ func parseOutputOptions(args []string) ([]string, commandOutputOptions, error) {
 	var options commandOutputOptions
 	var optionErr error
 	command := ""
+	commandIndex := -1
 	for index := 0; index < len(args); index++ {
 		arg := args[index]
 		if arg == "--" {
@@ -237,6 +238,10 @@ func parseOutputOptions(args []string) ([]string, commandOutputOptions, error) {
 		}
 		if command == "" && !strings.HasPrefix(arg, "-") {
 			command = arg
+			commandIndex = index
+		} else if commandIndex >= 0 && index > commandIndex && (arg == "-h" || arg == "--help" || !strings.HasPrefix(arg, "-")) {
+			filtered = append(filtered, args[index:]...)
+			break
 		}
 		value, matched, err := outputBooleanOption(arg, "--quiet", "-q")
 		if matched {
