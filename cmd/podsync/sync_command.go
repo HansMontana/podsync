@@ -86,7 +86,6 @@ func sync(ctx context.Context, args []string) error {
 	for _, warning := range cacheWarnings {
 		progressState.AddWarning(warning)
 	}
-	setCommandOutputMode(logging.OutputFileOnly)
 	renderer, err := startUpdateRenderer(progressState)
 	if err != nil {
 		setCommandOutputMode(logging.OutputMirror)
@@ -94,6 +93,7 @@ func sync(ctx context.Context, args []string) error {
 		commandLogger("sync").Warn("Terminal progress unavailable: " + err.Error())
 		return syncDeviceContext(ctx, options)
 	}
+	setCommandOutputMode(logging.OutputFileOnly)
 	rendererStarted = true
 	return runWithRenderer(ctx, progressState, renderer, invocation, invocation.FileFailure(), func(ctx context.Context) error {
 		return syncDeviceContext(ctx, options)

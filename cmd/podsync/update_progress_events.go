@@ -400,7 +400,7 @@ func (progress *updateProgress) Finish(err error) {
 		progress.snapshot.Outcome = command + " failed"
 		progress.snapshot.FinalError = logging.SanitizeDiagnostic(err.Error())
 	}
-	if progress.snapshot.RefreshMode && progress.snapshot.CatalogSaveState == "saving" && err != nil {
+	if progress.snapshot.CatalogSaveState == "saving" {
 		progress.snapshot.CatalogSaveState = "not confirmed"
 	}
 	progress.snapshot.ProcessingEpisodesComplete = len(progress.processedEpisodes)

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -18,6 +19,55 @@ import (
 	"github.com/creack/pty"
 )
 
+func TestRunCLIRefreshShowsPreRendererWarnings(t *testing.T) {
+	logDirectory := invocationTestLogDirectory(t)
+	if err := os.MkdirAll(logDirectory, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	base := time.Now().UTC().Add(-time.Hour)
+	for index := 0; index < 10; index++ {
+		stamp := base.Add(time.Duration(index) * time.Minute).Format("2006-01-02_150405.000000000Z")
+		path := filepath.Join(logDirectory, fmt.Sprintf("%s_refresh_%08d.log", stamp, index))
+		if err := os.WriteFile(path, []byte("old invocation"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if index == 0 {
+			if err := os.Chmod(path, 0); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
+	deviceRoot := t.TempDir()
+	configPath := filepath.Join(t.TempDir(), "device.toml")
+	writeDeviceConfigFixture(t, configPath, curation.Config{})
+	installDeviceConfigForTest(t, deviceRoot, configPath)
+
+	previousDetector := invocationPotentialDeviceRoots
+	invocationPotentialDeviceRoots = func() ([]string, error) {
+		return nil, errors.New("synthetic mount discovery warning")
+	}
+	t.Cleanup(func() { invocationPotentialDeviceRoots = previousDetector })
+
+	code, output := runCLIOnPTY(t, []string{"refresh", "--device-root", deviceRoot})
+	text := string(output)
+	if code != 0 {
+		t.Fatalf("interactive refresh exit = %d, want success:\n%s", code, text)
+	}
+	warnings := []string{"synthetic mount discovery warning"}
+	if os.Geteuid() != 0 {
+		warnings = append(warnings, "Could not apply invocation log retention")
+	}
+	for _, warning := range warnings {
+		if !strings.Contains(text, warning) {
+			t.Errorf("pre-renderer warning %q was hidden:\n%s", warning, text)
+		}
+	}
+	if !strings.Contains(text, "Final refresh summary follows") || !strings.Contains(text, "Refresh complete") {
+		t.Fatalf("interactive refresh did not otherwise complete successfully:\n%s", text)
+	}
+}
+
 func TestRunCLIRefreshPlainQuietAndRedirectedOutput(t *testing.T) {
 	logDirectory := invocationTestLogDirectory(t)
 	missingRoot := filepath.Join(t.TempDir(), "not-mounted")
@@ -25,8 +75,8 @@ func TestRunCLIRefreshPlainQuietAndRedirectedOutput(t *testing.T) {
 	if code != 1 || !strings.Contains(string(output), "Final refresh summary follows") || !strings.Contains(string(output), "Refresh failed") {
 		t.Fatalf("interactive refresh exit/output = %d/%q, want refresh-specific fatal summary", code, output)
 	}
-	if strings.Contains(string(output), "Starting podsync") {
-		t.Fatalf("interactive refresh mirrored append-only diagnostics over the renderer: %q", output)
+	if !strings.Contains(string(output), "Starting podsync") {
+		t.Fatalf("interactive refresh hid diagnostics before the renderer took ownership: %q", output)
 	}
 
 	for _, args := range [][]string{

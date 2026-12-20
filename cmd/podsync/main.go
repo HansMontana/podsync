@@ -77,8 +77,6 @@ func runCLI(rawArgs []string) int {
 	mode := logging.OutputMirror
 	if quiet {
 		mode = logging.OutputQuiet
-	} else if interactive && (commandName(args) == "update" || commandName(args) == "refresh") {
-		mode = logging.OutputFileOnly
 	}
 	var invocation *logging.InvocationLog
 	var logErr error
@@ -252,7 +250,7 @@ func parseOutputOptions(args []string) ([]string, commandOutputOptions, error) {
 			continue
 		}
 		if command == "refresh" || command == "update" || command == "sync" {
-			value, matched, err = outputBooleanOption(arg, "--plain", "-p")
+			value, matched, err = outputBooleanOption(arg, "--plain", "-p", "-plain")
 			if matched {
 				if err != nil {
 					if optionErr == nil {
@@ -269,13 +267,13 @@ func parseOutputOptions(args []string) ([]string, commandOutputOptions, error) {
 	return filtered, options, optionErr
 }
 
-func outputBooleanOption(arg, long, short string) (bool, bool, error) {
-	if arg == long || arg == short {
-		return true, true, nil
-	}
-	for _, prefix := range []string{long + "=", short + "="} {
-		if strings.HasPrefix(arg, prefix) {
-			value, err := strconv.ParseBool(strings.TrimPrefix(arg, prefix))
+func outputBooleanOption(arg, long, short string, aliases ...string) (bool, bool, error) {
+	for _, spelling := range append([]string{long, short}, aliases...) {
+		if arg == spelling {
+			return true, true, nil
+		}
+		if strings.HasPrefix(arg, spelling+"=") {
+			value, err := strconv.ParseBool(strings.TrimPrefix(arg, spelling+"="))
 			return value, true, err
 		}
 	}

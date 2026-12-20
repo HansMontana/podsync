@@ -148,6 +148,22 @@ func TestRefreshProgressDoesNotInventReportOnFatalErrorOrCancellation(t *testing
 	}
 }
 
+func TestUpdateProgressMarksIncompleteCatalogSaveAsUnconfirmed(t *testing.T) {
+	progress := newUpdateProgress(time.Now(), "")
+	progress.HandleRefresh(applicationcatalog.RefreshProgress{Stage: applicationcatalog.RefreshSaveStarted}, nil)
+
+	progress.Finish(errors.New("save refreshed feeds: storage unavailable"))
+
+	snapshot := progress.Snapshot()
+	if !snapshot.Finished || snapshot.CatalogSaveState != "not confirmed" {
+		t.Fatalf("finished update catalog save state = %q, want not confirmed", snapshot.CatalogSaveState)
+	}
+	summary := renderFinalUpdateSummary(snapshot, false)
+	if !strings.Contains(summary, "not confirmed") || strings.Contains(summary, "saving") {
+		t.Fatalf("incomplete catalog save was not represented as unconfirmed:\n%s", summary)
+	}
+}
+
 func TestRefreshProgressEmptyAndNotModifiedReportsOnlyObservedStages(t *testing.T) {
 	empty := newRefreshProgress(time.Now(), "")
 	empty.SetRefreshReport(applicationcatalog.RefreshReport{})

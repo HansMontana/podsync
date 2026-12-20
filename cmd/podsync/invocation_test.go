@@ -176,6 +176,7 @@ func TestRunCLIHelpSkipsPersistentLogging(t *testing.T) {
 		{name: "help topic", args: []string{"help", "sync"}, want: "Usage: podsync sync"},
 		{name: "version help topic", args: []string{"help", "version"}, want: "Usage: podsync version or podsync -V, --version"},
 		{name: "command option", args: []string{"sync", "--help"}, want: "Usage: podsync sync"},
+		{name: "single-dash plain command option", args: []string{"refresh", "-plain", "--help"}, want: "Usage: podsync refresh"},
 		{name: "valid option before command help", args: []string{"sync", "--device-root", "/unused", "--help"}, want: "Usage: podsync sync"},
 		{name: "refresh plain option", args: []string{"refresh", "--plain", "--help"}, want: "-p, --plain"},
 		{name: "update plain option", args: []string{"update", "--plain", "--help"}, want: "-p, --plain"},

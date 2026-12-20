@@ -51,7 +51,6 @@ func refresh(ctx context.Context, args []string) error {
 	}
 	progressState := newRefreshProgress(time.Now(), invocation.Path())
 	progressState.SetStage("Discovering device")
-	setCommandOutputMode(logging.OutputFileOnly)
 	renderer, err := startUpdateRenderer(progressState)
 	if err != nil {
 		setCommandOutputMode(logging.OutputMirror)
@@ -59,6 +58,7 @@ func refresh(ctx context.Context, args []string) error {
 		commandLogger("refresh").Warn("Terminal progress unavailable: " + err.Error())
 		return run(ctx)
 	}
+	setCommandOutputMode(logging.OutputFileOnly)
 	rendererStarted = true
 	return runWithRenderer(ctx, progressState, renderer, invocation, invocation.FileFailure(), run)
 }
