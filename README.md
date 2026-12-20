@@ -216,12 +216,12 @@ playback, diagnostic logs, terminal output, and limitations. Build and
 development checks are in
 [CONTRIBUTING.md](CONTRIBUTING.md).
 
-Interactive `podsync update` and normal `podsync sync` show inline progress
-when stderr is a suitable terminal. Both accept `-p, --plain` to force
-append-only output; `sync --dry-run` always remains append-only so its detailed
-paths stay visible. Use `-q, --quiet` to suppress podsync diagnostics on stderr
-while preserving explicit stdout results. Diagnostic logs are stored in the
-host user's platform log directory when available. See
+Interactive `podsync refresh`, `podsync update`, and normal `podsync sync` show
+inline progress when stderr is a suitable terminal. Each accepts `-p, --plain`
+to force append-only output; `sync --dry-run` always remains append-only so its
+detailed paths stay visible. Use `-q, --quiet` to suppress podsync diagnostics
+on stderr while preserving explicit stdout results. Diagnostic logs are stored
+in the host user's platform log directory when available. See
 [diagnostics and terminal output](docs/user-guide.md#diagnostics-and-terminal-output)
 for log locations, retention, and troubleshooting.
 

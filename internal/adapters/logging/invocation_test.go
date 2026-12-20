@@ -248,6 +248,41 @@ func TestInvocationLogRetentionKeepsTenRecentInvocations(t *testing.T) {
 	}
 }
 
+func TestInvocationLogFinishReportsDistinctRetentionFailure(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("permission-based retention failure requires an unprivileged test process")
+	}
+	directory := filepath.Join(t.TempDir(), "logs")
+	if err := os.MkdirAll(directory, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	base := time.Now().UTC().Add(-time.Hour)
+	invocation, err := OpenInvocationLog(InvocationOptions{Directory: directory, Command: "update", Mode: OutputMirror})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var oldestPath string
+	for index := 0; index < retainedInvocationLogs+1; index++ {
+		name := base.Add(time.Duration(index)*time.Minute).Format("2006-01-02_150405.000000000Z") +
+			fmt.Sprintf("_update_%08d.log", index)
+		path := filepath.Join(directory, name)
+		if err := os.WriteFile(path, []byte("diagnostic"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if index == 0 {
+			oldestPath = path
+		}
+	}
+	if err := os.Chmod(oldestPath, 0); err != nil {
+		t.Fatal(err)
+	}
+
+	err = invocation.Finish("success", time.Second)
+	if err == nil || !strings.Contains(err.Error(), filepath.Base(oldestPath)) {
+		t.Fatalf("Finish() error = %v, want the distinct retention failure for %q", err, filepath.Base(oldestPath))
+	}
+}
+
 func TestInvocationLogTimeAcceptsShortCreateTempSuffix(t *testing.T) {
 	when := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 	name := when.Format("2006-01-02_150405.000000000Z") + "_update_1.log"

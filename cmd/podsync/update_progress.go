@@ -63,6 +63,7 @@ type completedProgressPhase struct {
 type updateProgressSnapshot struct {
 	StartedAt                  time.Time
 	SyncMode                   bool
+	RefreshMode                bool
 	SelectionComplete          bool
 	TerminalWidth              int
 	TerminalHeight             int
@@ -83,6 +84,7 @@ type updateProgressSnapshot struct {
 	FeedsSucceeded             int
 	FeedFailures               int
 	FeedRequestFailures        int
+	FeedApplyFailures          int
 	ActiveFeeds                []progressTask
 	CompletedFeeds             []progressTask
 	FeedApplyComplete          bool
@@ -234,6 +236,13 @@ func newUpdateProgress(started time.Time, logPath string) *updateProgress {
 func newSyncProgress(started time.Time, logPath string) *updateProgress {
 	progress := newUpdateProgress(started, logPath)
 	progress.snapshot.SyncMode = true
+	return progress
+}
+
+func newRefreshProgress(started time.Time, logPath string) *updateProgress {
+	progress := newUpdateProgress(started, logPath)
+	progress.snapshot.RefreshMode = true
+	progress.snapshot.Stage = "Preparing refresh"
 	return progress
 }
 

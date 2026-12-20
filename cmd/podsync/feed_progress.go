@@ -75,6 +75,6 @@ func (progress *feedRefreshProgress) Handle(event applicationcatalog.RefreshProg
 	case applicationcatalog.RefreshSaveCompleted:
 		progress.logger.Info(fmt.Sprintf("Catalog save: %s", event.Elapsed.Round(time.Millisecond)))
 	case applicationcatalog.RefreshSaveSkipped:
-		progress.logger.Info("No catalog changes needed saving")
+		progress.logger.Info("Catalog save skipped")
 	}
 }

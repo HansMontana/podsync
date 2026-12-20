@@ -15,8 +15,11 @@ func TestCommandRendererSelectionHonorsTTYAndOverrides(t *testing.T) {
 	}{
 		{name: "interactive update", args: []string{"update"}, logAvailable: true, stderrTTY: true, term: "xterm-256color", want: true},
 		{name: "interactive sync", args: []string{"sync"}, logAvailable: true, stderrTTY: true, term: "xterm-256color", want: true},
+		{name: "interactive refresh", args: []string{"refresh"}, logAvailable: true, stderrTTY: true, term: "xterm-256color", want: true},
 		{name: "sync plain output", args: []string{"sync"}, plain: true, logAvailable: true, stderrTTY: true, term: "xterm-256color"},
+		{name: "refresh plain output", args: []string{"refresh"}, plain: true, logAvailable: true, stderrTTY: true, term: "xterm-256color"},
 		{name: "redirected stderr", args: []string{"update"}, logAvailable: true, term: "xterm-256color"},
+		{name: "redirected refresh stderr", args: []string{"refresh"}, logAvailable: true, term: "xterm-256color"},
 		{name: "dumb term", args: []string{"update"}, logAvailable: true, stderrTTY: true, term: "dumb"},
 		{name: "empty term", args: []string{"update"}, logAvailable: true, stderrTTY: true},
 		{name: "plain output", args: []string{"update"}, plain: true, logAvailable: true, stderrTTY: true, term: "xterm-256color"},

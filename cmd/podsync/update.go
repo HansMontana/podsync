@@ -80,6 +80,7 @@ func update(ctx context.Context, args []string) error {
 		commandLogger("update").Warn("Terminal progress unavailable: " + err.Error())
 		return runUpdate(ctx, options)
 	}
+	setCommandOutputMode(logging.OutputFileOnly)
 	rendererStarted = true
 	return runWithRenderer(ctx, progressState, renderer, invocation, invocation.FileFailure(), func(ctx context.Context) error {
 		return runUpdate(ctx, options)

@@ -7,20 +7,69 @@ import (
 	"time"
 
 	devicefs "github.com/HansMontana/podsync/internal/adapters/devicefs"
+	"github.com/HansMontana/podsync/internal/adapters/logging"
 	"github.com/HansMontana/podsync/internal/adapters/rss"
 	applicationcatalog "github.com/HansMontana/podsync/internal/application/catalog"
 )
 
 func refresh(ctx context.Context, args []string) error {
+	interactiveCandidate := commandInteractive()
+	rendererStarted := false
+	if interactiveCandidate {
+		defer func() {
+			if !rendererStarted {
+				setCommandOutputMode(logging.OutputMirror)
+				setCommandInteractive(false)
+			}
+		}()
+	}
 	flags, _ := newCommandFlagSet("refresh", hostConfigFromContext(ctx))
 	if help, err := flags.parse(args, nil); err != nil {
 		return err
 	} else if help {
 		return nil
 	}
-	report, err := reconcileDeviceWithLockContext(ctx, *flags.deviceRoot, "", nil, true, nil)
+	plainOutput := commandPlain() || *flags.plain
+	run := func(ctx context.Context) error {
+		return runRefresh(ctx, *flags.deviceRoot)
+	}
+	if interactiveCandidate && plainOutput {
+		setCommandOutputMode(logging.OutputMirror)
+		setCommandInteractive(false)
+		interactiveCandidate = false
+	}
+	if !interactiveCandidate || plainOutput || commandQuiet() {
+		return run(ctx)
+	}
+	invocation := commandInvocation()
+	if invocation == nil || invocation.FileError() != nil {
+		if invocation != nil && invocation.FileError() != nil {
+			setCommandOutputMode(logging.OutputMirror)
+			setCommandInteractive(false)
+		}
+		return run(ctx)
+	}
+	progressState := newRefreshProgress(time.Now(), invocation.Path())
+	progressState.SetStage("Discovering device")
+	renderer, err := startUpdateRenderer(progressState)
+	if err != nil {
+		setCommandOutputMode(logging.OutputMirror)
+		setCommandInteractive(false)
+		commandLogger("refresh").Warn("Terminal progress unavailable: " + err.Error())
+		return run(ctx)
+	}
+	setCommandOutputMode(logging.OutputFileOnly)
+	rendererStarted = true
+	return runWithRenderer(ctx, progressState, renderer, invocation, invocation.FileFailure(), run)
+}
+
+func runRefresh(ctx context.Context, deviceRoot string) error {
+	report, err := reconcileDeviceWithLockContext(ctx, deviceRoot, "", nil, true, nil)
 	if err != nil {
 		return err
+	}
+	if progressState := updateProgressFromContext(ctx); progressState != nil {
+		progressState.SetRefreshReport(report)
 	}
 	return partialCompletion(report.FailureError())
 }
@@ -37,12 +86,15 @@ func reconcileDeviceWithLockContext(ctx context.Context, deviceRoot, configPath 
 	}
 	logger.Info("Opening device state")
 	openStarted := time.Now()
-	_, repository, cfg, verify, err := openMutatingDeviceWithContents(deviceRoot, configPath, configContents, true, lock)
+	layout, repository, cfg, verify, err := openMutatingDeviceWithContents(deviceRoot, configPath, configContents, true, lock)
 	if err != nil {
 		return applicationcatalog.RefreshReport{}, err
 	}
 	defer repository.Close()
 	if progressState != nil {
+		if !progressState.Snapshot().DeviceReady {
+			progressState.SetDeviceReady(layout.Root)
+		}
 		progressState.SetDeviceConfigReady()
 		progressState.SetStage("Reconciling configured feeds")
 	}
