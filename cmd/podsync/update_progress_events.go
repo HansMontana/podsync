@@ -387,6 +387,8 @@ func (progress *updateProgress) Finish(err error) {
 		command = "Sync"
 	} else if progress.snapshot.RefreshMode {
 		command = "Refresh"
+	} else if progress.snapshot.VerifyMode {
+		command = "Verify"
 	}
 	if err == nil {
 		progress.snapshot.Outcome = command + " complete"

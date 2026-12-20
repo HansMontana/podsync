@@ -195,6 +195,7 @@ func newCommandFlagSet(command string, settings hostconfig.Config) (commandFlagS
 	case "verify":
 		result.flags = newFlagSet(command, "Usage: podsync verify [options]")
 		result.deviceRoot = result.flags.StringOption("device-root", "d", settings.Device.Root, "`PATH` mounted iPod root (auto-detected if omitted)")
+		result.plain = result.flags.BoolOption("plain", "p", false, "use append-only diagnostics without inline progress or terminal styling")
 	case "sync":
 		result.flags = newFlagSet(command, "Usage: podsync sync [options]")
 		result.deviceRoot = result.flags.StringOption("device-root", "d", settings.Device.Root, "`PATH` mounted iPod root (auto-detected if omitted)")

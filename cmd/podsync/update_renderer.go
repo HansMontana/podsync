@@ -134,6 +134,8 @@ func runWithRenderer(ctx context.Context, progressState *updateProgress, rendere
 		component = "refresh"
 	} else if snapshot.SyncMode {
 		component = "sync"
+	} else if snapshot.VerifyMode {
+		component = "verify"
 	}
 	runDone := make(chan error, 1)
 	go func() { runDone <- run(withUpdateProgress(ctx, progressState)) }()
@@ -229,6 +231,8 @@ func renderFinalUpdateSummary(snapshot updateProgressSnapshot, unicode bool) str
 	snapshot.Outcome = logging.SanitizeTerminalText(snapshot.Outcome)
 	snapshot.FinalError = logging.SanitizeTerminalText(snapshot.FinalError)
 	snapshot.LogPath = logging.SanitizeTerminalText(snapshot.LogPath)
+	snapshot.CurrentVerification = logging.SanitizeTerminalText(snapshot.CurrentVerification)
+	snapshot.VerificationFailedPath = logging.SanitizeTerminalText(snapshot.VerificationFailedPath)
 	snapshot.ManifestState = logging.SanitizeTerminalText(snapshot.ManifestState)
 	snapshot.SignatureState = logging.SanitizeTerminalText(snapshot.SignatureState)
 	snapshot.DeviceStateState = logging.SanitizeTerminalText(snapshot.DeviceStateState)
@@ -257,7 +261,7 @@ func renderFinalUpdateSummary(snapshot updateProgressSnapshot, unicode bool) str
 		if unicode {
 			status = "✗"
 		}
-	} else if snapshot.Outcome == "Update complete" || snapshot.Outcome == "Sync complete" || snapshot.Outcome == "Refresh complete" {
+	} else if snapshot.Outcome == "Update complete" || snapshot.Outcome == "Sync complete" || snapshot.Outcome == "Refresh complete" || snapshot.Outcome == "Verify complete" {
 		status = "+"
 		if unicode {
 			status = "✓"
@@ -279,7 +283,23 @@ func renderFinalUpdateSummary(snapshot updateProgressSnapshot, unicode bool) str
 			fmt.Fprintf(&output, "  %s\n", wrappedLine)
 		}
 	}
-	if snapshot.RefreshReportReady {
+	if snapshot.VerifyMode {
+		if snapshot.VerificationComplete {
+			if snapshot.VerificationTotal == 0 {
+				line("Verification", "no managed files")
+			} else {
+				line("Verification", fmt.Sprintf("%s/%s files checked", formatCount(snapshot.VerificationCompleted), formatCount(snapshot.VerificationTotal)))
+			}
+		} else if snapshot.VerificationObserved {
+			line("Verification", fmt.Sprintf("%s/%s files checked before failure", formatCount(snapshot.VerificationCompleted), formatCount(snapshot.VerificationTotal)))
+		}
+		if snapshot.CurrentVerification != "" {
+			line("Last checked", snapshot.CurrentVerification)
+		}
+		if snapshot.VerificationFailedPath != "" {
+			line("Failed candidate", snapshot.VerificationFailedPath)
+		}
+	} else if snapshot.RefreshReportReady {
 		line("Feeds", fmt.Sprintf("%s refreshed%s%s failed", formatCount(snapshot.FeedsSucceeded), separator, formatCount(snapshot.FeedFailures)))
 	} else if snapshot.FeedTotal > 0 {
 		requests := fmt.Sprintf("%s/%s completed", formatCount(snapshot.FeedsCompleted), formatCount(snapshot.FeedTotal))
@@ -354,7 +374,7 @@ func renderFinalUpdateSummary(snapshot updateProgressSnapshot, unicode bool) str
 	if snapshot.DeviceStateState != "" {
 		line("Device state", snapshot.DeviceStateState)
 	}
-	if snapshot.VerificationComplete || snapshot.VerifiedFiles > 0 || snapshot.VerificationTotal > 0 {
+	if !snapshot.VerifyMode && (snapshot.VerificationComplete || snapshot.VerifiedFiles > 0 || snapshot.VerificationTotal > 0) {
 		line("Verified files", fmt.Sprintf("%s/%s", formatCount(snapshot.VerifiedFiles), formatCount(max(snapshot.VerificationTotal, snapshot.VerifiedFiles))))
 	}
 	if snapshot.TagCacheState != "" {

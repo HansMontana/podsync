@@ -49,6 +49,8 @@ func renderUpdateProgress(snapshot updateProgressSnapshot, width, height int, ac
 			summary = "Final refresh summary follows"
 		} else if snapshot.SyncMode {
 			summary = "Final sync summary follows"
+		} else if snapshot.VerifyMode {
+			summary = "Final verification summary follows"
 		}
 		return joinProgressLines([]string{summary}, width, height, unicode)
 	}
@@ -61,6 +63,8 @@ func renderUpdateProgress(snapshot updateProgressSnapshot, width, height int, ac
 		activityName = "Refreshing"
 	} else if snapshot.SyncMode {
 		activityName = "Syncing"
+	} else if snapshot.VerifyMode {
+		activityName = "Verifying"
 	}
 	header := styled("podsync"+separator+activityName+" "+device, "cyan", true, colors)
 	if !snapshot.StartedAt.IsZero() {
@@ -101,7 +105,7 @@ func updateProgressRows(snapshot updateProgressSnapshot) []updateProgressRow {
 		add(updateProgressRow{state: updateRowActive, phase: "Discover", label: "mounted device", priority: 2})
 	} else if !snapshot.DeviceConfigReady {
 		add(updateProgressRow{state: updateRowActive, phase: "Device config", label: "loading", priority: 2})
-	} else if !snapshot.RefreshMode && !snapshot.PlaybackReady && snapshot.Selected == 0 {
+	} else if !snapshot.RefreshMode && !snapshot.VerifyMode && !snapshot.PlaybackReady && snapshot.Selected == 0 {
 		add(updateProgressRow{state: updateRowActive, phase: "Rockbox", label: "loading playback state", priority: 2})
 	}
 
@@ -286,14 +290,20 @@ func updateProgressRows(snapshot updateProgressSnapshot) []updateProgressRow {
 			add(updateProgressRow{state: state, phase: "Device state", label: snapshot.DeviceStateState, priority: 2})
 		}
 	}
-	if snapshot.VerificationTotal > 0 && !snapshot.VerificationComplete {
-		state := stateRow(snapshot.VerificationCompleted >= snapshot.VerificationTotal)
+	if snapshot.VerifyMode && snapshot.VerificationObserved && !snapshot.VerificationComplete {
+		state := updateRowActive
+		label := "managed files"
+		if snapshot.VerificationFailedPath != "" {
+			state = updateRowFatal
+			label = "failed candidate: " + snapshot.VerificationFailedPath
+		} else if snapshot.CurrentVerification != "" {
+			label = "last checked: " + snapshot.CurrentVerification
+		}
 		add(updateProgressRow{
-			key:   "verification",
-			state: state, phase: "Verify", label: snapshot.CurrentVerification,
-			count:    fmt.Sprintf("%s/%s", formatCount(snapshot.VerificationCompleted), formatCount(snapshot.VerificationTotal)),
+			key: "verification", state: state, phase: "Verify", label: label,
+			count:    fmt.Sprintf("%s/%s files", formatCount(snapshot.VerificationCompleted), formatCount(snapshot.VerificationTotal)),
 			elapsed:  phaseElapsed(snapshot, "verify"),
-			fraction: float64(snapshot.VerificationCompleted) / float64(snapshot.VerificationTotal), hasProgress: true, priority: 2,
+			fraction: float64(snapshot.VerificationCompleted) / float64(max(snapshot.VerificationTotal, 1)), hasProgress: true, priority: 2,
 		})
 	}
 	if snapshot.TagCacheState != "" {

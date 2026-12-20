@@ -64,6 +64,7 @@ type updateProgressSnapshot struct {
 	StartedAt                  time.Time
 	SyncMode                   bool
 	RefreshMode                bool
+	VerifyMode                 bool
 	SelectionComplete          bool
 	TerminalWidth              int
 	TerminalHeight             int
@@ -171,6 +172,8 @@ type updateProgressSnapshot struct {
 	VerificationTotal          int
 	VerificationCompleted      int
 	VerificationComplete       bool
+	VerificationObserved       bool
+	VerificationFailedPath     string
 	CurrentVerification        string
 	Warnings                   int
 	WarningExamples            []string
@@ -465,11 +468,16 @@ func (progress *updateProgress) SetVerifiedFiles(total int) {
 	progress.snapshot.VerificationCompleted = total
 	progress.snapshot.VerificationComplete = true
 	result := fmt.Sprintf("%s/%s", formatCount(total), formatCount(total))
-	if total == 0 {
-		result = "no managed files"
+	stage := "Device verification complete"
+	if progress.snapshot.VerifyMode {
+		result = fmt.Sprintf("%s/%s files checked", formatCount(total), formatCount(total))
+		stage = "Verification complete"
+		if total == 0 {
+			result = "no managed files"
+		}
 	}
 	progress.completePhaseLocked("Verify managed files", result, 0)
-	progress.setStageLocked("Device verification complete")
+	progress.setStageLocked(stage)
 	progress.mu.Unlock()
 }
 

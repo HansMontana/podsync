@@ -254,7 +254,7 @@ func parseOutputOptions(args []string) ([]string, commandOutputOptions, error) {
 			options.Quiet = value
 			continue
 		}
-		if !plainOptionsStopped && (command == "refresh" || command == "update" || command == "sync") {
+		if !plainOptionsStopped && (command == "refresh" || command == "update" || command == "sync" || command == "verify") {
 			value, matched, err = outputBooleanOption(arg, "--plain", "-p", "-plain")
 			if matched {
 				if err != nil {
