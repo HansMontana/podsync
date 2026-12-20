@@ -174,6 +174,8 @@ func TestRunCLIHelpSkipsPersistentLogging(t *testing.T) {
 		{name: "short option", args: []string{"-h"}, want: "Usage: podsync <command>"},
 		{name: "long option", args: []string{"--help"}, want: "Usage: podsync <command>"},
 		{name: "help topic", args: []string{"help", "sync"}, want: "Usage: podsync sync"},
+		{name: "quiet after help topic", args: []string{"help", "sync", "-q"}, want: "Usage: podsync sync"},
+		{name: "quiet after update help topic", args: []string{"help", "update", "-q"}, want: "Usage: podsync update"},
 		{name: "version help topic", args: []string{"help", "version"}, want: "Usage: podsync version or podsync -V, --version"},
 		{name: "command option", args: []string{"sync", "--help"}, want: "Usage: podsync sync"},
 		{name: "single-dash plain command option", args: []string{"refresh", "-plain", "--help"}, want: "Usage: podsync refresh"},
@@ -204,6 +206,47 @@ func TestRunCLIHelpSkipsPersistentLogging(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestRunCLIQuietAfterPositionalArgumentSuppressesDiagnostics(t *testing.T) {
+	logDirectory := invocationTestLogDirectory(t)
+	for _, command := range []string{"refresh", "update", "sync"} {
+		t.Run(command, func(t *testing.T) {
+			code, stdout, stderr := runCLIWithCapturedStreams(t, []string{command, "unexpected", "-q"})
+			if code != 1 || stdout != "" || stderr != "" {
+				t.Fatalf("runCLI(%v) = %d, stdout %q, stderr %q; want quiet unexpected-argument failure", command, code, stdout, stderr)
+			}
+		})
+	}
+	entries, err := os.ReadDir(logDirectory)
+	if err != nil || countLogs(entries) != 3 {
+		t.Fatalf("quiet unexpected-argument invocation logs = %v, error %v; want one per command", entries, err)
+	}
+	for _, entry := range entries {
+		if !strings.HasSuffix(entry.Name(), ".log") {
+			continue
+		}
+		contents, err := os.ReadFile(filepath.Join(logDirectory, entry.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(contents), "Command failed: unexpected argument") {
+			t.Errorf("quiet invocation log %q omitted the expected argument error: %s", entry.Name(), contents)
+		}
+	}
+}
+
+func TestRunCLILoneHyphenStopsPlainOptionPreprocessing(t *testing.T) {
+	logDirectory := invocationTestLogDirectory(t)
+	code, stdout, stderr := runCLIWithCapturedStreams(t, []string{"refresh", "-", "-plain=maybe"})
+	if code != 1 || stdout != "" || !strings.Contains(stderr, "unexpected argument") ||
+		strings.Contains(stderr, "invalid value for --plain") {
+		t.Fatalf("runCLI(refresh - -plain=maybe) = %d, stdout %q, stderr %q; want unexpected-argument error", code, stdout, stderr)
+	}
+	entries, err := os.ReadDir(logDirectory)
+	if err != nil || countLogs(entries) != 1 {
+		t.Fatalf("lone-hyphen invocation logs = %v, error %v; want one", entries, err)
 	}
 }
 

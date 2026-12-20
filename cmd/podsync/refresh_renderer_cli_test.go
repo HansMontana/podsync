@@ -25,6 +25,7 @@ func TestRunCLIRefreshShowsPreRendererWarnings(t *testing.T) {
 		t.Fatal(err)
 	}
 	base := time.Now().UTC().Add(-time.Hour)
+	retentionFailureLog := ""
 	for index := 0; index < 10; index++ {
 		stamp := base.Add(time.Duration(index) * time.Minute).Format("2006-01-02_150405.000000000Z")
 		path := filepath.Join(logDirectory, fmt.Sprintf("%s_refresh_%08d.log", stamp, index))
@@ -32,6 +33,7 @@ func TestRunCLIRefreshShowsPreRendererWarnings(t *testing.T) {
 			t.Fatal(err)
 		}
 		if index == 0 {
+			retentionFailureLog = filepath.Base(path)
 			if err := os.Chmod(path, 0); err != nil {
 				t.Fatal(err)
 			}
@@ -64,14 +66,13 @@ func TestRunCLIRefreshShowsPreRendererWarnings(t *testing.T) {
 		}
 	}
 	if os.Geteuid() != 0 {
-		retentionWarning := "Could not apply invocation log retention"
-		if got := strings.Count(text, retentionWarning); got != 1 {
-			t.Errorf("visible retention warning count = %d, want one:\n%s", got, text)
+		if got := strings.Count(text, retentionFailureLog); got != 1 {
+			t.Errorf("underlying retention failure %q appeared %d times, want one:\n%s", retentionFailureLog, got, text)
 		}
-		warningIndex := strings.Index(text, retentionWarning)
+		warningIndex := strings.Index(text, retentionFailureLog)
 		rendererIndex := strings.Index(text, "\x1b[?25l")
 		if warningIndex < 0 || rendererIndex < 0 || warningIndex >= rendererIndex {
-			t.Errorf("retention warning did not precede renderer startup (warning %d, renderer %d):\n%s", warningIndex, rendererIndex, text)
+			t.Errorf("underlying retention failure did not precede renderer startup (failure %d, renderer %d):\n%s", warningIndex, rendererIndex, text)
 		}
 	}
 	if !strings.Contains(text, "Final refresh summary follows") || !strings.Contains(text, "Refresh complete") {
