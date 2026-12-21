@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/HansMontana/podsync/internal/adapters/hostconfig"
 )
 
 func TestRunCLIHelpLookingTempDirectoryValuesStillLoadHostConfig(t *testing.T) {
@@ -25,8 +27,12 @@ func TestRunCLIHelpLookingTempDirectoryValuesStillLoadHostConfig(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			logDirectory := invocationTestLogDirectory(t)
 			configHome := t.TempDir()
+			t.Setenv("HOME", configHome)
 			t.Setenv("XDG_CONFIG_HOME", configHome)
-			configPath := filepath.Join(configHome, "podsync", "config.toml")
+			configPath, err := hostconfig.DefaultPath()
+			if err != nil {
+				t.Fatal(err)
+			}
 			if err := os.MkdirAll(filepath.Dir(configPath), 0o755); err != nil {
 				t.Fatal(err)
 			}
