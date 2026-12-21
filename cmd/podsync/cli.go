@@ -440,11 +440,8 @@ func parseFlags(flags *commandFlags, args []string) (bool, error) {
 }
 
 func parseFlagsWithHelpOutput(flags *commandFlags, args []string, helpOutput io.Writer) (bool, error) {
-	for _, arg := range args {
-		if isHelpOption(arg) {
-			flags.SetOutput(helpOutput)
-			break
-		}
+	if parserVisibleHelpOption(flags.FlagSet, args) {
+		flags.SetOutput(helpOutput)
 	}
 	if err := validateRequiredFlagValues(flags.FlagSet, args); err != nil {
 		fmt.Fprintln(flags.Output(), err)

@@ -186,18 +186,7 @@ func printHelpWithoutInvocationLog(args []string, settings hostconfig.Config) bo
 		return false
 	}
 
-	// A help token only triggers a side-effect-free parse preflight. The
-	// parser's successful help result, not the token itself, skips logging.
-	hasHelpOption := false
-	for _, arg := range args[1:] {
-		if isHelpOption(arg) {
-			hasHelpOption = true
-			break
-		}
-	}
-	if !hasHelpOption {
-		return false
-	}
+	// Only the command parser's successful help result skips logging.
 	flags, knownCommand := newCommandFlagSet(args[0], settings)
 	if !knownCommand {
 		return false
@@ -415,17 +404,17 @@ func commandUsesHostConfig(args []string) bool {
 	if len(args) == 0 {
 		return false
 	}
-	for _, arg := range args {
-		if isHelpOption(arg) {
-			return false
-		}
-	}
 	switch args[0] {
 	case "validate-device-config", "validate-host-config", "install-host-config":
 		return false
 	case "install-device-config", "refresh", "update", "status", "verify", "sync":
-		return true
 	default:
 		return false
 	}
+	flags, knownCommand := newCommandFlagSet(args[0], hostconfig.Config{})
+	if !knownCommand {
+		return false
+	}
+	help, _ := flags.parse(args[1:], io.Discard)
+	return !help
 }

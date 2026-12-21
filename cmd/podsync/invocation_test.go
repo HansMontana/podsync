@@ -365,8 +365,8 @@ func TestRunCLIArgumentErrorsKeepDiagnosticsAndPersistentLogs(t *testing.T) {
 		{name: "missing required config", args: []string{"validate-device-config"}, wantStderr: "--config is required"},
 		{name: "missing option value", args: []string{"sync", "--device-root", "--"}, wantStderr: "flag needs an argument: --device-root"},
 		{name: "invalid command option", args: []string{"sync", "--not-a-real-option"}, wantStderr: "flag provided but not defined"},
-		{name: "help token consumed as invalid value", args: []string{"sync", "--max-download-mib", "--help"}, wantStdout: "invalid value"},
-		{name: "help token after option terminator", args: []string{"sync", "--device-root", "--", "--help"}, wantStdout: "flag needs an argument: --device-root"},
+		{name: "help token consumed as invalid value", args: []string{"sync", "--max-download-mib", "--help"}, wantStderr: "invalid value"},
+		{name: "help token after option terminator", args: []string{"sync", "--device-root", "--", "--help"}, wantStderr: "flag needs an argument: --device-root"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

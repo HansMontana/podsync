@@ -9,8 +9,8 @@ import (
 func TestRunCLIHelpDoesNotCrossEndOfOptionsForRequiredValues(t *testing.T) {
 	logDirectory := invocationTestLogDirectory(t)
 	code, stdout, stderr := runCLIWithCapturedStreams(t, []string{"verify", "-d", "--", "--help", "-q"})
-	if code != 1 || !strings.Contains(stdout, "flag needs an argument") || stderr == "" {
-		t.Fatalf("runCLI(verify -d -- --help -q) = %d/%q/%q; want required-value failure with diagnostics", code, stdout, stderr)
+	if code != 1 || stdout != "" || !strings.Contains(stderr, "flag needs an argument") {
+		t.Fatalf("runCLI(verify -d -- --help -q) = %d/%q/%q; want required-value failure on stderr", code, stdout, stderr)
 	}
 	entries, err := os.ReadDir(logDirectory)
 	if err != nil || countLogs(entries) != 1 {
