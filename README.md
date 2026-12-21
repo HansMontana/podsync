@@ -216,7 +216,8 @@ playback, diagnostic logs, terminal output, and limitations. Build and
 development checks are in
 [CONTRIBUTING.md](CONTRIBUTING.md).
 
-Interactive `podsync refresh`, `podsync update`, and normal `podsync sync` show
+Interactive `podsync refresh`, `podsync update`, normal `podsync sync`, and
+standalone `podsync verify` show
 inline progress when stderr is a suitable terminal. Each accepts `-p, --plain`
 to force append-only output; `sync --dry-run` always remains append-only so its
 detailed paths stay visible. Use `-q, --quiet` to suppress podsync diagnostics

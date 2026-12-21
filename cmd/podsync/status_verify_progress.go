@@ -7,12 +7,15 @@ import (
 	applicationdevice "github.com/HansMontana/podsync/internal/application/device"
 )
 
-func verifyDeviceWithProgress(ctx context.Context, deviceRoot string, report applicationdevice.FileProgressFunc) (int, error) {
+func verifyDeviceWithProgress(ctx context.Context, deviceRoot string, report applicationdevice.FileProgressFunc, deviceReady func(string)) (int, error) {
 	layout, repository, err := openRepositoryMode(deviceRoot, true)
 	if err != nil {
 		return 0, err
 	}
 	defer repository.Close()
+	if deviceReady != nil {
+		deviceReady(layout.Root)
+	}
 	managed, err := layout.LoadManagedPaths()
 	if err != nil {
 		return 0, err

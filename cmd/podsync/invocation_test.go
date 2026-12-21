@@ -142,6 +142,67 @@ func TestRunCLIQuietPreservesExplicitStdoutAndPersistentLog(t *testing.T) {
 	}
 }
 
+func TestRunCLIQuietRemainsGlobalAroundCommandOptionErrors(t *testing.T) {
+	tests := []struct {
+		name         string
+		args         []string
+		wantCode     int
+		wantStdout   string
+		wantLogCount int
+		wantLog      string
+	}{
+		{
+			name:     "positional stops command option parsing",
+			args:     []string{"verify", "unexpected", "--d", "--quiet"},
+			wantCode: 1, wantLogCount: 1, wantLog: "Command failed: unexpected argument",
+		},
+		{
+			name:     "unregistered option does not consume quiet",
+			args:     []string{"verify", "--c", "--quiet"},
+			wantCode: 1, wantLogCount: 1, wantLog: "flag provided but not defined: -c",
+		},
+		{
+			name:     "reported unknown option leaves later options to quiet preprocessing",
+			args:     []string{"verify", "--c", "--d", "--quiet"},
+			wantCode: 1, wantLogCount: 1, wantLog: "flag provided but not defined: -c",
+		},
+		{
+			name:     "invalid value stops later value consumption",
+			args:     []string{"update", "--max-download-mib", "invalid", "--device-root", "--quiet"},
+			wantCode: 1, wantLogCount: 1, wantLog: "invalid value",
+		},
+		{
+			name:       "registered root preserves plain-looking value for successful help",
+			args:       []string{"verify", "--d", "--plain", "--help"},
+			wantStdout: "Usage: podsync verify", wantLogCount: 0,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			logDirectory := invocationTestLogDirectory(t)
+			code, stdout, stderr := runCLIWithCapturedStreams(t, test.args)
+			stdoutMatches := stdout == test.wantStdout
+			if test.wantStdout != "" {
+				stdoutMatches = strings.Contains(stdout, test.wantStdout)
+			}
+			if code != test.wantCode || !stdoutMatches || stderr != "" {
+				t.Fatalf("runCLI(%v) = %d/%q/%q; want code %d, stdout %q, quiet stderr", test.args, code, stdout, stderr, test.wantCode, test.wantStdout)
+			}
+			entries, err := os.ReadDir(logDirectory)
+			if err != nil && !(test.wantLogCount == 0 && errors.Is(err, os.ErrNotExist)) {
+				t.Fatal(err)
+			}
+			if count := countLogs(entries); count != test.wantLogCount {
+				t.Fatalf("invocation log count = %d, want %d", count, test.wantLogCount)
+			}
+			if test.wantLog != "" {
+				assertInvocationLogContains(t, logDirectory, test.wantLog)
+			}
+		})
+	}
+}
+
 func TestRunCLIInvalidPlainValueShowsCommandUsageAndKeepsLog(t *testing.T) {
 	logDirectory := invocationTestLogDirectory(t)
 	for _, command := range []string{"refresh", "update"} {
@@ -184,6 +245,19 @@ func TestRunCLIHelpSkipsPersistentLogging(t *testing.T) {
 		{name: "update plain option", args: []string{"update", "--plain", "--help"}, want: "-p, --plain"},
 		{name: "sync plain option", args: []string{"sync", "--plain", "--help"}, want: "-p, --plain"},
 		{name: "quiet help", args: []string{"--quiet", "help", "sync"}, want: "Usage: podsync sync"},
+	}
+	for _, command := range []string{"refresh", "update", "status", "verify", "sync"} {
+		for _, spelling := range helpOptionSpellings() {
+			tests = append(tests, struct {
+				name string
+				args []string
+				want string
+			}{
+				name: command + " help spelling " + spelling + " ends required-value validation",
+				args: []string{command, spelling, "-d", "-q", "--"},
+				want: "Usage: podsync " + command,
+			})
+		}
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -291,8 +365,8 @@ func TestRunCLIArgumentErrorsKeepDiagnosticsAndPersistentLogs(t *testing.T) {
 		{name: "missing required config", args: []string{"validate-device-config"}, wantStderr: "--config is required"},
 		{name: "missing option value", args: []string{"sync", "--device-root", "--"}, wantStderr: "flag needs an argument: --device-root"},
 		{name: "invalid command option", args: []string{"sync", "--not-a-real-option"}, wantStderr: "flag provided but not defined"},
-		{name: "help token consumed as invalid value", args: []string{"sync", "--max-download-mib", "--help"}, wantStdout: "invalid value"},
-		{name: "help token after option terminator", args: []string{"sync", "--device-root", "--", "--help"}, wantStdout: "flag needs an argument: --device-root"},
+		{name: "help token consumed as invalid value", args: []string{"sync", "--max-download-mib", "--help"}, wantStderr: "invalid value"},
+		{name: "help token after option terminator", args: []string{"sync", "--device-root", "--", "--help"}, wantStderr: "flag needs an argument: --device-root"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

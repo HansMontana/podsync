@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 
@@ -195,6 +196,7 @@ func newCommandFlagSet(command string, settings hostconfig.Config) (commandFlagS
 	case "verify":
 		result.flags = newFlagSet(command, "Usage: podsync verify [options]")
 		result.deviceRoot = result.flags.StringOption("device-root", "d", settings.Device.Root, "`PATH` mounted iPod root (auto-detected if omitted)")
+		result.plain = result.flags.BoolOption("plain", "p", false, "use append-only diagnostics without inline progress or terminal styling")
 	case "sync":
 		result.flags = newFlagSet(command, "Usage: podsync sync [options]")
 		result.deviceRoot = result.flags.StringOption("device-root", "d", settings.Device.Root, "`PATH` mounted iPod root (auto-detected if omitted)")
@@ -210,6 +212,67 @@ func newCommandFlagSet(command string, settings hostconfig.Config) (commandFlagS
 	}
 	result.flags.description, _ = commandDescription(command)
 	return result, true
+}
+
+func optionFlagParts(arg string) (name, value string, hasValue, ok bool) {
+	name, value, hasValue = strings.Cut(arg, "=")
+	if strings.HasPrefix(name, "--") {
+		name = strings.TrimPrefix(name, "--")
+	} else if strings.HasPrefix(name, "-") {
+		name = strings.TrimPrefix(name, "-")
+	} else {
+		return "", "", false, false
+	}
+	if name == "" || strings.HasPrefix(name, "-") {
+		return "", "", false, false
+	}
+	return name, value, hasValue, true
+}
+
+func registeredOption(flags *flag.FlagSet, arg string) (*flag.Flag, string, bool) {
+	if flags == nil {
+		return nil, "", false
+	}
+	name, value, hasValue, ok := optionFlagParts(arg)
+	if !ok {
+		return nil, "", false
+	}
+	return flags.Lookup(name), value, hasValue
+}
+
+func flagTakesValue(item *flag.Flag) bool {
+	if item == nil {
+		return false
+	}
+	boolean, ok := item.Value.(interface{ IsBoolFlag() bool })
+	return !ok || !boolean.IsBoolFlag()
+}
+
+func commandParsingState(command string, args []string) (active, needsValue bool) {
+	set, ok := newCommandFlagSet(command, hostconfig.Config{})
+	if !ok {
+		return false, false
+	}
+	help, err := set.parse(args, io.Discard)
+	if err == nil {
+		return !help && set.flags.NArg() == 0, false
+	}
+	if len(args) == 0 {
+		return false, false
+	}
+	last, _, hasValue := registeredOption(set.flags.FlagSet, args[len(args)-1])
+	if last == nil || hasValue || !flagTakesValue(last) {
+		return false, false
+	}
+
+	// A valid probe distinguishes a dangling final value flag from an earlier parse error.
+	probeArgs := append(append([]string(nil), args...), "0")
+	probe, _ := newCommandFlagSet(command, hostconfig.Config{})
+	help, err = probe.parse(probeArgs, io.Discard)
+	if err != nil || help || probe.flags.NArg() != 0 {
+		return false, false
+	}
+	return true, true
 }
 
 func (set commandFlagSet) parse(args []string, helpOutput io.Writer) (bool, error) {
@@ -373,49 +436,37 @@ func parseFlags(flags *commandFlags, args []string) (bool, error) {
 }
 
 func parseFlagsWithHelpOutput(flags *commandFlags, args []string, helpOutput io.Writer) (bool, error) {
-	for _, arg := range args {
-		if arg == "-h" || arg == "--help" {
-			flags.SetOutput(helpOutput)
-			break
-		}
+	diagnosticOutput := flags.Output()
+	var output bytes.Buffer
+	flags.SetOutput(&output)
+	defer flags.SetOutput(diagnosticOutput)
+
+	// The delimiter is never a value, even for an option requiring one.
+	// Parsing its prefix also respects earlier help, errors and positionals.
+	delimiter := slices.Index(args, "--")
+	parseArgs := args
+	if delimiter >= 0 {
+		parseArgs = args[:delimiter]
 	}
-	if err := validateRequiredFlagValues(flags.FlagSet, args); err != nil {
-		fmt.Fprintln(flags.Output(), err)
-		return false, err
-	}
-	err := flags.Parse(args)
+	err := flags.Parse(parseArgs)
 	if errors.Is(err, flag.ErrHelp) {
+		_, _ = io.Copy(helpOutput, &output)
 		return true, nil
 	}
-	if err == nil && flags.NArg() > 0 {
+
+	if delimiter >= 0 && err != nil && len(parseArgs) > 0 {
+		last := parseArgs[len(parseArgs)-1]
+		item, _, hasValue := registeredOption(flags.FlagSet, last)
+		if item != nil && !hasValue && flagTakesValue(item) && err.Error() == "flag needs an argument: -"+item.Name {
+			// Preserve the original spelling in the existing delimiter diagnostic.
+			err = fmt.Errorf("flag needs an argument: %s", last)
+			output.Reset()
+			fmt.Fprintln(&output, err)
+		}
+	}
+	_, _ = io.Copy(diagnosticOutput, &output)
+	if err == nil && (flags.NArg() > 0 || delimiter >= 0 && delimiter+1 < len(args)) {
 		return false, fmt.Errorf("unexpected argument")
 	}
 	return false, err
-}
-
-func validateRequiredFlagValues(flags *flag.FlagSet, args []string) error {
-	for index := 0; index < len(args); index++ {
-		arg := args[index]
-		if arg == "--" {
-			break
-		}
-		if !strings.HasPrefix(arg, "-") || arg == "-" || strings.Contains(arg, "=") {
-			continue
-		}
-		name := strings.TrimLeft(arg, "-")
-		item := flags.Lookup(name)
-		if item == nil {
-			continue
-		}
-		if boolean, ok := item.Value.(interface{ IsBoolFlag() bool }); ok && boolean.IsBoolFlag() {
-			continue
-		}
-		if index+1 < len(args) {
-			if args[index+1] == "--" {
-				return fmt.Errorf("flag needs an argument: %s", arg)
-			}
-			index++
-		}
-	}
-	return nil
 }

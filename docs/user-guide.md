@@ -111,7 +111,7 @@ Long options use two dashes. The short forms are:
 | `-e` | `--extract-video-audio` | Extract audio from video responses |
 | `-c` | `--config` | Input file for config validation/installation commands |
 | `-q` | `--quiet` | Suppress podsync diagnostics and progress on stderr; preserve explicit stdout output |
-| `-p` | `--plain` | `refresh`, `update`, and normal `sync`: use append-only output without animation or styling |
+| `-p` | `--plain` | `refresh`, `update`, `sync`, and `verify`: use append-only output without animation or styling |
 
 ## Automation
 
@@ -130,20 +130,23 @@ rather than treating the failure as an empty feed.
 
 ## Diagnostics and Terminal Output
 
-`podsync refresh`, `podsync update`, and normal `podsync sync` automatically use
+`podsync refresh`, `podsync update`, normal `podsync sync`, and standalone
+`podsync verify` automatically use
 an inline progress display when stderr is attached to a suitable terminal,
 `TERM` is not empty or `dumb`, and persistent logging is available. Refresh
 summarizes feed requests and catalog application; update summarizes feed
 refresh, episode preparation, copies, and verification; standalone sync
-summarizes selection, preparation, transfer batches, and device-file changes.
+summarizes selection, preparation, transfer batches, and device-file changes;
+verify reports managed-file checks and the last checked path.
 Completed operations remain in terminal scrollback, followed by a
 command-specific final summary and the diagnostic log path. `sync --dry-run`
 stays append-only so its cleanup and Trash paths remain visible.
 
 When output is redirected or podsync runs non-interactively, such as under
 systemd, diagnostics are printed as plain, append-only lines. Use
-`podsync refresh --plain`, `podsync update --plain`, or `podsync sync --plain`
-(or `-p`) to select this output on an interactive terminal too. Set `NO_COLOR`
+`podsync refresh --plain`, `podsync update --plain`, `podsync sync --plain`, or
+`podsync verify --plain` (or `-p`) to select this output on an interactive
+terminal too. Set `NO_COLOR`
 to disable color while keeping the live display.
 
 The global `--quiet` (or `-q`) option suppresses diagnostics and progress on

@@ -3,9 +3,12 @@ package main
 import (
 	"context"
 	"fmt"
+	"time"
 
+	"github.com/HansMontana/podsync/internal/adapters/logging"
 	"github.com/HansMontana/podsync/internal/adapters/media"
 	"github.com/HansMontana/podsync/internal/adapters/rockbox"
+	applicationdevice "github.com/HansMontana/podsync/internal/application/device"
 )
 
 func status(ctx context.Context, args []string) error {
@@ -66,20 +69,70 @@ func status(ctx context.Context, args []string) error {
 }
 
 func verify(ctx context.Context, args []string) error {
+	interactiveCandidate := commandInteractive()
+	rendererStarted := false
+	if interactiveCandidate {
+		defer func() {
+			if !rendererStarted {
+				setCommandOutputMode(logging.OutputMirror)
+				setCommandInteractive(false)
+			}
+		}()
+	}
 	flags, _ := newCommandFlagSet("verify", hostConfigFromContext(ctx))
 	if help, err := flags.parse(args, nil); err != nil {
 		return err
 	} else if help {
 		return nil
 	}
-	verified, err := verifyDevice(*flags.deviceRoot)
-	if err != nil {
-		return err
+	plainOutput := commandPlain() || *flags.plain
+	run := func(runContext context.Context, progress *updateProgress) error {
+		var report applicationdevice.FileProgressFunc
+		if progress != nil {
+			report = progress.HandleFile
+		}
+		var deviceReady func(string)
+		if progress != nil {
+			deviceReady = progress.SetDeviceReady
+		}
+		verified, err := verifyDeviceWithProgress(runContext, *flags.deviceRoot, report, deviceReady)
+		if err != nil {
+			return err
+		}
+		commandLogger("verify").Info(fmt.Sprintf("Verified %d managed files", verified))
+		if progress != nil {
+			progress.SetVerifiedFiles(verified)
+		}
+		return nil
 	}
-	commandLogger("verify").Info(fmt.Sprintf("Verified %d managed files", verified))
-	return nil
+	// Standalone verification is read-only and should not skip device checks on cancellation.
+	if !interactiveCandidate || plainOutput || commandQuiet() {
+		return run(context.Background(), nil)
+	}
+	invocation := commandInvocation()
+	if invocation == nil || invocation.FileError() != nil {
+		if invocation != nil && invocation.FileError() != nil {
+			setCommandOutputMode(logging.OutputMirror)
+			setCommandInteractive(false)
+		}
+		return run(context.Background(), nil)
+	}
+	progressState := newVerifyProgress(time.Now(), invocation.Path())
+	progressState.SetStage("Discovering device")
+	renderer, err := startUpdateRenderer(progressState)
+	if err != nil {
+		setCommandOutputMode(logging.OutputMirror)
+		setCommandInteractive(false)
+		commandLogger("verify").Warn("Terminal progress unavailable: " + err.Error())
+		return run(context.Background(), nil)
+	}
+	setCommandOutputMode(logging.OutputFileOnly)
+	rendererStarted = true
+	return runWithRenderer(ctx, progressState, renderer, invocation, invocation.FileFailure(), func(context.Context) error {
+		return run(context.Background(), progressState)
+	})
 }
 
 func verifyDevice(deviceRoot string) (int, error) {
-	return verifyDeviceWithProgress(context.Background(), deviceRoot, nil)
+	return verifyDeviceWithProgress(context.Background(), deviceRoot, nil, nil)
 }

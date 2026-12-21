@@ -186,18 +186,7 @@ func printHelpWithoutInvocationLog(args []string, settings hostconfig.Config) bo
 		return false
 	}
 
-	// A help token only triggers a side-effect-free parse preflight. The
-	// parser's successful help result, not the token itself, skips logging.
-	hasHelpOption := false
-	for _, arg := range args[1:] {
-		if arg == "-h" || arg == "--help" {
-			hasHelpOption = true
-			break
-		}
-	}
-	if !hasHelpOption {
-		return false
-	}
+	// Only the command parser's successful help result skips logging.
 	flags, knownCommand := newCommandFlagSet(args[0], settings)
 	if !knownCommand {
 		return false
@@ -221,53 +210,70 @@ func parseOutputOptions(args []string) ([]string, commandOutputOptions, error) {
 	var options commandOutputOptions
 	var optionErr error
 	command := ""
+	var selectedFlags *commandFlags
 	commandIndex := -1
-	plainOptionsStopped := false
+	commandArgs := make([]string, 0, len(args))
+	commandParsingStopped := false
 	for index := 0; index < len(args); index++ {
 		arg := args[index]
 		if arg == "--" {
 			filtered = append(filtered, args[index:]...)
 			break
 		}
-		if consumesOptionValue(arg) {
-			filtered = append(filtered, arg)
-			if !strings.Contains(arg, "=") && index+1 < len(args) && args[index+1] != "--" {
-				index++
-				filtered = append(filtered, args[index])
+
+		if selectedFlags != nil && index > commandIndex && !commandParsingStopped {
+			active, needsValue := commandParsingState(command, commandArgs)
+			if !active {
+				commandParsingStopped = true
+			} else if needsValue {
+				commandArgs = append(commandArgs, arg)
+				filtered = append(filtered, arg)
+				continue
 			}
-			continue
 		}
-		if command == "" && !strings.HasPrefix(arg, "-") {
-			command = arg
-			commandIndex = index
-		} else if commandIndex >= 0 && index > commandIndex && (arg == "-h" || arg == "--help" || arg == "-" || !strings.HasPrefix(arg, "-")) {
-			plainOptionsStopped = true
-		}
+
 		value, matched, err := outputBooleanOption(arg, "--quiet", "-q")
 		if matched {
 			if err != nil {
 				if optionErr == nil {
 					optionErr = fmt.Errorf("invalid value for --quiet: %w", err)
 				}
+				commandParsingStopped = true
 				continue
 			}
 			options.Quiet = value
 			continue
 		}
-		if !plainOptionsStopped && (command == "refresh" || command == "update" || command == "sync") {
-			value, matched, err = outputBooleanOption(arg, "--plain", "-p", "-plain")
+
+		selectedCommand := false
+		if selectedFlags == nil && len(filtered) == 0 && !strings.HasPrefix(arg, "-") {
+			command = commandName([]string{arg})
+			if flagSet, ok := newCommandFlagSet(command, hostconfig.Config{}); ok {
+				selectedFlags = flagSet.flags
+				commandIndex = index
+				commandParsingStopped = optionErr != nil
+				selectedCommand = true
+			}
+		}
+		if !selectedCommand && !commandParsingStopped && selectedFlags != nil && selectedFlags.Lookup("plain") != nil {
+			value, matched, err = outputBooleanOption(arg, "--plain", "-p", "-plain", "--p")
 			if matched {
 				if err != nil {
 					if optionErr == nil {
 						optionErr = fmt.Errorf("invalid value for --plain: %w", err)
 					}
+					commandParsingStopped = true
 					continue
 				}
 				options.Plain = value
+				commandArgs = append(commandArgs, arg)
 				continue
 			}
 		}
 		filtered = append(filtered, arg)
+		if selectedFlags != nil && index > commandIndex && !commandParsingStopped {
+			commandArgs = append(commandArgs, arg)
+		}
 	}
 	return filtered, options, optionErr
 }
@@ -283,21 +289,6 @@ func outputBooleanOption(arg, long, short string, aliases ...string) (bool, bool
 		}
 	}
 	return false, false, nil
-}
-
-func consumesOptionValue(arg string) bool {
-	if strings.Contains(arg, "=") {
-		return false
-	}
-	switch arg {
-	case "--config", "-config", "-c",
-		"--device-root", "-device-root", "-d",
-		"--temp-dir", "-temp-dir", "-T",
-		"--max-download-mib", "-max-download-mib", "-m":
-		return true
-	default:
-		return false
-	}
 }
 
 func commandName(args []string) string {
@@ -323,26 +314,48 @@ func invocationDeviceRoots(args []string, settings hostconfig.Config) ([]string,
 	if settings.Device.Root != "" {
 		roots = append(roots, settings.Device.Root)
 	}
-	for index := 0; index < len(args); index++ {
-		arg := args[index]
-		if arg == "--" {
-			break
-		}
-		if consumesOptionValue(arg) {
-			if arg == "-d" || arg == "--device-root" || arg == "-device-root" {
-				if index+1 < len(args) && args[index+1] != "--" {
-					roots = append(roots, args[index+1])
+	commandFlags, knownCommand := newCommandFlagSet(commandName(args), settings)
+	if knownCommand {
+		command := commandName(args)
+		commandArgs := make([]string, 0, len(args)-1)
+		for index := 1; index < len(args); index++ {
+			arg := args[index]
+			if arg == "--" {
+				break
+			}
+			active, needsValue := commandParsingState(command, commandArgs)
+			if !active {
+				break
+			}
+			if needsValue {
+				if len(commandArgs) > 0 {
+					last, _, hasValue := registeredOption(commandFlags.flags.FlagSet, commandArgs[len(commandArgs)-1])
+					if last != nil && !hasValue {
+						name := last.Name
+						if target, alias := commandFlags.flags.aliases[name]; alias {
+							name = target
+						}
+						if name == "device-root" {
+							roots = append(roots, arg)
+						}
+					}
 				}
+				commandArgs = append(commandArgs, arg)
+				continue
 			}
-			if index+1 < len(args) && args[index+1] != "--" {
-				index++
+			item, value, hasValue := registeredOption(commandFlags.flags.FlagSet, arg)
+			if item != nil {
+				name := item.Name
+				if target, alias := commandFlags.flags.aliases[name]; alias {
+					name = target
+				}
+				if name == "device-root" && hasValue {
+					roots = append(roots, value)
+				}
+				commandArgs = append(commandArgs, arg)
+				continue
 			}
-			continue
-		}
-		for _, prefix := range []string{"--device-root=", "-device-root=", "-d="} {
-			if strings.HasPrefix(arg, prefix) {
-				roots = append(roots, strings.TrimPrefix(arg, prefix))
-			}
+			commandArgs = append(commandArgs, arg)
 		}
 	}
 	potential, err := invocationPotentialDeviceRoots()
@@ -391,17 +404,17 @@ func commandUsesHostConfig(args []string) bool {
 	if len(args) == 0 {
 		return false
 	}
-	for _, arg := range args {
-		if arg == "-h" || arg == "--help" {
-			return false
-		}
-	}
 	switch args[0] {
 	case "validate-device-config", "validate-host-config", "install-host-config":
 		return false
 	case "install-device-config", "refresh", "update", "status", "verify", "sync":
-		return true
 	default:
 		return false
 	}
+	flags, knownCommand := newCommandFlagSet(args[0], hostconfig.Config{})
+	if !knownCommand {
+		return false
+	}
+	help, _ := flags.parse(args[1:], io.Discard)
+	return !help
 }

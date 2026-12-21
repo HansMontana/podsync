@@ -125,12 +125,14 @@ func (progress *updateProgress) HandleFile(event applicationdevice.FileProgress)
 		}
 	}
 	if event.Phase == "verify" {
+		progress.snapshot.VerificationObserved = true
 		progress.snapshot.VerificationTotal = event.Total
 		progress.snapshot.VerificationCompleted = event.Completed
 		progress.snapshot.VerifiedFiles = event.Completed
-		progress.snapshot.CurrentVerification = logging.SanitizeDiagnostic(event.Relative)
-		if event.Total > 0 && event.Completed >= event.Total {
-			progress.snapshot.VerificationComplete = true
+		if event.Err != nil {
+			progress.snapshot.VerificationFailedPath = logging.SanitizeDiagnostic(event.Relative)
+		} else if event.Relative != "" && event.Completed > 0 {
+			progress.snapshot.CurrentVerification = logging.SanitizeDiagnostic(event.Relative)
 		}
 	}
 	progress.recalculateFileProgressLocked()
