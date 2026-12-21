@@ -142,6 +142,53 @@ func TestRunCLIQuietPreservesExplicitStdoutAndPersistentLog(t *testing.T) {
 	}
 }
 
+func TestRunCLIQuietRemainsGlobalAroundCommandOptionErrors(t *testing.T) {
+	tests := []struct {
+		name         string
+		args         []string
+		wantCode     int
+		wantStdout   string
+		wantLogCount int
+		wantLog      string
+	}{
+		{
+			name:     "positional stops command option parsing",
+			args:     []string{"verify", "unexpected", "--d", "--quiet"},
+			wantCode: 1, wantLogCount: 1, wantLog: "Command failed: unexpected argument",
+		},
+		{
+			name:     "unregistered option does not consume quiet",
+			args:     []string{"verify", "--c", "--quiet"},
+			wantCode: 1, wantLogCount: 1, wantLog: "flag provided but not defined: -c",
+		},
+		{
+			name:       "registered root preserves plain-looking value for successful help",
+			args:       []string{"verify", "--d", "--plain", "--help"},
+			wantStdout: "Usage: podsync verify", wantLogCount: 0,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			logDirectory := invocationTestLogDirectory(t)
+			code, stdout, stderr := runCLIWithCapturedStreams(t, test.args)
+			if code != test.wantCode || !strings.Contains(stdout, test.wantStdout) || stderr != "" {
+				t.Fatalf("runCLI(%v) = %d/%q/%q; want code %d, stdout containing %q, quiet stderr", test.args, code, stdout, stderr, test.wantCode, test.wantStdout)
+			}
+			entries, err := os.ReadDir(logDirectory)
+			if err != nil && !(test.wantLogCount == 0 && errors.Is(err, os.ErrNotExist)) {
+				t.Fatal(err)
+			}
+			if count := countLogs(entries); count != test.wantLogCount {
+				t.Fatalf("invocation log count = %d, want %d", count, test.wantLogCount)
+			}
+			if test.wantLog != "" {
+				assertInvocationLogContains(t, logDirectory, test.wantLog)
+			}
+		})
+	}
+}
+
 func TestRunCLIInvalidPlainValueShowsCommandUsageAndKeepsLog(t *testing.T) {
 	logDirectory := invocationTestLogDirectory(t)
 	for _, command := range []string{"refresh", "update"} {

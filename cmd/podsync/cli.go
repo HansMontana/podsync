@@ -213,6 +213,40 @@ func newCommandFlagSet(command string, settings hostconfig.Config) (commandFlagS
 	return result, true
 }
 
+func optionFlagParts(arg string) (name, value string, hasValue, ok bool) {
+	name, value, hasValue = strings.Cut(arg, "=")
+	if strings.HasPrefix(name, "--") {
+		name = strings.TrimPrefix(name, "--")
+	} else if strings.HasPrefix(name, "-") {
+		name = strings.TrimPrefix(name, "-")
+	} else {
+		return "", "", false, false
+	}
+	if name == "" || strings.HasPrefix(name, "-") {
+		return "", "", false, false
+	}
+	return name, value, hasValue, true
+}
+
+func registeredOption(flags *flag.FlagSet, arg string) (*flag.Flag, string, bool) {
+	if flags == nil {
+		return nil, "", false
+	}
+	name, value, hasValue, ok := optionFlagParts(arg)
+	if !ok {
+		return nil, "", false
+	}
+	return flags.Lookup(name), value, hasValue
+}
+
+func flagTakesValue(item *flag.Flag) bool {
+	if item == nil {
+		return false
+	}
+	boolean, ok := item.Value.(interface{ IsBoolFlag() bool })
+	return !ok || !boolean.IsBoolFlag()
+}
+
 func (set commandFlagSet) parse(args []string, helpOutput io.Writer) (bool, error) {
 	if helpOutput == nil {
 		return parseFlags(set.flags, args)
@@ -403,12 +437,8 @@ func validateRequiredFlagValues(flags *flag.FlagSet, args []string) error {
 		if !strings.HasPrefix(arg, "-") || arg == "-" || strings.Contains(arg, "=") {
 			continue
 		}
-		name := strings.TrimLeft(arg, "-")
-		item := flags.Lookup(name)
-		if item == nil {
-			continue
-		}
-		if boolean, ok := item.Value.(interface{ IsBoolFlag() bool }); ok && boolean.IsBoolFlag() {
+		item, _, hasValue := registeredOption(flags, arg)
+		if item == nil || hasValue || !flagTakesValue(item) {
 			continue
 		}
 		if index+1 < len(args) {

@@ -220,29 +220,31 @@ func parseOutputOptions(args []string) ([]string, commandOutputOptions, error) {
 	filtered := make([]string, 0, len(args))
 	var options commandOutputOptions
 	var optionErr error
-	command := ""
+	var selectedFlags *commandFlags
 	commandIndex := -1
-	plainOptionsStopped := false
+	commandParsingStopped := false
 	for index := 0; index < len(args); index++ {
 		arg := args[index]
 		if arg == "--" {
 			filtered = append(filtered, args[index:]...)
 			break
 		}
-		if consumesOptionValue(arg) {
-			filtered = append(filtered, arg)
-			if !strings.Contains(arg, "=") && index+1 < len(args) && args[index+1] != "--" {
-				index++
-				filtered = append(filtered, args[index])
+
+		if selectedFlags != nil && index > commandIndex && !commandParsingStopped {
+			item, _, hasValue := registeredOption(selectedFlags.FlagSet, arg)
+			if item != nil && !hasValue && flagTakesValue(item) {
+				filtered = append(filtered, arg)
+				if index+1 < len(args) && args[index+1] != "--" {
+					index++
+					filtered = append(filtered, args[index])
+				}
+				continue
 			}
-			continue
+			if arg == "-h" || arg == "--help" || arg == "-" || !strings.HasPrefix(arg, "-") {
+				commandParsingStopped = true
+			}
 		}
-		if command == "" && !strings.HasPrefix(arg, "-") {
-			command = arg
-			commandIndex = index
-		} else if commandIndex >= 0 && index > commandIndex && (arg == "-h" || arg == "--help" || arg == "-" || !strings.HasPrefix(arg, "-")) {
-			plainOptionsStopped = true
-		}
+
 		value, matched, err := outputBooleanOption(arg, "--quiet", "-q")
 		if matched {
 			if err != nil {
@@ -254,7 +256,15 @@ func parseOutputOptions(args []string) ([]string, commandOutputOptions, error) {
 			options.Quiet = value
 			continue
 		}
-		if !plainOptionsStopped && (command == "refresh" || command == "update" || command == "sync" || command == "verify") {
+
+		if selectedFlags == nil && len(filtered) == 0 && !strings.HasPrefix(arg, "-") {
+			command := commandName([]string{arg})
+			if flagSet, ok := newCommandFlagSet(command, hostconfig.Config{}); ok {
+				selectedFlags = flagSet.flags
+				commandIndex = index
+			}
+		}
+		if !commandParsingStopped && selectedFlags != nil && selectedFlags.Lookup("plain") != nil {
 			value, matched, err = outputBooleanOption(arg, "--plain", "-p", "-plain", "--p")
 			if matched {
 				if err != nil {
@@ -285,29 +295,6 @@ func outputBooleanOption(arg, long, short string, aliases ...string) (bool, bool
 	return false, false, nil
 }
 
-func consumesOptionValue(arg string) bool {
-	if strings.Contains(arg, "=") {
-		return false
-	}
-	name := arg
-	if strings.HasPrefix(name, "--") {
-		name = strings.TrimPrefix(name, "--")
-	} else if strings.HasPrefix(name, "-") {
-		name = strings.TrimPrefix(name, "-")
-	} else {
-		return false
-	}
-	switch name {
-	case "config", "c",
-		"device-root", "d",
-		"temp-dir", "T",
-		"max-download-mib", "m":
-		return true
-	default:
-		return false
-	}
-}
-
 func commandName(args []string) string {
 	if len(args) == 0 {
 		return "help"
@@ -331,26 +318,32 @@ func invocationDeviceRoots(args []string, settings hostconfig.Config) ([]string,
 	if settings.Device.Root != "" {
 		roots = append(roots, settings.Device.Root)
 	}
-	for index := 0; index < len(args); index++ {
-		arg := args[index]
-		if arg == "--" {
-			break
-		}
-		if consumesOptionValue(arg) {
-			if arg == "-d" || arg == "--device-root" || arg == "-device-root" {
-				if index+1 < len(args) && args[index+1] != "--" {
-					roots = append(roots, args[index+1])
+	commandFlags, knownCommand := newCommandFlagSet(commandName(args), settings)
+	if knownCommand {
+		for index := 1; index < len(args); index++ {
+			arg := args[index]
+			if arg == "--" {
+				break
+			}
+			item, value, hasValue := registeredOption(commandFlags.flags.FlagSet, arg)
+			if item != nil {
+				name := item.Name
+				if target, alias := commandFlags.flags.aliases[name]; alias {
+					name = target
 				}
+				if name == "device-root" {
+					if hasValue {
+						roots = append(roots, value)
+					} else if flagTakesValue(item) && index+1 < len(args) && args[index+1] != "--" {
+						roots = append(roots, args[index+1])
+					}
+				}
+				if flagTakesValue(item) && !hasValue && index+1 < len(args) && args[index+1] != "--" {
+					index++
+				}
+				continue
 			}
-			if index+1 < len(args) && args[index+1] != "--" {
-				index++
-			}
-			continue
-		}
-		for _, prefix := range []string{"--device-root=", "-device-root=", "-d="} {
-			if strings.HasPrefix(arg, prefix) {
-				roots = append(roots, strings.TrimPrefix(arg, prefix))
-			}
+			break
 		}
 	}
 	potential, err := invocationPotentialDeviceRoots()

@@ -105,8 +105,9 @@ func verify(ctx context.Context, args []string) error {
 		}
 		return nil
 	}
+	// Standalone verification is read-only and should not skip device checks on cancellation.
 	if !interactiveCandidate || plainOutput || commandQuiet() {
-		return run(ctx, nil)
+		return run(context.Background(), nil)
 	}
 	invocation := commandInvocation()
 	if invocation == nil || invocation.FileError() != nil {
@@ -114,7 +115,7 @@ func verify(ctx context.Context, args []string) error {
 			setCommandOutputMode(logging.OutputMirror)
 			setCommandInteractive(false)
 		}
-		return run(ctx, nil)
+		return run(context.Background(), nil)
 	}
 	progressState := newVerifyProgress(time.Now(), invocation.Path())
 	progressState.SetStage("Discovering device")
@@ -123,15 +124,11 @@ func verify(ctx context.Context, args []string) error {
 		setCommandOutputMode(logging.OutputMirror)
 		setCommandInteractive(false)
 		commandLogger("verify").Warn("Terminal progress unavailable: " + err.Error())
-		return run(ctx, nil)
+		return run(context.Background(), nil)
 	}
 	setCommandOutputMode(logging.OutputFileOnly)
 	rendererStarted = true
-	return runWithRenderer(ctx, progressState, renderer, invocation, invocation.FileFailure(), func(runContext context.Context) error {
-		return run(runContext, progressState)
+	return runWithRenderer(ctx, progressState, renderer, invocation, invocation.FileFailure(), func(context.Context) error {
+		return run(context.Background(), progressState)
 	})
-}
-
-func verifyDevice(deviceRoot string) (int, error) {
-	return verifyDeviceWithProgress(context.Background(), deviceRoot, nil, nil)
 }

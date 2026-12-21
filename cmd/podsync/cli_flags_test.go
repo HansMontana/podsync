@@ -150,6 +150,17 @@ func TestOutputOptionsParseAliasesPlacementAndPrecedence(t *testing.T) {
 		{name: "verify help stops plain preprocessing", args: []string{"verify", "--help", "-plain=maybe"}, wantArgs: []string{"verify", "--help", "-plain=maybe"}},
 		{name: "verify positional stops plain preprocessing", args: []string{"verify", "unexpected", "-plain=maybe"}, wantArgs: []string{"verify", "unexpected", "-plain=maybe"}},
 		{name: "verify option value resembling quiet", args: []string{"verify", "--device-root", "--quiet"}, wantArgs: []string{"verify", "--device-root", "--quiet"}},
+		{name: "verify registered alias consumes quiet-looking value", args: []string{"verify", "--d", "--quiet"}, wantArgs: []string{"verify", "--d", "--quiet"}},
+		{name: "unknown command does not consume option-looking values", args: []string{"unknown", "--device-root", "--quiet"}, wantArgs: []string{"unknown", "--device-root"}, wantQuiet: true},
+		{name: "verify unexpected argument leaves quiet global", args: []string{"verify", "unexpected", "--d", "--quiet"}, wantArgs: []string{"verify", "unexpected", "--d"}, wantQuiet: true},
+		{name: "verify unregistered config does not consume quiet", args: []string{"verify", "--c", "--quiet"}, wantArgs: []string{"verify", "--c"}, wantQuiet: true},
+		{name: "verify root value resembling plain", args: []string{"verify", "--d", "--plain", "--help"}, wantArgs: []string{"verify", "--d", "--plain", "--help"}},
+		{name: "lone hyphen stops command option values but quiet remains global", args: []string{"verify", "-", "--d", "--quiet"}, wantArgs: []string{"verify", "-", "--d"}, wantQuiet: true},
+		{name: "help stops command option values but quiet remains global", args: []string{"verify", "--help", "--d", "--quiet"}, wantArgs: []string{"verify", "--help", "--d"}, wantQuiet: true},
+		{name: "update temp dir value resembling plain", args: []string{"update", "--temp-dir", "--plain", "--help"}, wantArgs: []string{"update", "--temp-dir", "--plain", "--help"}},
+		{name: "sync max download value resembling plain", args: []string{"sync", "--max-download-mib", "--plain", "--help"}, wantArgs: []string{"sync", "--max-download-mib", "--plain", "--help"}},
+		{name: "refresh root value resembling plain", args: []string{"refresh", "--device-root", "--plain", "--help"}, wantArgs: []string{"refresh", "--device-root", "--plain", "--help"}},
+		{name: "unregistered temp dir does not consume plain", args: []string{"verify", "--temp-dir", "--plain"}, wantArgs: []string{"verify", "--temp-dir"}, wantPlain: true},
 		{name: "verify delimiter preserves following output options", args: []string{"verify", "--", "-q", "-p"}, wantArgs: []string{"verify", "--", "-q", "-p"}},
 		{name: "refresh quiet overrides plain", args: []string{"refresh", "--plain", "--quiet"}, wantArgs: []string{"refresh"}, wantQuiet: true, wantPlain: true},
 		{name: "refresh invalid plain value", args: []string{"refresh", "--plain=maybe"}, wantArgs: []string{"refresh"}, wantErr: true},
@@ -209,34 +220,6 @@ func TestOutputPlainAcceptedSpellingsAndLastOptionWins(t *testing.T) {
 	}
 }
 
-func TestOutputOptionPreprocessingConsumesEveryValueFlagSpelling(t *testing.T) {
-	for _, option := range []string{
-		"-config", "--config", "-c", "--c",
-		"-device-root", "--device-root", "-d", "--d",
-		"-temp-dir", "--temp-dir", "-T", "--T",
-		"-max-download-mib", "--max-download-mib", "-m", "--m",
-	} {
-		t.Run(option, func(t *testing.T) {
-			args := []string{"verify", option, "--plain", "--help"}
-			got, options, err := parseOutputOptions(args)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !slices.Equal(got, args) || options.Plain {
-				t.Fatalf("preprocessing = %v, plain=%v; want unchanged args and --plain as value", got, options.Plain)
-			}
-		})
-	}
-
-	got, options, err := parseOutputOptions([]string{"verify", "---d", "--plain"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !slices.Equal(got, []string{"verify", "---d"}) || !options.Plain {
-		t.Fatalf("unsupported triple-dash spelling consumed or hid --plain: args=%v plain=%v", got, options.Plain)
-	}
-}
-
 func TestParseFlagsRejectsDelimiterAsRequiredOptionValue(t *testing.T) {
 	for _, option := range []string{"-d", "--device-root"} {
 		t.Run(option, func(t *testing.T) {
@@ -255,6 +238,7 @@ func TestParseFlagsRejectsDelimiterAsRequiredOptionValue(t *testing.T) {
 func TestInvocationDeviceRootsParsesAliasesWithoutReadingOptionValuesAsRoots(t *testing.T) {
 	for _, args := range [][]string{
 		{"update", "-d", "/synthetic/ipod"},
+		{"update", "--d", "/synthetic/ipod"},
 		{"update", "--device-root=/synthetic/ipod"},
 		{"update", "-d=/synthetic/ipod"},
 		{"update", "--config", "-d"},
@@ -278,5 +262,29 @@ func TestInvocationDeviceRootsParsesAliasesWithoutReadingOptionValuesAsRoots(t *
 		if args[len(args)-1] != "-d" && !containsRoot {
 			t.Fatalf("selected device root missing from %v", roots)
 		}
+	}
+}
+
+func TestInvocationDeviceRootsUsesSelectedCommandAndParsingBoundary(t *testing.T) {
+	tests := []struct {
+		name     string
+		args     []string
+		wantRoot bool
+	}{
+		{name: "recognized device root", args: []string{"verify", "--d", "/synthetic/ipod"}, wantRoot: true},
+		{name: "positional stops command options", args: []string{"verify", "unexpected", "--device-root", "/synthetic/ipod"}},
+		{name: "unknown command has no registered options", args: []string{"unknown", "--device-root", "/synthetic/ipod"}},
+		{name: "unknown option stops command parsing", args: []string{"verify", "--config", "--device-root", "/synthetic/ipod"}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			roots, err := invocationDeviceRoots(test.args, hostconfig.Config{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := slices.Contains(roots, "/synthetic/ipod"); got != test.wantRoot {
+				t.Fatalf("invocationDeviceRoots(%v) contains selected root = %v, want %v", test.args, got, test.wantRoot)
+			}
+		})
 	}
 }

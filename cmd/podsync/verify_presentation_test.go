@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -17,6 +18,7 @@ import (
 	applicationdevice "github.com/HansMontana/podsync/internal/application/device"
 	"github.com/HansMontana/podsync/internal/domain/curation"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/creack/pty"
 )
 
 func TestVerifyProgressKeepsCheckedAndFailedPathsDistinct(t *testing.T) {
@@ -181,7 +183,7 @@ func TestRunCLIVerifyInteractivePlainQuietAndHelp(t *testing.T) {
 	}
 }
 
-func TestInteractiveVerifyPreservesNonemptyProgressAndReadOnlyDevice(t *testing.T) {
+func TestInteractiveVerifyIgnoresCallerCancellationAndPreservesNonemptyManifest(t *testing.T) {
 	logDirectory := invocationTestLogDirectory(t)
 	deviceRoot := t.TempDir()
 	configPath := filepath.Join(t.TempDir(), "device.toml")
@@ -193,7 +195,9 @@ func TestInteractiveVerifyPreservesNonemptyProgressAndReadOnlyDevice(t *testing.
 	})
 	before := readDeviceTree(t, deviceRoot)
 
-	code, output := runCLIOnPTY(t, []string{"verify", "--device-root", deviceRoot})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	code, output := runVerifyWithContextOnPTY(t, ctx, deviceRoot, logDirectory)
 	if code != 0 {
 		t.Fatalf("interactive verify failed: %d\n%s", code, output)
 	}
@@ -208,9 +212,22 @@ func TestInteractiveVerifyPreservesNonemptyProgressAndReadOnlyDevice(t *testing.
 	if !reflect.DeepEqual(before, after) {
 		t.Fatalf("verify changed device files:\nbefore=%v\nafter=%v", before, after)
 	}
+
+	missing := "Podcasts/news/missing-043.mp3"
+	writeManagedFiles(t, deviceRoot, []string{relative, missing}, map[string][]byte{
+		relative: []byte("synthetic nonempty podcast audio"),
+	})
+	failureBefore := readDeviceTree(t, deviceRoot)
+	code, output = runVerifyWithContextOnPTY(t, ctx, deviceRoot, logDirectory)
+	if code != 1 || !strings.Contains(string(output), "managed file is missing") {
+		t.Fatalf("interactive verify hid a real error behind caller cancellation: %d\n%s", code, output)
+	}
+	if afterFailure := readDeviceTree(t, deviceRoot); !reflect.DeepEqual(failureBefore, afterFailure) {
+		t.Fatalf("failed interactive verify changed device files:\nbefore=%v\nafter=%v", failureBefore, afterFailure)
+	}
 }
 
-func TestVerifyCancellationStopsBeforeCheckingNonemptyManifest(t *testing.T) {
+func TestNoninteractiveVerifyIgnoresCallerCancellationAndChecksNonemptyManifest(t *testing.T) {
 	deviceRoot := t.TempDir()
 	configPath := filepath.Join(t.TempDir(), "device.toml")
 	writeDeviceConfigFixture(t, configPath, curation.Config{})
@@ -223,17 +240,34 @@ func TestVerifyCancellationStopsBeforeCheckingNonemptyManifest(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	restoreRuntime := setCommandRuntime(logging.New(io.Discard), io.Discard, false, nil, false)
+	var diagnostics bytes.Buffer
+	restoreRuntime := setCommandRuntime(logging.New(&diagnostics), io.Discard, false, nil, false)
 	restorePlain := setCommandPlain(false)
 	err := verify(ctx, []string{"--device-root", deviceRoot})
 	restorePlain()
 	restoreRuntime()
-	if !errors.Is(err, context.Canceled) {
-		t.Fatalf("verify() error = %v, want context cancellation", err)
+	if err != nil {
+		t.Fatalf("verify() returned an error for canceled caller context: %v", err)
+	}
+	if !strings.Contains(diagnostics.String(), "Verified 1 managed files") {
+		t.Fatalf("noninteractive verify did not check the nonempty manifest: %q", diagnostics.String())
 	}
 	after := readDeviceTree(t, deviceRoot)
 	if !reflect.DeepEqual(before, after) {
-		t.Fatalf("cancelled verify changed device files:\nbefore=%v\nafter=%v", before, after)
+		t.Fatalf("verify changed device files:\nbefore=%v\nafter=%v", before, after)
+	}
+
+	missing := "Podcasts/news/missing-043.mp3"
+	writeManagedFiles(t, deviceRoot, []string{relative, missing}, map[string][]byte{
+		relative: []byte("synthetic nonempty podcast audio"),
+	})
+	failureBefore := readDeviceTree(t, deviceRoot)
+	err = verify(ctx, []string{"--device-root", deviceRoot})
+	if err == nil || !strings.Contains(err.Error(), "managed file is missing") {
+		t.Fatalf("noninteractive verify hid a real error behind caller cancellation: %v", err)
+	}
+	if afterFailure := readDeviceTree(t, deviceRoot); !reflect.DeepEqual(failureBefore, afterFailure) {
+		t.Fatalf("failed noninteractive verify changed device files:\nbefore=%v\nafter=%v", failureBefore, afterFailure)
 	}
 }
 
@@ -325,6 +359,53 @@ func assertInvocationLogContains(t *testing.T, directory, want string) {
 		}
 	}
 	t.Fatalf("invocation logs do not contain %q", want)
+}
+
+func runVerifyWithContextOnPTY(t *testing.T, ctx context.Context, deviceRoot, logDirectory string) (int, []byte) {
+	t.Helper()
+	master, slave, err := pty.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer master.Close()
+	if err := pty.Setsize(master, &pty.Winsize{Rows: 32, Cols: 120}); err != nil {
+		_ = slave.Close()
+		t.Fatal(err)
+	}
+	reader := readPTYOutput(master)
+	previousStderr := os.Stderr
+	os.Stderr = slave
+	defer func() { os.Stderr = previousStderr }()
+	t.Setenv("TERM", "xterm-256color")
+	t.Setenv("LANG", "en_US.UTF-8")
+
+	started := time.Now()
+	invocation, err := logging.OpenInvocationLog(logging.InvocationOptions{
+		Directory: logDirectory, Command: "verify", Version: "test",
+		DeviceRoots: []string{deviceRoot}, Console: slave,
+		Mode: logging.OutputFileOnly, StartedAt: started,
+	})
+	if err != nil {
+		_ = slave.Close()
+		t.Fatal(err)
+	}
+	restoreRuntime := setCommandRuntime(invocation.Logger(), slave, false, invocation, true)
+	restorePlain := setCommandPlain(false)
+	defer restoreRuntime()
+	defer restorePlain()
+
+	err = verify(ctx, []string{"--device-root", deviceRoot})
+	outcome := "success"
+	if err != nil {
+		outcome = "failure"
+	}
+	if finishErr := invocation.Finish(outcome, time.Since(started)); finishErr != nil {
+		t.Errorf("finish invocation log: %v", finishErr)
+	}
+	if closeErr := slave.Close(); closeErr != nil {
+		t.Fatal(closeErr)
+	}
+	return commandExitCode(err), collectPTYOutput(t, reader)
 }
 
 func readDeviceTree(t *testing.T, root string) map[string]string {
