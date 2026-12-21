@@ -241,6 +241,11 @@ func TestRunCLIHelpSkipsPersistentLogging(t *testing.T) {
 		{name: "command option", args: []string{"sync", "--help"}, want: "Usage: podsync sync"},
 		{name: "single-dash plain command option", args: []string{"refresh", "-plain", "--help"}, want: "Usage: podsync refresh"},
 		{name: "valid option before command help", args: []string{"sync", "--device-root", "/unused", "--help"}, want: "Usage: podsync sync"},
+		{name: "verify help ends required-value validation after quiet preprocessing", args: []string{"verify", "--help", "-d", "-q", "--"}, want: "Usage: podsync verify"},
+		{name: "refresh help ends required-value validation after quiet preprocessing", args: []string{"refresh", "--help", "-d", "-q", "--"}, want: "Usage: podsync refresh"},
+		{name: "update help ends required-value validation after quiet preprocessing", args: []string{"update", "--help", "-d", "-q", "--"}, want: "Usage: podsync update"},
+		{name: "status help ends required-value validation after quiet preprocessing", args: []string{"status", "--help", "-d", "-q", "--"}, want: "Usage: podsync status"},
+		{name: "sync help ends required-value validation after quiet preprocessing", args: []string{"sync", "--help", "-d", "-q", "--"}, want: "Usage: podsync sync"},
 		{name: "refresh plain option", args: []string{"refresh", "--plain", "--help"}, want: "-p, --plain"},
 		{name: "update plain option", args: []string{"update", "--plain", "--help"}, want: "-p, --plain"},
 		{name: "sync plain option", args: []string{"sync", "--plain", "--help"}, want: "-p, --plain"},
@@ -268,6 +273,19 @@ func TestRunCLIHelpSkipsPersistentLogging(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestRunCLIHelpDoesNotCrossEndOfOptionsForRequiredValues(t *testing.T) {
+	logDirectory := invocationTestLogDirectory(t)
+	code, stdout, stderr := runCLIWithCapturedStreams(t, []string{"verify", "-d", "--", "--help", "-q"})
+	if code != 1 || !strings.Contains(stdout, "flag needs an argument") || stderr == "" {
+		t.Fatalf("runCLI(verify -d -- --help -q) = %d/%q/%q; want required-value failure with diagnostics", code, stdout, stderr)
+	}
+	entries, err := os.ReadDir(logDirectory)
+	if err != nil || countLogs(entries) != 1 {
+		t.Fatalf("delimiter-boundary invocation logs = %v, error %v; want one failure log", entries, err)
+	}
+	assertInvocationLogContains(t, logDirectory, "flag needs an argument")
 }
 
 func TestRunCLIQuietAfterPositionalArgumentSuppressesDiagnostics(t *testing.T) {

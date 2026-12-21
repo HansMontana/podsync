@@ -461,6 +461,10 @@ func validateRequiredFlagValues(flags *flag.FlagSet, args []string) error {
 		if arg == "--" {
 			break
 		}
+		// A preceding value-taking option skips its value, so only parser-visible help ends validation.
+		if arg == "-h" || arg == "--help" {
+			return nil
+		}
 		if !strings.HasPrefix(arg, "-") || arg == "-" || strings.Contains(arg, "=") {
 			continue
 		}

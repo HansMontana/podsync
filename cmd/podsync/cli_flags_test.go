@@ -239,6 +239,33 @@ func TestParseFlagsRejectsDelimiterAsRequiredOptionValue(t *testing.T) {
 	}
 }
 
+func TestRequiredValueValidationRespectsHelpParsingBoundary(t *testing.T) {
+	tests := []struct {
+		name     string
+		args     []string
+		wantHelp bool
+		wantErr  bool
+		wantRoot string
+	}{
+		{name: "help before later missing value", args: []string{"--help", "-d", "--"}, wantHelp: true},
+		{name: "missing value before help delimiter", args: []string{"-d", "--", "--help"}, wantErr: true},
+		{name: "help token consumed as option value", args: []string{"-d", "--help"}, wantRoot: "--help"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			flags, _ := newCommandFlagSet("verify", hostconfig.Config{})
+			var output bytes.Buffer
+			help, err := flags.parse(test.args, &output)
+			if help != test.wantHelp || (err != nil) != test.wantErr {
+				t.Fatalf("parse() = help %v, error %v; want help %v, error %v (%q)", help, err, test.wantHelp, test.wantErr, output.String())
+			}
+			if got := *flags.deviceRoot; got != test.wantRoot {
+				t.Fatalf("device root = %q, want %q", got, test.wantRoot)
+			}
+		})
+	}
+}
+
 func TestInvocationDeviceRootsParsesAliasesWithoutReadingOptionValuesAsRoots(t *testing.T) {
 	for _, args := range [][]string{
 		{"update", "-d", "/synthetic/ipod"},
