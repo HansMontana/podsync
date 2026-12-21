@@ -282,43 +282,6 @@ func TestRequiredValueValidationRespectsHelpParsingBoundary(t *testing.T) {
 	}
 }
 
-func TestParserVisibleHelpOptionRespectsCommandArgumentContext(t *testing.T) {
-	tests := []struct {
-		name string
-		args []string
-		want bool
-	}{
-		{name: "recognized option consumes help spelling", args: []string{"-d", "-help"}},
-		{name: "equals value consumes help spelling", args: []string{"-d=-help"}},
-		{name: "positional argument stops parsing", args: []string{"unexpected", "--help"}},
-		{name: "lone hyphen stops parsing", args: []string{"-", "--help"}},
-		{name: "delimiter stops parsing", args: []string{"--", "--help"}},
-		{name: "unknown option retains existing help routing", args: []string{"--bogus", "--help"}, want: true},
-	}
-	for _, spelling := range helpOptionSpellings() {
-		tests = append(tests,
-			struct {
-				name string
-				args []string
-				want bool
-			}{name: "help spelling " + spelling, args: []string{spelling}, want: true},
-			struct {
-				name string
-				args []string
-				want bool
-			}{name: "equals help spelling " + spelling, args: []string{spelling + "=false"}, want: true},
-		)
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			flags, _ := newCommandFlagSet("verify", hostconfig.Config{})
-			if got := parserVisibleHelpOption(flags.flags.FlagSet, test.args); got != test.want {
-				t.Fatalf("parserVisibleHelpOption(%v) = %v, want %v", test.args, got, test.want)
-			}
-		})
-	}
-}
-
 func TestInvocationDeviceRootsParsesAliasesWithoutReadingOptionValuesAsRoots(t *testing.T) {
 	for _, args := range [][]string{
 		{"update", "-d", "/synthetic/ipod"},

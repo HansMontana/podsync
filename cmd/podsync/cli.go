@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 
@@ -228,11 +229,6 @@ func optionFlagParts(arg string) (name, value string, hasValue, ok bool) {
 	return name, value, hasValue, true
 }
 
-func isHelpOption(arg string) bool {
-	name, _, _, ok := optionFlagParts(arg)
-	return ok && (name == "h" || name == "help")
-}
-
 func registeredOption(flags *flag.FlagSet, arg string) (*flag.Flag, string, bool) {
 	if flags == nil {
 		return nil, "", false
@@ -440,46 +436,37 @@ func parseFlags(flags *commandFlags, args []string) (bool, error) {
 }
 
 func parseFlagsWithHelpOutput(flags *commandFlags, args []string, helpOutput io.Writer) (bool, error) {
-	if parserVisibleHelpOption(flags.FlagSet, args) {
-		flags.SetOutput(helpOutput)
+	diagnosticOutput := flags.Output()
+	var output bytes.Buffer
+	flags.SetOutput(&output)
+	defer flags.SetOutput(diagnosticOutput)
+
+	// The delimiter is never a value, even for an option requiring one.
+	// Parsing its prefix also respects earlier help, errors and positionals.
+	delimiter := slices.Index(args, "--")
+	parseArgs := args
+	if delimiter >= 0 {
+		parseArgs = args[:delimiter]
 	}
-	if err := validateRequiredFlagValues(flags.FlagSet, args); err != nil {
-		fmt.Fprintln(flags.Output(), err)
-		return false, err
-	}
-	err := flags.Parse(args)
+	err := flags.Parse(parseArgs)
 	if errors.Is(err, flag.ErrHelp) {
+		_, _ = io.Copy(helpOutput, &output)
 		return true, nil
 	}
-	if err == nil && flags.NArg() > 0 {
+
+	if delimiter >= 0 && err != nil && len(parseArgs) > 0 {
+		last := parseArgs[len(parseArgs)-1]
+		item, _, hasValue := registeredOption(flags.FlagSet, last)
+		if item != nil && !hasValue && flagTakesValue(item) && err.Error() == "flag needs an argument: -"+item.Name {
+			// Preserve the original spelling in the existing delimiter diagnostic.
+			err = fmt.Errorf("flag needs an argument: %s", last)
+			output.Reset()
+			fmt.Fprintln(&output, err)
+		}
+	}
+	_, _ = io.Copy(diagnosticOutput, &output)
+	if err == nil && (flags.NArg() > 0 || delimiter >= 0 && delimiter+1 < len(args)) {
 		return false, fmt.Errorf("unexpected argument")
 	}
 	return false, err
-}
-
-func validateRequiredFlagValues(flags *flag.FlagSet, args []string) error {
-	for index := 0; index < len(args); index++ {
-		arg := args[index]
-		if arg == "--" {
-			break
-		}
-		// A preceding value-taking option skips its value, so only parser-visible help ends validation.
-		if isHelpOption(arg) {
-			return nil
-		}
-		if !strings.HasPrefix(arg, "-") || arg == "-" || strings.Contains(arg, "=") {
-			continue
-		}
-		item, _, hasValue := registeredOption(flags, arg)
-		if item == nil || hasValue || !flagTakesValue(item) {
-			continue
-		}
-		if index+1 < len(args) {
-			if args[index+1] == "--" {
-				return fmt.Errorf("flag needs an argument: %s", arg)
-			}
-			index++
-		}
-	}
-	return nil
 }
