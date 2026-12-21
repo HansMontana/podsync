@@ -190,7 +190,7 @@ func printHelpWithoutInvocationLog(args []string, settings hostconfig.Config) bo
 	// parser's successful help result, not the token itself, skips logging.
 	hasHelpOption := false
 	for _, arg := range args[1:] {
-		if arg == "-h" || arg == "--help" {
+		if isHelpOption(arg) {
 			hasHelpOption = true
 			break
 		}
@@ -416,7 +416,7 @@ func commandUsesHostConfig(args []string) bool {
 		return false
 	}
 	for _, arg := range args {
-		if arg == "-h" || arg == "--help" {
+		if isHelpOption(arg) {
 			return false
 		}
 	}

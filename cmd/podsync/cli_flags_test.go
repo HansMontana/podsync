@@ -101,15 +101,20 @@ func TestCommandExitCodesDistinguishPartialAndFatalFailures(t *testing.T) {
 	}
 }
 
+func helpOptionSpellings() []string {
+	return []string{"-h", "--h", "-help", "--help"}
+}
+
 func TestOutputOptionsParseAliasesPlacementAndPrecedence(t *testing.T) {
-	tests := []struct {
+	type outputTest struct {
 		name      string
 		args      []string
 		wantArgs  []string
 		wantQuiet bool
 		wantPlain bool
 		wantErr   bool
-	}{
+	}
+	tests := []outputTest{
 		{name: "quiet long before command", args: []string{"--quiet", "update"}, wantArgs: []string{"update"}, wantQuiet: true},
 		{name: "quiet short after command", args: []string{"update", "-q"}, wantArgs: []string{"update"}, wantQuiet: true},
 		{name: "quiet explicit false", args: []string{"update", "--quiet=false"}, wantArgs: []string{"update"}},
@@ -124,7 +129,6 @@ func TestOutputOptionsParseAliasesPlacementAndPrecedence(t *testing.T) {
 		{name: "update mixed plain spellings last wins", args: []string{"update", "-p=false", "-plain", "--plain=false"}, wantArgs: []string{"update"}},
 		{name: "sync mixed plain spellings last wins", args: []string{"sync", "--plain=false", "-p", "-plain=false"}, wantArgs: []string{"sync"}},
 		{name: "invalid single-dash long plain value", args: []string{"refresh", "-plain=maybe"}, wantArgs: []string{"refresh"}, wantErr: true},
-		{name: "help stops plain preprocessing", args: []string{"refresh", "--help", "-plain=maybe"}, wantArgs: []string{"refresh", "--help", "-plain=maybe"}},
 		{name: "invalid plain before help remains invalid", args: []string{"refresh", "-plain=maybe", "--help"}, wantArgs: []string{"refresh", "--help"}, wantErr: true},
 		{name: "positional argument stops plain preprocessing", args: []string{"refresh", "unexpected", "-plain=maybe"}, wantArgs: []string{"refresh", "unexpected", "-plain=maybe"}},
 		{name: "quiet remains global after help", args: []string{"help", "sync", "-q"}, wantArgs: []string{"help", "sync"}, wantQuiet: true},
@@ -147,7 +151,6 @@ func TestOutputOptionsParseAliasesPlacementAndPrecedence(t *testing.T) {
 		{name: "verify plain short option", args: []string{"verify", "-p"}, wantArgs: []string{"verify"}, wantPlain: true},
 		{name: "verify plain explicit false", args: []string{"verify", "--plain=false"}, wantArgs: []string{"verify"}},
 		{name: "verify quiet overrides plain", args: []string{"verify", "-p", "-q"}, wantArgs: []string{"verify"}, wantQuiet: true, wantPlain: true},
-		{name: "verify help stops plain preprocessing", args: []string{"verify", "--help", "-plain=maybe"}, wantArgs: []string{"verify", "--help", "-plain=maybe"}},
 		{name: "verify positional stops plain preprocessing", args: []string{"verify", "unexpected", "-plain=maybe"}, wantArgs: []string{"verify", "unexpected", "-plain=maybe"}},
 		{name: "verify option value resembling quiet", args: []string{"verify", "--device-root", "--quiet"}, wantArgs: []string{"verify", "--device-root", "--quiet"}},
 		{name: "verify registered alias consumes quiet-looking value", args: []string{"verify", "--d", "--quiet"}, wantArgs: []string{"verify", "--d", "--quiet"}},
@@ -169,6 +172,15 @@ func TestOutputOptionsParseAliasesPlacementAndPrecedence(t *testing.T) {
 		{name: "refresh quiet overrides plain", args: []string{"refresh", "--plain", "--quiet"}, wantArgs: []string{"refresh"}, wantQuiet: true, wantPlain: true},
 		{name: "refresh invalid plain value", args: []string{"refresh", "--plain=maybe"}, wantArgs: []string{"refresh"}, wantErr: true},
 		{name: "plain remains command scoped", args: []string{"status", "--plain"}, wantArgs: []string{"status", "--plain"}},
+	}
+	for _, spelling := range helpOptionSpellings() {
+		for _, command := range []string{"refresh", "verify"} {
+			tests = append(tests, outputTest{
+				name:     command + " " + spelling + " stops plain preprocessing",
+				args:     []string{command, spelling, "-plain=maybe"},
+				wantArgs: []string{command, spelling, "-plain=maybe"},
+			})
+		}
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -240,16 +252,20 @@ func TestParseFlagsRejectsDelimiterAsRequiredOptionValue(t *testing.T) {
 }
 
 func TestRequiredValueValidationRespectsHelpParsingBoundary(t *testing.T) {
-	tests := []struct {
+	type parseTest struct {
 		name     string
 		args     []string
 		wantHelp bool
 		wantErr  bool
 		wantRoot string
-	}{
-		{name: "help before later missing value", args: []string{"--help", "-d", "--"}, wantHelp: true},
-		{name: "missing value before help delimiter", args: []string{"-d", "--", "--help"}, wantErr: true},
-		{name: "help token consumed as option value", args: []string{"-d", "--help"}, wantRoot: "--help"},
+	}
+	var tests []parseTest
+	for _, spelling := range helpOptionSpellings() {
+		tests = append(tests,
+			parseTest{name: "help before later missing value " + spelling, args: []string{spelling, "-d", "--"}, wantHelp: true},
+			parseTest{name: "missing value before help delimiter " + spelling, args: []string{"-d", "--", spelling}, wantErr: true},
+			parseTest{name: "help token consumed as option value " + spelling, args: []string{"-d", spelling}, wantRoot: spelling},
+		)
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

@@ -228,6 +228,11 @@ func optionFlagParts(arg string) (name, value string, hasValue, ok bool) {
 	return name, value, hasValue, true
 }
 
+func isHelpOption(arg string) bool {
+	name, _, _, ok := optionFlagParts(arg)
+	return ok && (name == "h" || name == "help")
+}
+
 func registeredOption(flags *flag.FlagSet, arg string) (*flag.Flag, string, bool) {
 	if flags == nil {
 		return nil, "", false
@@ -436,7 +441,7 @@ func parseFlags(flags *commandFlags, args []string) (bool, error) {
 
 func parseFlagsWithHelpOutput(flags *commandFlags, args []string, helpOutput io.Writer) (bool, error) {
 	for _, arg := range args {
-		if arg == "-h" || arg == "--help" {
+		if isHelpOption(arg) {
 			flags.SetOutput(helpOutput)
 			break
 		}
@@ -462,7 +467,7 @@ func validateRequiredFlagValues(flags *flag.FlagSet, args []string) error {
 			break
 		}
 		// A preceding value-taking option skips its value, so only parser-visible help ends validation.
-		if arg == "-h" || arg == "--help" {
+		if isHelpOption(arg) {
 			return nil
 		}
 		if !strings.HasPrefix(arg, "-") || arg == "-" || strings.Contains(arg, "=") {
