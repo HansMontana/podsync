@@ -220,8 +220,10 @@ func parseOutputOptions(args []string) ([]string, commandOutputOptions, error) {
 	filtered := make([]string, 0, len(args))
 	var options commandOutputOptions
 	var optionErr error
+	command := ""
 	var selectedFlags *commandFlags
 	commandIndex := -1
+	commandArgs := make([]string, 0, len(args))
 	commandParsingStopped := false
 	for index := 0; index < len(args); index++ {
 		arg := args[index]
@@ -231,17 +233,13 @@ func parseOutputOptions(args []string) ([]string, commandOutputOptions, error) {
 		}
 
 		if selectedFlags != nil && index > commandIndex && !commandParsingStopped {
-			item, _, hasValue := registeredOption(selectedFlags.FlagSet, arg)
-			if item != nil && !hasValue && flagTakesValue(item) {
-				filtered = append(filtered, arg)
-				if index+1 < len(args) && args[index+1] != "--" {
-					index++
-					filtered = append(filtered, args[index])
-				}
-				continue
-			}
-			if arg == "-h" || arg == "--help" || arg == "-" || !strings.HasPrefix(arg, "-") {
+			active, needsValue := commandParsingState(command, commandArgs)
+			if !active {
 				commandParsingStopped = true
+			} else if needsValue {
+				commandArgs = append(commandArgs, arg)
+				filtered = append(filtered, arg)
+				continue
 			}
 		}
 
@@ -251,33 +249,42 @@ func parseOutputOptions(args []string) ([]string, commandOutputOptions, error) {
 				if optionErr == nil {
 					optionErr = fmt.Errorf("invalid value for --quiet: %w", err)
 				}
+				commandParsingStopped = true
 				continue
 			}
 			options.Quiet = value
 			continue
 		}
 
+		selectedCommand := false
 		if selectedFlags == nil && len(filtered) == 0 && !strings.HasPrefix(arg, "-") {
-			command := commandName([]string{arg})
+			command = commandName([]string{arg})
 			if flagSet, ok := newCommandFlagSet(command, hostconfig.Config{}); ok {
 				selectedFlags = flagSet.flags
 				commandIndex = index
+				commandParsingStopped = optionErr != nil
+				selectedCommand = true
 			}
 		}
-		if !commandParsingStopped && selectedFlags != nil && selectedFlags.Lookup("plain") != nil {
+		if !selectedCommand && !commandParsingStopped && selectedFlags != nil && selectedFlags.Lookup("plain") != nil {
 			value, matched, err = outputBooleanOption(arg, "--plain", "-p", "-plain", "--p")
 			if matched {
 				if err != nil {
 					if optionErr == nil {
 						optionErr = fmt.Errorf("invalid value for --plain: %w", err)
 					}
+					commandParsingStopped = true
 					continue
 				}
 				options.Plain = value
+				commandArgs = append(commandArgs, arg)
 				continue
 			}
 		}
 		filtered = append(filtered, arg)
+		if selectedFlags != nil && index > commandIndex && !commandParsingStopped {
+			commandArgs = append(commandArgs, arg)
+		}
 	}
 	return filtered, options, optionErr
 }
@@ -320,10 +327,32 @@ func invocationDeviceRoots(args []string, settings hostconfig.Config) ([]string,
 	}
 	commandFlags, knownCommand := newCommandFlagSet(commandName(args), settings)
 	if knownCommand {
+		command := commandName(args)
+		commandArgs := make([]string, 0, len(args)-1)
 		for index := 1; index < len(args); index++ {
 			arg := args[index]
 			if arg == "--" {
 				break
+			}
+			active, needsValue := commandParsingState(command, commandArgs)
+			if !active {
+				break
+			}
+			if needsValue {
+				if len(commandArgs) > 0 {
+					last, _, hasValue := registeredOption(commandFlags.flags.FlagSet, commandArgs[len(commandArgs)-1])
+					if last != nil && !hasValue {
+						name := last.Name
+						if target, alias := commandFlags.flags.aliases[name]; alias {
+							name = target
+						}
+						if name == "device-root" {
+							roots = append(roots, arg)
+						}
+					}
+				}
+				commandArgs = append(commandArgs, arg)
+				continue
 			}
 			item, value, hasValue := registeredOption(commandFlags.flags.FlagSet, arg)
 			if item != nil {
@@ -331,19 +360,13 @@ func invocationDeviceRoots(args []string, settings hostconfig.Config) ([]string,
 				if target, alias := commandFlags.flags.aliases[name]; alias {
 					name = target
 				}
-				if name == "device-root" {
-					if hasValue {
-						roots = append(roots, value)
-					} else if flagTakesValue(item) && index+1 < len(args) && args[index+1] != "--" {
-						roots = append(roots, args[index+1])
-					}
+				if name == "device-root" && hasValue {
+					roots = append(roots, value)
 				}
-				if flagTakesValue(item) && !hasValue && index+1 < len(args) && args[index+1] != "--" {
-					index++
-				}
+				commandArgs = append(commandArgs, arg)
 				continue
 			}
-			break
+			commandArgs = append(commandArgs, arg)
 		}
 	}
 	potential, err := invocationPotentialDeviceRoots()

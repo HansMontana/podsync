@@ -10,7 +10,6 @@ import (
 	devicefs "github.com/HansMontana/podsync/internal/adapters/devicefs"
 	"github.com/HansMontana/podsync/internal/adapters/hostconfig"
 	"github.com/HansMontana/podsync/internal/adapters/logging"
-	applicationdevice "github.com/HansMontana/podsync/internal/application/device"
 )
 
 func update(ctx context.Context, args []string) error {
@@ -179,11 +178,7 @@ func runUpdate(ctx context.Context, options updateOptions) error {
 	if progressState != nil {
 		progressState.SetStage("Verifying device contents")
 	}
-	var report applicationdevice.FileProgressFunc
-	if progressState != nil {
-		report = progressState.HandleFile
-	}
-	verified, err := verifyDeviceWithProgress(ctx, resolvedRoot, report, nil)
+	verified, err := verifyUpdateDevice(ctx, resolvedRoot, progressState)
 	if err != nil {
 		return fmt.Errorf("update verification: %w", err)
 	}
@@ -205,4 +200,11 @@ func runUpdate(ctx context.Context, options updateOptions) error {
 	}
 	logger.Info(fmt.Sprintf("Update complete in %s", time.Since(started).Round(time.Millisecond)))
 	return nil
+}
+
+func verifyUpdateDevice(ctx context.Context, deviceRoot string, progress *updateProgress) (int, error) {
+	if progress != nil {
+		return verifyDeviceWithProgress(ctx, deviceRoot, progress.HandleFile, nil)
+	}
+	return verifyDevice(deviceRoot)
 }

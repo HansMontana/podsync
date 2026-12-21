@@ -162,6 +162,16 @@ func TestRunCLIQuietRemainsGlobalAroundCommandOptionErrors(t *testing.T) {
 			wantCode: 1, wantLogCount: 1, wantLog: "flag provided but not defined: -c",
 		},
 		{
+			name:     "reported unknown option leaves later options to quiet preprocessing",
+			args:     []string{"verify", "--c", "--d", "--quiet"},
+			wantCode: 1, wantLogCount: 1, wantLog: "flag provided but not defined: -c",
+		},
+		{
+			name:     "invalid value stops later value consumption",
+			args:     []string{"update", "--max-download-mib", "invalid", "--device-root", "--quiet"},
+			wantCode: 1, wantLogCount: 1, wantLog: "invalid value",
+		},
+		{
 			name:       "registered root preserves plain-looking value for successful help",
 			args:       []string{"verify", "--d", "--plain", "--help"},
 			wantStdout: "Usage: podsync verify", wantLogCount: 0,
@@ -172,8 +182,12 @@ func TestRunCLIQuietRemainsGlobalAroundCommandOptionErrors(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			logDirectory := invocationTestLogDirectory(t)
 			code, stdout, stderr := runCLIWithCapturedStreams(t, test.args)
-			if code != test.wantCode || !strings.Contains(stdout, test.wantStdout) || stderr != "" {
-				t.Fatalf("runCLI(%v) = %d/%q/%q; want code %d, stdout containing %q, quiet stderr", test.args, code, stdout, stderr, test.wantCode, test.wantStdout)
+			stdoutMatches := stdout == test.wantStdout
+			if test.wantStdout != "" {
+				stdoutMatches = strings.Contains(stdout, test.wantStdout)
+			}
+			if code != test.wantCode || !stdoutMatches || stderr != "" {
+				t.Fatalf("runCLI(%v) = %d/%q/%q; want code %d, stdout %q, quiet stderr", test.args, code, stdout, stderr, test.wantCode, test.wantStdout)
 			}
 			entries, err := os.ReadDir(logDirectory)
 			if err != nil && !(test.wantLogCount == 0 && errors.Is(err, os.ErrNotExist)) {

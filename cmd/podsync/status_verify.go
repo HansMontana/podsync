@@ -132,3 +132,7 @@ func verify(ctx context.Context, args []string) error {
 		return run(context.Background(), progressState)
 	})
 }
+
+func verifyDevice(deviceRoot string) (int, error) {
+	return verifyDeviceWithProgress(context.Background(), deviceRoot, nil, nil)
+}

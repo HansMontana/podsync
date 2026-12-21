@@ -247,6 +247,33 @@ func flagTakesValue(item *flag.Flag) bool {
 	return !ok || !boolean.IsBoolFlag()
 }
 
+func commandParsingState(command string, args []string) (active, needsValue bool) {
+	set, ok := newCommandFlagSet(command, hostconfig.Config{})
+	if !ok {
+		return false, false
+	}
+	help, err := set.parse(args, io.Discard)
+	if err == nil {
+		return !help && set.flags.NArg() == 0, false
+	}
+	if len(args) == 0 {
+		return false, false
+	}
+	last, _, hasValue := registeredOption(set.flags.FlagSet, args[len(args)-1])
+	if last == nil || hasValue || !flagTakesValue(last) {
+		return false, false
+	}
+
+	// A valid probe distinguishes a dangling final value flag from an earlier parse error.
+	probeArgs := append(append([]string(nil), args...), "0")
+	probe, _ := newCommandFlagSet(command, hostconfig.Config{})
+	help, err = probe.parse(probeArgs, io.Discard)
+	if err != nil || help || probe.flags.NArg() != 0 {
+		return false, false
+	}
+	return true, true
+}
+
 func (set commandFlagSet) parse(args []string, helpOutput io.Writer) (bool, error) {
 	if helpOutput == nil {
 		return parseFlags(set.flags, args)

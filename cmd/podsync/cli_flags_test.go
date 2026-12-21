@@ -160,7 +160,11 @@ func TestOutputOptionsParseAliasesPlacementAndPrecedence(t *testing.T) {
 		{name: "update temp dir value resembling plain", args: []string{"update", "--temp-dir", "--plain", "--help"}, wantArgs: []string{"update", "--temp-dir", "--plain", "--help"}},
 		{name: "sync max download value resembling plain", args: []string{"sync", "--max-download-mib", "--plain", "--help"}, wantArgs: []string{"sync", "--max-download-mib", "--plain", "--help"}},
 		{name: "refresh root value resembling plain", args: []string{"refresh", "--device-root", "--plain", "--help"}, wantArgs: []string{"refresh", "--device-root", "--plain", "--help"}},
-		{name: "unregistered temp dir does not consume plain", args: []string{"verify", "--temp-dir", "--plain"}, wantArgs: []string{"verify", "--temp-dir"}, wantPlain: true},
+		{name: "unknown option stops command preprocessing", args: []string{"verify", "--temp-dir", "--plain"}, wantArgs: []string{"verify", "--temp-dir", "--plain"}},
+		{name: "unknown option leaves quiet global", args: []string{"verify", "--c", "--d", "--quiet"}, wantArgs: []string{"verify", "--c", "--d"}, wantQuiet: true},
+		{name: "invalid update value stops command preprocessing", args: []string{"update", "--max-download-mib", "invalid", "--device-root", "--quiet"}, wantArgs: []string{"update", "--max-download-mib", "invalid", "--device-root"}, wantQuiet: true},
+		{name: "invalid sync value leaves quiet global", args: []string{"sync", "--dry-run=invalid", "--temp-dir", "--quiet"}, wantArgs: []string{"sync", "--dry-run=invalid", "--temp-dir"}, wantQuiet: true},
+		{name: "unknown refresh option leaves quiet global", args: []string{"refresh", "--max-download-mib", "--device-root", "--quiet"}, wantArgs: []string{"refresh", "--max-download-mib", "--device-root"}, wantQuiet: true},
 		{name: "verify delimiter preserves following output options", args: []string{"verify", "--", "-q", "-p"}, wantArgs: []string{"verify", "--", "-q", "-p"}},
 		{name: "refresh quiet overrides plain", args: []string{"refresh", "--plain", "--quiet"}, wantArgs: []string{"refresh"}, wantQuiet: true, wantPlain: true},
 		{name: "refresh invalid plain value", args: []string{"refresh", "--plain=maybe"}, wantArgs: []string{"refresh"}, wantErr: true},
@@ -275,6 +279,7 @@ func TestInvocationDeviceRootsUsesSelectedCommandAndParsingBoundary(t *testing.T
 		{name: "positional stops command options", args: []string{"verify", "unexpected", "--device-root", "/synthetic/ipod"}},
 		{name: "unknown command has no registered options", args: []string{"unknown", "--device-root", "/synthetic/ipod"}},
 		{name: "unknown option stops command parsing", args: []string{"verify", "--config", "--device-root", "/synthetic/ipod"}},
+		{name: "invalid value stops command parsing", args: []string{"update", "--max-download-mib", "invalid", "--device-root", "/synthetic/ipod"}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

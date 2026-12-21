@@ -271,6 +271,33 @@ func TestNoninteractiveVerifyIgnoresCallerCancellationAndChecksNonemptyManifest(
 	}
 }
 
+func TestUpdateVerificationContextAfterPrecheckDependsOnProgress(t *testing.T) {
+	deviceRoot := t.TempDir()
+	configPath := filepath.Join(t.TempDir(), "device.toml")
+	writeDeviceConfigFixture(t, configPath, curation.Config{})
+	installDeviceConfigForTest(t, deviceRoot, configPath)
+	before := readDeviceTree(t, deviceRoot)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	if err := ctx.Err(); err != nil {
+		t.Fatalf("context canceled before update's pre-verification check: %v", err)
+	}
+	// runUpdate checks ctx.Err() immediately before this verification boundary.
+	cancel()
+
+	verified, err := verifyUpdateDevice(ctx, deviceRoot, nil)
+	if err != nil || verified != 0 {
+		t.Fatalf("noninteractive update verification = %d, %v; want background-context success", verified, err)
+	}
+	progressState := newUpdateProgress(time.Now(), "")
+	if _, err := verifyUpdateDevice(ctx, deviceRoot, progressState); !errors.Is(err, context.Canceled) {
+		t.Fatalf("interactive update verification error = %v, want caller cancellation", err)
+	}
+	if after := readDeviceTree(t, deviceRoot); !reflect.DeepEqual(before, after) {
+		t.Fatalf("update verification changed device files:\nbefore=%v\nafter=%v", before, after)
+	}
+}
+
 func TestUpdateVerificationEventsKeepLiveProgressUntilOperationReturns(t *testing.T) {
 	progressState := newUpdateProgress(time.Now(), "")
 	progressState.SetDeviceReady("/media/verify-test-device")
