@@ -26,9 +26,13 @@ func TestRunCLIHelpLookingTempDirectoryValuesStillLoadHostConfig(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			logDirectory := invocationTestLogDirectory(t)
-			configHome := t.TempDir()
-			t.Setenv("HOME", configHome)
+			home, err := os.UserHomeDir()
+			if err != nil {
+				t.Fatal(err)
+			}
+			configHome := filepath.Join(home, "host-config")
 			t.Setenv("XDG_CONFIG_HOME", configHome)
+			t.Setenv("APPDATA", configHome)
 			configPath, err := hostconfig.DefaultPath()
 			if err != nil {
 				t.Fatal(err)
